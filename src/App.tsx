@@ -1,0 +1,72 @@
+import { useEffect } from 'react'
+import { useStore } from './store'
+import { Sidebar } from './components/Sidebar'
+import { WeekView } from './components/WeekView'
+import { ListView } from './components/ListView'
+import { ArchiveView } from './components/ArchiveView'
+import { FormatToolbar } from './components/FormatToolbar'
+import { importWeekMeetings } from './calendar'
+import { ACCENTS } from './components/Sidebar'
+
+/** The rimshot mark as an SVG data URL, tinted with the current accent. */
+function faviconFor(color: string): string {
+  const dia = (cx: number, cy: number, s: number, extra = '') =>
+    `<rect x="${cx - s / 2}" y="${cy - s / 2}" width="${s}" height="${s}" rx="${s * 0.12}" transform="rotate(45 ${cx} ${cy})"${extra}/>`
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">` +
+    `<mask id="c"><rect width="40" height="40" fill="#fff"/><path d="M27.5 8.5Q28.6 12.9 33 14Q28.6 15.1 27.5 19.5Q26.4 15.1 22 14Q26.4 12.9 27.5 8.5Z" fill="#000"/></mask>` +
+    `<g fill="${color}">${dia(6, 34, 5.5)}${dia(15.5, 28, 8)}${dia(27.5, 14, 15, ' mask="url(#c)"')}</g></svg>`
+  return 'data:image/svg+xml,' + encodeURIComponent(svg)
+}
+
+export default function App() {
+  const view = useStore((s) => s.view)
+  const settings = useStore((s) => s.data.settings)
+  const clearSelection = useStore((s) => s.clearSelection)
+
+  // Multi-block selection clears on Escape or any click away from the handles/menus.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') clearSelection()
+    }
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.grip, .slash-menu')) clearSelection()
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDown)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('mousedown', onDown)
+    }
+  }, [clearSelection])
+
+  // New week (or first run after connecting): try a silent meeting import.
+  // If it needs a sign-in click, WeekView shows the button instead.
+  useEffect(() => {
+    const { data } = useStore.getState()
+    const cfg = data.settings.calendar
+    if (cfg && cfg.lastImport !== data.week.start) void importWeekMeetings(false)
+  }, [])
+
+  useEffect(() => {
+    const root = document.documentElement
+    root.dataset.accent = settings.accent
+    if (settings.theme === 'system') delete root.dataset.theme
+    else root.dataset.theme = settings.theme
+    root.dataset.body = settings.body ?? 'sans'
+    const color = ACCENTS.find((a) => a.id === settings.accent)?.color ?? '#5b5bd6'
+    document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', faviconFor(color))
+  }, [settings])
+
+  return (
+    <div className="app">
+      <Sidebar />
+      <main className="content">
+        {view.name === 'week' && <WeekView />}
+        {view.name === 'list' && <ListView key={view.listId} listId={view.listId} />}
+        {view.name === 'archive' && <ArchiveView key={view.weekId} weekId={view.weekId} />}
+      </main>
+      <FormatToolbar />
+    </div>
+  )
+}

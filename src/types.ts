@@ -1,0 +1,173 @@
+export type BlockType = 'todo' | 'bullet' | 'toggle' | 'h1' | 'h2' | 'text'
+
+export interface Block {
+  id: string
+  type: BlockType
+  /** Inline HTML from the editor (bold/italic/strike/color spans). */
+  text: string
+  /** To-dos only. */
+  done?: boolean
+  /** Toggles only. */
+  collapsed?: boolean
+  /** Toggles only: nested blocks. */
+  children?: Block[]
+  /** True when this item was copied forward from an unfinished item last week. */
+  carried?: boolean
+  /** Calendar event this to-do was imported from (dedupe key). */
+  eventId?: string
+  /** Board card property values, keyed by the board's CardFieldDef id. */
+  fields?: Record<string, string>
+  /** Routine this to-do is an instance of; instances come back every week. */
+  routineId?: string
+}
+
+export type CardFieldType = 'text' | 'date' | 'person' | 'tags'
+
+/** A board-level tag; cards reference tags by id (CSV in the field value). */
+export interface BoardTag {
+  id: string
+  name: string
+  color: string
+}
+
+/** One property in a board's card template. */
+export interface CardFieldDef {
+  id: string
+  name: string
+  type: CardFieldType
+}
+
+export interface Meeting {
+  id: string
+  title: string
+  start: Date
+  allDay: boolean
+}
+
+export type CalendarProvider = 'google' | 'outlook'
+
+export interface CalendarConfig {
+  provider: CalendarProvider
+  clientId: string
+  /** Week start (ISO) of the last successful import. */
+  lastImport?: string
+}
+
+export const DAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend', 'notes'] as const
+export type DayKey = (typeof DAY_KEYS)[number]
+
+export const WEEKDAYS: { key: DayKey; label: string; offset: number }[] = [
+  { key: 'mon', label: 'Monday', offset: 0 },
+  { key: 'tue', label: 'Tuesday', offset: 1 },
+  { key: 'wed', label: 'Wednesday', offset: 2 },
+  { key: 'thu', label: 'Thursday', offset: 3 },
+  { key: 'fri', label: 'Friday', offset: 4 },
+]
+
+export interface Week {
+  id: string
+  /** ISO date (yyyy-mm-dd) of the week's Monday. */
+  start: string
+  days: Record<DayKey, Block[]>
+}
+
+export type PageKind = 'list' | 'doc' | 'journal' | 'board' | 'gantt'
+
+export interface JournalEntry {
+  id: string
+  /** ISO date (yyyy-mm-dd). */
+  date: string
+  blocks: Block[]
+}
+
+export interface BoardColumn {
+  id: string
+  name: string
+  blocks: Block[]
+}
+
+export interface GanttTask {
+  id: string
+  name: string
+  /** ISO dates (yyyy-mm-dd), inclusive. */
+  start: string
+  end: string
+}
+
+export interface List {
+  id: string
+  name: string
+  /** Page template; absent → 'list'. */
+  kind?: PageKind
+  items: Block[]
+  /** Journal pages: entries, newest first. */
+  entries?: JournalEntry[]
+  /** Journal pages: blocks that seed each new entry. */
+  template?: Block[]
+  /** Board pages: kanban columns. */
+  columns?: BoardColumn[]
+  /** Board pages: the editable card template — fields every card shows. */
+  cardFields?: CardFieldDef[]
+  /** Board pages: the tag palette cards pick from. */
+  tags?: BoardTag[]
+  /** Gantt pages: scheduled tasks. */
+  tasks?: GanttTask[]
+  /** Per-page cover image (data URL or Unsplash URL) and vertical crop. */
+  cover?: string
+  coverPos?: number
+  coverCredit?: CoverCredit
+  /** True → no cover banner on this page (the image, if any, is kept). */
+  coverHidden?: boolean
+  /** Sidebar folder this page lives in; absent → top level. */
+  folderId?: string
+}
+
+export type Theme = 'light' | 'system' | 'dark'
+
+/** Attribution for an Unsplash cover, per their API guidelines. */
+export interface CoverCredit {
+  name: string
+  url: string
+}
+export type BodyFont = 'sans' | 'serif'
+
+export interface Settings {
+  accent: string
+  theme: Theme
+  /** Body face for to-do text; absent → sans. */
+  body?: BodyFont
+  /** Data URL of an uploaded cover image; absent → placeholder art. */
+  cover?: string
+  /** Vertical crop of the cover image, 0 (top) – 100 (bottom). */
+  coverPos?: number
+  /** True → no cover banner at all (the image, if any, is kept for later). */
+  coverHidden?: boolean
+  calendar?: CalendarConfig
+  /** Anthropic API key for screenshot imports; stored locally only. */
+  anthropicKey?: string
+  /** Unsplash access key for cover search; stored locally only. */
+  unsplashKey?: string
+  coverCredit?: CoverCredit
+}
+
+export interface Folder {
+  id: string
+  name: string
+}
+
+/** A to-do that comes back on a schedule. Each day gets its own instance. */
+export interface Routine {
+  id: string
+  text: string
+  repeat: 'weekdays'
+}
+
+export interface AppData {
+  version: 1
+  week: Week
+  archive: Week[]
+  lists: List[]
+  folders: Folder[]
+  routines: Routine[]
+  settings: Settings
+}

@@ -1,0 +1,112 @@
+import { useStore } from '../store'
+import type { PageKind } from '../types'
+import { Cover } from './Cover'
+import { TodoSection } from './TodoSection'
+import { JournalBody } from './JournalView'
+import { BoardBody } from './BoardView'
+import { GanttBody, GanttNotes } from './GanttView'
+
+const KIND_LABEL: Record<PageKind, string> = {
+  list: 'Page',
+  doc: 'Page',
+  journal: 'Journal',
+  board: 'Board',
+  gantt: 'Gantt',
+}
+
+export function ListView({ listId }: { listId: string }) {
+  const list = useStore((s) => s.data.lists.find((l) => l.id === listId))
+  const renameList = useStore((s) => s.renameList)
+  const deleteList = useStore((s) => s.deleteList)
+  const setPageCover = useStore((s) => s.setPageCover)
+  const setPageCoverPos = useStore((s) => s.setPageCoverPos)
+  const setPageCoverHidden = useStore((s) => s.setPageCoverHidden)
+  const addJournalEntry = useStore((s) => s.addJournalEntry)
+  if (!list) return null
+
+  const kind: PageKind = list.kind ?? 'list'
+  const open = list.items.filter((b) => b.type === 'todo' && !b.done).length
+
+  return (
+    <div
+      className={'view list-view kind-' + kind}
+      onClick={(e) => {
+        if (kind !== 'list' && kind !== 'doc') return
+        // Click anywhere empty on the page → start adding an item.
+        const target = e.target as HTMLElement
+        if (target.closest('.block, button, input, [contenteditable="true"]')) return
+        e.currentTarget.querySelector<HTMLInputElement>('.add-input')?.focus()
+      }}
+    >
+      {!list.coverHidden && (
+        <Cover
+          cover={list.cover}
+          pos={list.coverPos ?? 50}
+          credit={list.coverCredit}
+          searchHint={list.name}
+          onCover={(c, credit) => setPageCover(list.id, c, credit)}
+          onPos={(p) => setPageCoverPos(list.id, p)}
+          onHide={() => setPageCoverHidden(list.id, true)}
+        />
+      )}
+      <header className="view-head">
+        <div className="view-heading">
+          <span className="eyebrow">{KIND_LABEL[kind]}</span>
+          <input
+            className="view-title title-input"
+            value={list.name}
+            aria-label="Page name"
+            onChange={(e) => renameList(list.id, e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          />
+        </div>
+        <div className="view-tools">
+          {kind !== 'journal' && kind !== 'gantt' && open > 0 && (
+            <span className="view-meta">{open} open</span>
+          )}
+          {list.coverHidden && (
+            <button className="ghost-btn subtle" onClick={() => setPageCoverHidden(list.id, false)}>
+              Add cover
+            </button>
+          )}
+          {kind === 'journal' && (
+            <button className="primary-btn small" onClick={() => addJournalEntry(list.id)}>
+              New entry
+            </button>
+          )}
+          <button
+            className="ghost-btn subtle"
+            onClick={() => {
+              const [count, what] =
+                kind === 'journal'
+                  ? [(list.entries ?? []).length, 'entries']
+                  : kind === 'board'
+                    ? [(list.columns ?? []).reduce((n, c) => n + c.blocks.length, 0), 'cards']
+                    : kind === 'gantt'
+                      ? [(list.tasks ?? []).length, 'tasks']
+                      : [list.items.length, 'items']
+              if (confirm(`Delete “${list.name}” and its ${count} ${what}?`)) {
+                deleteList(list.id)
+              }
+            }}
+          >
+            Delete page
+          </button>
+        </div>
+      </header>
+
+      {kind === 'journal' ? (
+        <JournalBody list={list} />
+      ) : kind === 'board' ? (
+        <BoardBody list={list} />
+      ) : kind === 'gantt' ? (
+        <>
+          <GanttBody list={list} />
+          <GanttNotes list={list} />
+        </>
+      ) : (
+        <TodoSection className="doc-body" blocks={list.items} loc={{ kind: 'list', listId: list.id }} />
+      )}
+    </div>
+  )
+}

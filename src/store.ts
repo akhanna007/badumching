@@ -1,0 +1,765 @@
+import { create } from 'zustand'
+import type {
+  AppData,
+  Block,
+  BlockType,
+  CalendarConfig,
+  CoverCredit,
+  DayKey,
+  CardFieldType,
+  GanttTask,
+  JournalEntry,
+  List,
+  Meeting,
+  PageKind,
+  Theme,
+  Week,
+} from './types'
+import { DAY_KEYS } from './types'
+import { storage } from './storage'
+import { emptyWeek, parseISODate, stampRoutines, toISODate, weekStart } from './week'
+
+export type Loc =
+  | { kind: 'day'; day: DayKey }
+  | { kind: 'list'; listId: string }
+  | { kind: 'entry'; listId: string; entryId: string }
+  | { kind: 'template'; listId: string }
+  | { kind: 'column'; listId: string; columnId: string }
+
+export type View =
+  | { name: 'week' }
+  | { name: 'list'; listId: string }
+  | { name: 'archive'; weekId: string }
+
+/** Address of a block anywhere in the app, for multi-block operations. */
+export interface BlockRef {
+  id: string
+  loc: Loc
+  parentId?: string
+}
+
+const uid = () => crypto.randomUUID()
+
+/** Default tag colors, assigned in order as tags are created. */
+export const TAG_COLORS = [
+  '#5b5bd6',
+  '#12a594',
+  '#30a46c',
+  '#d97706',
+  '#e5484d',
+  '#e93d82',
+  '#8b5cf6',
+  '#3b82f6',
+]
+
+export function newBlock(type: BlockType = 'todo', text = ''): Block {
+  return { id: uid(), type, text, ...(type === 'todo' ? { done: false } : {}) }
+}
+
+export function defaultData(): AppData {
+  return {
+    version: 1,
+    week: emptyWeek(weekStart()),
+    archive: [],
+    lists: [
+      { id: uid(), name: 'Icebox', kind: 'doc', items: [] },
+      { id: uid(), name: 'IC Meta', kind: 'doc', items: [] },
+    ],
+    folders: [],
+    routines: [],
+    settings: { accent: 'iris', theme: 'system' },
+  }
+}
+
+function getBlocks(data: AppData, loc: Loc): Block[] {
+  if (loc.kind === 'day') return data.week.days[loc.day]
+  const list = data.lists.find((l) => l.id === loc.listId)
+  if (!list) return []
+  if (loc.kind === 'entry') return list.entries?.find((e) => e.id === loc.entryId)?.blocks ?? []
+  if (loc.kind === 'template') return list.template ?? []
+  if (loc.kind === 'column') return list.columns?.find((c) => c.id === loc.columnId)?.blocks ?? []
+  return list.items
+}
+
+function withBlocks(data: AppData, loc: Loc, blocks: Block[]): AppData {
+  if (loc.kind === 'day') {
+    return { ...data, week: { ...data.week, days: { ...data.week.days, [loc.day]: blocks } } }
+  }
+  return {
+    ...data,
+    lists: data.lists.map((l) => {
+      if (l.id !== loc.listId) return l
+      if (loc.kind === 'entry') {
+        return {
+          ...l,
+          entries: (l.entries ?? []).map((e) => (e.id === loc.entryId ? { ...e, blocks } : e)),
+        }
+      }
+      if (loc.kind === 'template') return { ...l, template: blocks }
+      if (loc.kind === 'column') {
+        return {
+          ...l,
+          columns: (l.columns ?? []).map((c) => (c.id === loc.columnId ? { ...c, blocks } : c)),
+        }
+      }
+      return { ...l, items: blocks }
+    }),
+  }
+}
+
+/** Apply `fn` to a top-level container, or to a block's children at any depth. */
+function inContainer(
+  blocks: Block[],
+  parentId: string | undefined,
+  fn: (blocks: Block[]) => Block[],
+): Block[] {
+  if (!parentId) return fn(blocks)
+  return blocks.map((b) => {
+    if (b.id === parentId) return { ...b, children: fn(b.children ?? []) }
+    if (b.children?.length) return { ...b, children: inContainer(b.children, parentId, fn) }
+    return b
+  })
+}
+
+/** Change one block's type in place, keeping text; a toggle's children move up a level. */
+function convertIn(blocks: Block[], id: string, type: BlockType): Block[] {
+  return blocks.flatMap((b) => {
+    if (b.id !== id) return [b]
+    const converted: Block = {
+      ...b,
+      type,
+      done: type === 'todo' ? b.done ?? false : undefined,
+      collapsed: undefined,
+    }
+    if (type !== 'toggle' && b.children?.length) {
+      return [{ ...converted, children: undefined }, ...b.children]
+    }
+    return [converted]
+  })
+}
+
+function sameLoc(a: Loc, b: Loc): boolean {
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'day') return a.day === (b as { day: DayKey }).day
+  if (a.kind === 'entry') {
+    const other = b as { listId: string; entryId: string }
+    return a.listId === other.listId && a.entryId === other.entryId
+  }
+  if (a.kind === 'column') {
+    const other = b as { listId: string; columnId: string }
+    return a.listId === other.listId && a.columnId === other.columnId
+  }
+  return a.listId === (b as { listId: string }).listId
+}
+
+interface Store {
+  data: AppData
+  view: View
+  /** Block that should grab keyboard focus after the next render. */
+  focusId: string | null
+  /** Blocks selected via ⇧/⌘-click on their handles (session-only). */
+  selected: BlockRef[]
+  setView(view: View): void
+  setFocus(id: string): void
+  clearFocus(): void
+  addBlock(loc: Loc, text: string, type?: BlockType, parentId?: string): void
+  insertAfter(loc: Loc, id: string, type: BlockType, parentId?: string): void
+  updateBlock(loc: Loc, id: string, patch: Partial<Block>, parentId?: string): void
+  /** Change a block's type, keeping its text. A toggle's children move up a level. */
+  convertBlock(loc: Loc, id: string, type: BlockType, parentId?: string): void
+  /** Convert several blocks (possibly across containers) at once. */
+  convertMany(refs: BlockRef[], type: BlockType): void
+  toggleSelect(ref: BlockRef): void
+  clearSelection(): void
+  /** Delete a block; any children move up to its place. */
+  deleteBlock(loc: Loc, id: string, parentId?: string): void
+  /** Make a day's to-do repeat every weekday (or stop it repeating). */
+  setRepeat(loc: Loc, id: string, on: boolean): void
+  moveBlock(from: Loc, id: string, to: Loc): void
+  /** Tab: nest the block under its previous sibling. */
+  indentBlock(loc: Loc, id: string, parentId?: string): void
+  /** Shift+Tab: move the block out to sit after its parent. */
+  outdentBlock(loc: Loc, id: string, parentId: string): void
+  /** Create a page and switch to it; returns the new page's id. */
+  addList(name: string, kind?: PageKind): string
+  renameList(id: string, name: string): void
+  deleteList(id: string): void
+  addFolder(name: string): void
+  renameFolder(id: string, name: string): void
+  /** Delete a folder; its pages move back to the top level. */
+  deleteFolder(id: string): void
+  movePageToFolder(listId: string, folderId?: string): void
+  setPageCover(listId: string, cover?: string, coverCredit?: CoverCredit): void
+  setPageCoverPos(listId: string, coverPos: number): void
+  /** Journal: create an entry dated today, seeded from the page's template. */
+  addJournalEntry(listId: string): void
+  updateEntryDate(listId: string, entryId: string, date: string): void
+  deleteEntry(listId: string, entryId: string): void
+  addColumn(listId: string, name: string): void
+  renameColumn(listId: string, columnId: string, name: string): void
+  deleteColumn(listId: string, columnId: string): void
+  addCardField(listId: string, type: CardFieldType): void
+  renameCardField(listId: string, fieldId: string, name: string): void
+  deleteCardField(listId: string, fieldId: string): void
+  /** Create a tag with the next default color; returns its id. */
+  addBoardTag(listId: string, name: string): string
+  renameBoardTag(listId: string, tagId: string, name: string): void
+  setTagColor(listId: string, tagId: string, color: string): void
+  deleteBoardTag(listId: string, tagId: string): void
+  addTask(listId: string): void
+  updateTask(listId: string, taskId: string, patch: Partial<GanttTask>): void
+  deleteTask(listId: string, taskId: string): void
+  setAccent(accent: string): void
+  setTheme(theme: Theme): void
+  setBody(body: 'sans' | 'serif'): void
+  setCover(cover?: string, coverCredit?: CoverCredit): void
+  setUnsplashKey(unsplashKey?: string): void
+  setCoverPos(coverPos: number): void
+  setCoverHidden(coverHidden: boolean): void
+  setPageCoverHidden(listId: string, coverHidden: boolean): void
+  setCalendarConfig(config?: CalendarConfig): void
+  setAnthropicKey(anthropicKey?: string): void
+  /** Add this week's meetings as to-dos on their weekday; returns how many were new. */
+  addMeetings(meetings: Meeting[]): number
+  /** Session-only import state: 'importing', 'needs-auth', a result message, or null. */
+  calendarStatus: string | null
+  setCalendarStatus(status: string | null): void
+}
+
+export const useStore = create<Store>((set, get) => {
+  const update = (fn: (d: AppData) => AppData) => {
+    const data = fn(get().data)
+    set({ data })
+    void storage.save(data)
+  }
+
+  const editBlocks = (loc: Loc, parentId: string | undefined, fn: (blocks: Block[]) => Block[]) =>
+    update((d) => withBlocks(d, loc, inContainer(getBlocks(d, loc), parentId, fn)))
+
+  return {
+    data: defaultData(),
+    view: { name: 'week' },
+    focusId: null,
+    selected: [],
+
+    setView: (view) => set({ view }),
+    setFocus: (id) => set({ focusId: id }),
+    clearFocus: () => set({ focusId: null }),
+
+    addBlock: (loc, text, type = 'todo', parentId) =>
+      editBlocks(loc, parentId, (blocks) => [...blocks, newBlock(type, text)]),
+
+    insertAfter: (loc, id, type, parentId) => {
+      const block = newBlock(type)
+      editBlocks(loc, parentId, (blocks) => {
+        const i = blocks.findIndex((b) => b.id === id)
+        return [...blocks.slice(0, i + 1), block, ...blocks.slice(i + 1)]
+      })
+      set({ focusId: block.id })
+    },
+
+    updateBlock: (loc, id, patch, parentId) => {
+      editBlocks(loc, parentId, (blocks) =>
+        blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+      )
+      // A recurring to-do's text is shared by every instance this week.
+      if (patch.text === undefined || loc.kind !== 'day' || parentId) return
+      const routineId = get().data.week.days[loc.day].find((b) => b.id === id)?.routineId
+      if (!routineId) return
+      const text = patch.text
+      update((d) => ({
+        ...d,
+        routines: d.routines.map((r) => (r.id === routineId ? { ...r, text } : r)),
+        week: {
+          ...d.week,
+          days: Object.fromEntries(
+            DAY_KEYS.map((k) => [
+              k,
+              d.week.days[k].map((b) => (b.routineId === routineId ? { ...b, text } : b)),
+            ]),
+          ) as Week['days'],
+        },
+      }))
+    },
+
+    setRepeat: (loc, id, on) => {
+      if (loc.kind !== 'day') return
+      update((d) => {
+        const block = d.week.days[loc.day].find((b) => b.id === id)
+        if (!block) return d
+        if (on) {
+          if (block.routineId) return d
+          const routine = { id: uid(), text: block.text, repeat: 'weekdays' as const }
+          const days = {
+            ...d.week.days,
+            [loc.day]: d.week.days[loc.day].map((b) => (b.id === id ? { ...b, routineId: routine.id } : b)),
+          }
+          return {
+            ...d,
+            routines: [...d.routines, routine],
+            week: stampRoutines({ ...d.week, days }, [routine]),
+          }
+        }
+        const routineId = block.routineId
+        if (!routineId) return d
+        // Stop repeating: this instance becomes a plain to-do; the other days' copies go.
+        const days = Object.fromEntries(
+          DAY_KEYS.map((k) => [
+            k,
+            d.week.days[k].flatMap((b) => {
+              if (b.routineId !== routineId) return [b]
+              return b.id === id ? [{ ...b, routineId: undefined }] : []
+            }),
+          ]),
+        ) as Week['days']
+        return { ...d, routines: d.routines.filter((r) => r.id !== routineId), week: { ...d.week, days } }
+      })
+    },
+
+    convertBlock: (loc, id, type, parentId) =>
+      editBlocks(loc, parentId, (blocks) => convertIn(blocks, id, type)),
+
+    convertMany: (refs, type) => {
+      update((d) =>
+        refs.reduce(
+          (acc, ref) =>
+            withBlocks(
+              acc,
+              ref.loc,
+              inContainer(getBlocks(acc, ref.loc), ref.parentId, (blocks) =>
+                convertIn(blocks, ref.id, type),
+              ),
+            ),
+          d,
+        ),
+      )
+    },
+
+    toggleSelect: (ref) =>
+      set((s) => ({
+        selected: s.selected.some((r) => r.id === ref.id)
+          ? s.selected.filter((r) => r.id !== ref.id)
+          : [...s.selected, ref],
+      })),
+
+    clearSelection: () => set((s) => (s.selected.length ? { selected: [] } : {})),
+
+    deleteBlock: (loc, id, parentId) =>
+      editBlocks(loc, parentId, (blocks) =>
+        blocks.flatMap((b) => (b.id === id ? b.children ?? [] : [b])),
+      ),
+
+    indentBlock: (loc, id, parentId) =>
+      editBlocks(loc, parentId, (blocks) => {
+        const i = blocks.findIndex((b) => b.id === id)
+        if (i <= 0) return blocks
+        const prev = blocks[i - 1]
+        return [
+          ...blocks.slice(0, i - 1),
+          // Expand the new parent so the indented block stays visible.
+          { ...prev, collapsed: undefined, children: [...(prev.children ?? []), blocks[i]] },
+          ...blocks.slice(i + 1),
+        ]
+      }),
+
+    outdentBlock: (loc, id, parentId) =>
+      update((d) => {
+        const lift = (blocks: Block[]): Block[] =>
+          blocks.flatMap((b) => {
+            if (b.id === parentId) {
+              const child = (b.children ?? []).find((c) => c.id === id)
+              if (!child) return [b]
+              return [{ ...b, children: (b.children ?? []).filter((c) => c.id !== id) }, child]
+            }
+            if (b.children?.length) return [{ ...b, children: lift(b.children) }]
+            return [b]
+          })
+        return withBlocks(d, loc, lift(getBlocks(d, loc)))
+      }),
+
+    moveBlock: (from, id, to) =>
+      update((d) => {
+        if (sameLoc(from, to)) return d
+        const block = getBlocks(d, from).find((b) => b.id === id)
+        if (!block) return d
+        const removed = withBlocks(d, from, getBlocks(d, from).filter((b) => b.id !== id))
+        return withBlocks(removed, to, [...getBlocks(removed, to), block])
+      }),
+
+    addFolder: (name) =>
+      update((d) => ({ ...d, folders: [...d.folders, { id: uid(), name }] })),
+
+    renameFolder: (id, name) =>
+      update((d) => ({
+        ...d,
+        folders: d.folders.map((f) => (f.id === id ? { ...f, name } : f)),
+      })),
+
+    deleteFolder: (id) =>
+      update((d) => ({
+        ...d,
+        folders: d.folders.filter((f) => f.id !== id),
+        lists: d.lists.map((l) => (l.folderId === id ? { ...l, folderId: undefined } : l)),
+      })),
+
+    movePageToFolder: (listId, folderId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => (l.id === listId ? { ...l, folderId } : l)),
+      })),
+
+    addList: (name, kind = 'doc') => {
+      // New pages arrive with draft content to work off of, not a blank stare.
+      const today = new Date()
+      const inDays = (n: number) => {
+        const d = new Date(today)
+        d.setDate(d.getDate() + n)
+        return toISODate(d)
+      }
+      const extras: Partial<List> =
+        kind === 'journal'
+          ? {
+              template: [newBlock('bullet'), newBlock('bullet'), newBlock('bullet')],
+              entries: [
+                {
+                  id: uid(),
+                  date: toISODate(today),
+                  blocks: [newBlock('bullet'), newBlock('bullet'), newBlock('bullet')],
+                },
+              ],
+            }
+          : kind === 'board'
+            ? {
+                columns: [
+                  {
+                    id: uid(),
+                    name: 'To do',
+                    blocks: [newBlock('text', 'Sketch the idea'), newBlock('text', 'Collect references')],
+                  },
+                  { id: uid(), name: 'In progress', blocks: [newBlock('text', 'Build the prototype')] },
+                  { id: uid(), name: 'Done', blocks: [newBlock('text', 'Kick-off notes')] },
+                ],
+                cardFields: [
+                  { id: uid(), name: 'Assignee', type: 'person' as CardFieldType },
+                  { id: uid(), name: 'Due', type: 'date' as CardFieldType },
+                  { id: uid(), name: 'Tags', type: 'tags' as CardFieldType },
+                  { id: uid(), name: 'Description', type: 'text' as CardFieldType },
+                ],
+                // A couple of reference tags to work from.
+                tags: [
+                  { id: uid(), name: 'Home', color: '#30a46c' },
+                  { id: uid(), name: 'Work', color: '#5b5bd6' },
+                ],
+              }
+            : kind === 'gantt'
+              ? {
+                  tasks: [
+                    { id: uid(), name: 'Research', start: inDays(0), end: inDays(6) },
+                    { id: uid(), name: 'Design', start: inDays(4), end: inDays(11) },
+                    { id: uid(), name: 'Build', start: inDays(10), end: inDays(24) },
+                    { id: uid(), name: 'Launch', start: inDays(24), end: inDays(27) },
+                  ],
+                }
+              : {}
+      const list: List = { id: uid(), name, kind, items: [], ...extras }
+      update((d) => ({ ...d, lists: [...d.lists, list] }))
+      set({ view: { name: 'list', listId: list.id } })
+      return list.id
+    },
+
+    addColumn: (listId, name) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, columns: [...(l.columns ?? []), { id: uid(), name, blocks: [] }] }
+            : l,
+        ),
+      })),
+
+    renameColumn: (listId, columnId, name) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, columns: (l.columns ?? []).map((c) => (c.id === columnId ? { ...c, name } : c)) }
+            : l,
+        ),
+      })),
+
+    addBoardTag: (listId, name) => {
+      const id = uid()
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? {
+                ...l,
+                tags: [
+                  ...(l.tags ?? []),
+                  { id, name, color: TAG_COLORS[(l.tags?.length ?? 0) % TAG_COLORS.length] },
+                ],
+              }
+            : l,
+        ),
+      }))
+      return id
+    },
+
+    renameBoardTag: (listId, tagId, name) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, tags: (l.tags ?? []).map((t) => (t.id === tagId ? { ...t, name } : t)) }
+            : l,
+        ),
+      })),
+
+    setTagColor: (listId, tagId, color) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, tags: (l.tags ?? []).map((t) => (t.id === tagId ? { ...t, color } : t)) }
+            : l,
+        ),
+      })),
+
+    deleteBoardTag: (listId, tagId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId ? { ...l, tags: (l.tags ?? []).filter((t) => t.id !== tagId) } : l,
+        ),
+      })),
+
+    addCardField: (listId, type) => {
+      const defaults: Record<CardFieldType, string> = {
+        text: 'Text',
+        date: 'Date',
+        person: 'Person',
+        tags: 'Tags',
+      }
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, cardFields: [...(l.cardFields ?? []), { id: uid(), name: defaults[type], type }] }
+            : l,
+        ),
+      }))
+    },
+
+    renameCardField: (listId, fieldId, name) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, cardFields: (l.cardFields ?? []).map((f) => (f.id === fieldId ? { ...f, name } : f)) }
+            : l,
+        ),
+      })),
+
+    deleteCardField: (listId, fieldId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, cardFields: (l.cardFields ?? []).filter((f) => f.id !== fieldId) }
+            : l,
+        ),
+      })),
+
+    deleteColumn: (listId, columnId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId ? { ...l, columns: (l.columns ?? []).filter((c) => c.id !== columnId) } : l,
+        ),
+      })),
+
+    addTask: (listId) => {
+      const start = new Date()
+      const end = new Date()
+      end.setDate(end.getDate() + 7)
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? {
+                ...l,
+                tasks: [
+                  ...(l.tasks ?? []),
+                  { id: uid(), name: 'New task', start: toISODate(start), end: toISODate(end) },
+                ],
+              }
+            : l,
+        ),
+      }))
+    },
+
+    updateTask: (listId, taskId, patch) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => {
+          if (l.id !== listId) return l
+          return {
+            ...l,
+            tasks: (l.tasks ?? []).map((t) => {
+              if (t.id !== taskId) return t
+              const merged = { ...t, ...patch }
+              // Keep the range valid whichever end was edited.
+              if (merged.end < merged.start) {
+                if (patch.start) merged.end = merged.start
+                else merged.start = merged.end
+              }
+              return merged
+            }),
+          }
+        }),
+      })),
+
+    deleteTask: (listId, taskId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId ? { ...l, tasks: (l.tasks ?? []).filter((t) => t.id !== taskId) } : l,
+        ),
+      })),
+
+    setPageCover: (listId, cover, coverCredit) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, cover, coverCredit: cover ? coverCredit : undefined, coverPos: cover ? 50 : undefined }
+            : l,
+        ),
+      })),
+
+    setPageCoverPos: (listId, coverPos) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => (l.id === listId ? { ...l, coverPos } : l)),
+      })),
+
+    addJournalEntry: (listId) => {
+      const cloneBlocks = (blocks: Block[]): Block[] =>
+        blocks.map((b) => ({ ...b, id: uid(), children: b.children && cloneBlocks(b.children) }))
+      const entry: JournalEntry = { id: uid(), date: toISODate(new Date()), blocks: [] }
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, entries: [{ ...entry, blocks: cloneBlocks(l.template ?? []) }, ...(l.entries ?? [])] }
+            : l,
+        ),
+      }))
+    },
+
+    updateEntryDate: (listId, entryId, date) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, entries: (l.entries ?? []).map((e) => (e.id === entryId ? { ...e, date } : e)) }
+            : l,
+        ),
+      })),
+
+    deleteEntry: (listId, entryId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId ? { ...l, entries: (l.entries ?? []).filter((e) => e.id !== entryId) } : l,
+        ),
+      })),
+
+    renameList: (id, name) =>
+      update((d) => ({ ...d, lists: d.lists.map((l) => (l.id === id ? { ...l, name } : l)) })),
+
+    deleteList: (id) => {
+      update((d) => ({ ...d, lists: d.lists.filter((l) => l.id !== id) }))
+      set({ view: { name: 'week' } })
+    },
+
+    setAccent: (accent) => update((d) => ({ ...d, settings: { ...d.settings, accent } })),
+
+    setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
+    setBody: (body) => update((d) => ({ ...d, settings: { ...d.settings, body } })),
+
+    setCover: (cover, coverCredit) =>
+      update((d) => ({
+        ...d,
+        settings: {
+          ...d.settings,
+          cover,
+          coverCredit: cover ? coverCredit : undefined,
+          coverPos: cover ? 50 : undefined,
+        },
+      })),
+
+    setUnsplashKey: (unsplashKey) =>
+      update((d) => ({ ...d, settings: { ...d.settings, unsplashKey } })),
+
+    setCoverPos: (coverPos) =>
+      update((d) => ({ ...d, settings: { ...d.settings, coverPos } })),
+
+    setCoverHidden: (coverHidden) =>
+      update((d) => ({ ...d, settings: { ...d.settings, coverHidden } })),
+
+    setPageCoverHidden: (listId, coverHidden) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => (l.id === listId ? { ...l, coverHidden } : l)),
+      })),
+
+    setCalendarConfig: (calendar) =>
+      update((d) => ({ ...d, settings: { ...d.settings, calendar } })),
+
+    setAnthropicKey: (anthropicKey) =>
+      update((d) => ({ ...d, settings: { ...d.settings, anthropicKey } })),
+
+    calendarStatus: null,
+    setCalendarStatus: (calendarStatus) => set({ calendarStatus }),
+
+    addMeetings: (meetings) => {
+      const WEEKDAY_KEYS: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri']
+      const esc = (s: string) =>
+        s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      let added = 0
+      update((d) => {
+        const monday = parseISODate(d.week.start).getTime()
+        let days = d.week.days
+        for (const m of meetings) {
+          const local = new Date(m.start.getFullYear(), m.start.getMonth(), m.start.getDate())
+          const offset = Math.round((local.getTime() - monday) / 86_400_000)
+          if (offset < 0 || offset > 6) continue
+          const key: DayKey = offset <= 4 ? WEEKDAY_KEYS[offset] : 'weekend'
+          if (days[key].some((b) => b.eventId === m.id)) continue
+          const time = m.allDay
+            ? ''
+            : m.start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+          const text = time ? `<b>${esc(time)}</b> ${esc(m.title)}` : esc(m.title)
+          // Events sit at the top of the day, above the to-dos, in import order.
+          const list = days[key]
+          let cut = 0
+          while (cut < list.length && list[cut].eventId) cut++
+          const event = { id: uid(), type: 'todo' as BlockType, done: false, text, eventId: m.id }
+          days = { ...days, [key]: [...list.slice(0, cut), event, ...list.slice(cut)] }
+          added++
+        }
+        return {
+          ...d,
+          week: { ...d.week, days },
+          settings: {
+            ...d.settings,
+            calendar: d.settings.calendar && { ...d.settings.calendar, lastImport: d.week.start },
+          },
+        }
+      })
+      return added
+    },
+  }
+})

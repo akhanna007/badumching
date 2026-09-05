@@ -1,0 +1,580 @@
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import type { BodyFont, Folder, List, PageKind, Theme } from '../types'
+import { useStore, type Loc, type View } from '../store'
+import { formatWeekShort } from '../week'
+import { useTodoDrop } from './TodoSection'
+import { CalendarSettings } from './CalendarSettings'
+import { applyDefaultPageCover } from '../unsplash'
+
+export const ACCENTS = [
+  { id: 'iris', color: '#5b5bd6' },
+  { id: 'teal', color: '#12a594' },
+  { id: 'green', color: '#30a46c' },
+  { id: 'amber', color: '#d97706' },
+  { id: 'rose', color: '#e93d82' },
+  { id: 'graphite', color: '#5c5c66' },
+]
+
+const THEMES: { id: Theme; label: string }[] = [
+  { id: 'light', label: 'Light' },
+  { id: 'system', label: 'Auto' },
+  { id: 'dark', label: 'Dark' },
+]
+
+const BODY_FONTS: { id: BodyFont; label: string }[] = [
+  { id: 'sans', label: 'Sans' },
+  { id: 'serif', label: 'Serif' },
+]
+
+/** Pages dragged between sidebar folders. */
+const PAGE_DRAG = 'application/x-badumching-page'
+
+const STAR = 'M36.5 6.3Q37.74 11.26 42.7 12.5Q37.74 13.74 36.5 18.7Q35.26 13.74 30.3 12.5Q35.26 11.26 36.5 6.3Z'
+
+function Diamond({ cx, cy, s, mask }: { cx: number; cy: number; s: number; mask?: string }) {
+  return (
+    <rect
+      x={cx - s / 2}
+      y={cy - s / 2}
+      width={s}
+      height={s}
+      rx={s * 0.12}
+      transform={`rotate(45 ${cx} ${cy})`}
+      mask={mask}
+    />
+  )
+}
+
+/**
+ * The rimshot as a mark: a beat, a bigger beat, and the crash, three diamonds
+ * rising on a shallow diagonal. The crash has a four-point burst cut out of it.
+ */
+function BrandMark({ height = 40 }: { height?: number }) {
+  const maskId = 'crash-' + useId().replace(/[^a-zA-Z0-9]/g, '')
+  return (
+    <svg
+      className="brand-mark"
+      viewBox="0 0 50 27"
+      width={Math.round((height * 50) / 27)}
+      height={height}
+      role="img"
+      aria-label="badumching"
+    >
+      <defs>
+        <mask id={maskId}>
+          <rect width="50" height="27" fill="#fff" />
+          <path d={STAR} fill="#000" />
+        </mask>
+      </defs>
+      <g fill="currentColor">
+        <Diamond cx={5} cy={22} s={6} />
+        <Diamond cx={17} cy={18.5} s={9} />
+        <Diamond cx={36.5} cy={12.5} s={17} mask={`url(#${maskId})`} />
+      </g>
+    </svg>
+  )
+}
+
+type IconName =
+  | 'week'
+  | 'list'
+  | 'doc'
+  | 'journal'
+  | 'board'
+  | 'gantt'
+  | 'folder'
+  | 'plus'
+  | 'archive'
+  | 'sync'
+  | 'chevron'
+
+/** 16px stroke icons for the nav; all share one line weight so they read as a set. */
+function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: string }) {
+  const shared = {
+    className,
+    viewBox: '0 0 16 16',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.5,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true,
+  }
+  switch (name) {
+    case 'week':
+      return (
+        <svg {...shared}>
+          <rect x="2" y="3" width="12" height="11" rx="2" />
+          <path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3" />
+        </svg>
+      )
+    case 'list':
+      return (
+        <svg {...shared}>
+          <path d="M5.5 4h8.5M5.5 8h8.5M5.5 12h8.5" />
+          <circle cx="2.5" cy="4" r=".9" fill="currentColor" stroke="none" />
+          <circle cx="2.5" cy="8" r=".9" fill="currentColor" stroke="none" />
+          <circle cx="2.5" cy="12" r=".9" fill="currentColor" stroke="none" />
+        </svg>
+      )
+    case 'doc':
+      return (
+        <svg {...shared}>
+          <path d="M4 1.5h5.5L13 5v9.5H4z" />
+          <path d="M9.5 1.5V5H13M6.5 8.5h3M6.5 11h3" />
+        </svg>
+      )
+    case 'journal':
+      return (
+        <svg {...shared}>
+          <path d="M3 2.5h8a2 2 0 0 1 2 2v9h-8a2 2 0 0 1-2-2z" />
+          <path d="M5.5 2.5v11M8.5 6.2c.5-1 2-1 2.3.1.2.9-1.2 2-2.3 2.6-1.1-.6-2.5-1.7-2.3-2.6.3-1.1 1.8-1.1 2.3-.1z" fill="currentColor" stroke="none" opacity=".7" />
+        </svg>
+      )
+    case 'board':
+      return (
+        <svg {...shared}>
+          <rect x="1.5" y="2.5" width="3.6" height="11" rx="1" />
+          <rect x="6.2" y="2.5" width="3.6" height="7.5" rx="1" />
+          <rect x="10.9" y="2.5" width="3.6" height="9.5" rx="1" />
+        </svg>
+      )
+    case 'gantt':
+      return (
+        <svg {...shared} strokeWidth={2.2}>
+          <path d="M2 4h6.5M5.5 8h8M2.5 12h5" />
+        </svg>
+      )
+    case 'folder':
+      return (
+        <svg {...shared}>
+          <path d="M1.5 4A1.5 1.5 0 0 1 3 2.5h3l2 2h5A1.5 1.5 0 0 1 14.5 6v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12z" />
+        </svg>
+      )
+    case 'plus':
+      return (
+        <svg {...shared}>
+          <path d="M8 3v10M3 8h10" />
+        </svg>
+      )
+    case 'archive':
+      return (
+        <svg {...shared}>
+          <rect x="1.5" y="2.5" width="13" height="3.5" rx="1" />
+          <path d="M3 6v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6M6.5 9h3" />
+        </svg>
+      )
+    case 'sync':
+      return (
+        <svg {...shared}>
+          <path d="M13 8a5 5 0 0 1-8.6 3.5M3 8a5 5 0 0 1 8.6-3.5" />
+          <path d="M11.5 1.8v2.9h-2.9M4.5 14.2v-2.9h2.9" />
+        </svg>
+      )
+    case 'chevron':
+      return (
+        <svg {...shared} width="12" height="12">
+          <path d="M6 3.5 10.5 8 6 12.5" />
+        </svg>
+      )
+  }
+}
+
+const sameView = (a: View, b: View) =>
+  a.name === b.name &&
+  (a.name !== 'list' || a.listId === (b as { listId: string }).listId) &&
+  (a.name !== 'archive' || a.weekId === (b as { weekId: string }).weekId)
+
+/** A nav row; `dropLoc` accepts todo drops, `pageId` makes the row draggable into folders. */
+function NavItem({
+  view,
+  dropLoc,
+  pageId,
+  children,
+}: {
+  view: View
+  dropLoc?: Loc
+  pageId?: string
+  children: ReactNode
+}) {
+  const current = useStore((s) => s.view)
+  const setView = useStore((s) => s.setView)
+  const { over, dropProps } = useTodoDrop(dropLoc)
+
+  return (
+    <button
+      className={'nav-item' + (sameView(current, view) ? ' active' : '') + (over ? ' drag-over' : '')}
+      onClick={() => setView(view)}
+      draggable={!!pageId}
+      onDragStart={
+        pageId
+          ? (e) => {
+              e.dataTransfer.setData(PAGE_DRAG, pageId)
+              e.dataTransfer.effectAllowed = 'move'
+            }
+          : undefined
+      }
+      {...dropProps}
+    >
+      {children}
+    </button>
+  )
+}
+
+const pageIcon = (kind: PageKind | undefined): IconName =>
+  kind === 'journal' ? 'journal' : kind === 'board' ? 'board' : kind === 'gantt' ? 'gantt' : 'doc'
+
+function PageRow({ page }: { page: List }) {
+  const kind = page.kind ?? 'doc'
+  const dropLoc: Loc | undefined =
+    kind === 'journal' || kind === 'gantt'
+      ? undefined
+      : kind === 'board'
+        ? page.columns?.length
+          ? { kind: 'column', listId: page.id, columnId: page.columns[0].id }
+          : undefined
+        : { kind: 'list', listId: page.id }
+  return (
+    <NavItem view={{ name: 'list', listId: page.id }} dropLoc={dropLoc} pageId={page.id}>
+      <Icon name={pageIcon(kind)} />
+      <span className="nav-text">{page.name}</span>
+    </NavItem>
+  )
+}
+
+function FolderRow({ folder, pages }: { folder: Folder; pages: List[] }) {
+  const renameFolder = useStore((s) => s.renameFolder)
+  const deleteFolder = useStore((s) => s.deleteFolder)
+  const movePageToFolder = useStore((s) => s.movePageToFolder)
+  const [open, setOpen] = useState(true)
+  const [renaming, setRenaming] = useState(false)
+  const [over, setOver] = useState(false)
+
+  return (
+    <div className="side-folder">
+      <div
+        className={'nav-item folder-row' + (over ? ' drag-over' : '')}
+        role="button"
+        onClick={() => !renaming && setOpen((o) => !o)}
+        onDoubleClick={() => setRenaming(true)}
+        onDragOver={(e: DragEvent) => {
+          if (!e.dataTransfer.types.includes(PAGE_DRAG)) return
+          e.preventDefault()
+          setOver(true)
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(e: DragEvent) => {
+          setOver(false)
+          const id = e.dataTransfer.getData(PAGE_DRAG)
+          if (!id) return
+          e.preventDefault()
+          movePageToFolder(id, folder.id)
+          setOpen(true)
+        }}
+      >
+        <span className={'caret' + (open ? ' open' : '')}>
+          <Icon name="chevron" className="" />
+        </span>
+        <Icon name="folder" />
+        {renaming ? (
+          <input
+            className="nav-input inline"
+            autoFocus
+            value={folder.name}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(e) => renameFolder(folder.id, e.target.value)}
+            onBlur={() => setRenaming(false)}
+            onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setRenaming(false)}
+          />
+        ) : (
+          <span className="nav-text" title="Double-click to rename">
+            {folder.name}
+          </span>
+        )}
+        <button
+          className="remove folder-remove"
+          aria-label="Delete folder"
+          onClick={(e) => {
+            e.stopPropagation()
+            if (
+              pages.length === 0 ||
+              confirm(`Delete folder “${folder.name}”? Its ${pages.length} pages move back out.`)
+            ) {
+              deleteFolder(folder.id)
+            }
+          }}
+        >
+          ×
+        </button>
+      </div>
+      {open && (
+        <div className="folder-items">
+          {pages.length === 0 && <div className="folder-empty">Drag pages here</div>}
+          {pages.map((l) => (
+            <PageRow key={l.id} page={l} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+type PanelKind = PageKind | 'folder'
+
+const PANEL_KINDS: { id: PanelKind; icon: IconName; label: string; desc: string }[] = [
+  { id: 'doc', icon: 'doc', label: 'Page', desc: 'Freeform blocks & to-dos' },
+  { id: 'journal', icon: 'journal', label: 'Journal', desc: 'Dated entries from a template' },
+  { id: 'board', icon: 'board', label: 'Board', desc: 'Kanban columns & cards' },
+  { id: 'gantt', icon: 'gantt', label: 'Gantt', desc: 'Tasks on a timeline' },
+  { id: 'folder', icon: 'folder', label: 'Folder', desc: 'Group pages in the sidebar' },
+]
+
+function NewPage() {
+  const addList = useStore((s) => s.addList)
+  const addFolder = useStore((s) => s.addFolder)
+  const [open, setOpen] = useState(false)
+  const [closing, setClosing] = useState(false)
+  const [kind, setKind] = useState<PanelKind>('doc')
+  const [name, setName] = useState('')
+  const [top, setTop] = useState(200)
+  const btnRef = useRef<HTMLButtonElement>(null)
+
+  const openPanel = () => {
+    const r = btnRef.current!.getBoundingClientRect()
+    setTop(Math.max(12, Math.min(r.top - 8, window.innerHeight - 430)))
+    setKind('doc')
+    setName('')
+    setClosing(false)
+    setOpen(true)
+  }
+
+  // Fold away, then unmount once the exit animation has played.
+  const close = () => {
+    setClosing(true)
+    setTimeout(() => {
+      setOpen(false)
+      setClosing(false)
+    }, 140)
+  }
+
+  const create = () => {
+    if (!name.trim()) return
+    if (kind === 'folder') {
+      addFolder(name.trim())
+    } else {
+      const id = addList(name.trim(), kind)
+      // Fire-and-forget: new pages get a themed Unsplash cover when a key is set.
+      void applyDefaultPageCover(id, name.trim())
+    }
+    close()
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.new-page-panel, .new-page-btn')) close()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        className="nav-item quiet new-page-btn"
+        onClick={() => (open ? close() : openPanel())}
+      >
+        <Icon name="plus" />
+        New page
+      </button>
+      {open &&
+        createPortal(
+          <div className={'new-page-panel' + (closing ? ' closing' : '')} style={{ top }}>
+            <div className="panel-title">New page</div>
+            <input
+              className="text-field"
+              autoFocus
+              placeholder="Name it…"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && create()}
+            />
+            <div className="panel-kinds">
+              {PANEL_KINDS.map((k) => (
+                <button
+                  key={k.id}
+                  className={'panel-kind' + (kind === k.id ? ' sel' : '')}
+                  onClick={() => setKind(k.id)}
+                >
+                  <Icon name={k.icon} />
+                  <span className="pk-label">{k.label}</span>
+                  <span className="pk-desc">{k.desc}</span>
+                </button>
+              ))}
+            </div>
+            <div className="panel-foot">
+              <button className="ghost-btn" onClick={close}>
+                Cancel
+              </button>
+              <button className="primary-btn small" disabled={!name.trim()} onClick={create}>
+                Create
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  )
+}
+
+export function Sidebar() {
+  const lists = useStore((s) => s.data.lists)
+  const folders = useStore((s) => s.data.folders)
+  const movePageToFolder = useStore((s) => s.movePageToFolder)
+  const archive = useStore((s) => s.data.archive)
+  const settings = useStore((s) => s.data.settings)
+  const setAccent = useStore((s) => s.setAccent)
+  const setTheme = useStore((s) => s.setTheme)
+  const setBody = useStore((s) => s.setBody)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const [calOpen, setCalOpen] = useState(false)
+  // Small viewports collapse everything but the logo behind this toggle.
+  const [menuOpen, setMenuOpen] = useState(false)
+  const calendar = useStore((s) => s.data.settings.calendar)
+
+  return (
+    <aside className={'sidebar' + (menuOpen ? ' open' : '')}>
+      <div className="brand">
+        <BrandMark />
+        <button
+          className="menu-toggle"
+          aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+          aria-expanded={menuOpen}
+          onClick={() => setMenuOpen((o) => !o)}
+        >
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+            <path className="bar-1" d="M3 6h14" />
+            <path className="bar-2" d="M3 10h14" />
+            <path className="bar-3" d="M3 14h14" />
+          </svg>
+        </button>
+      </div>
+      <div
+        className="sidebar-menu"
+        onClick={(e) => {
+          // Choosing a page closes the menu; folders, "New page" and settings keep it open.
+          const item = (e.target as HTMLElement).closest('.nav-item')
+          if (item && !item.classList.contains('folder') && !item.classList.contains('quiet')) setMenuOpen(false)
+        }}
+      >
+      <div className="sidebar-menu-inner">
+      <nav className="nav">
+        <NavItem view={{ name: 'week' }}>
+          <Icon name="week" />
+          <span className="nav-text">This Week</span>
+        </NavItem>
+
+        <div
+          className="nav-label"
+          onDragOver={(e: DragEvent) => {
+            if (e.dataTransfer.types.includes(PAGE_DRAG)) e.preventDefault()
+          }}
+          onDrop={(e: DragEvent) => {
+            const id = e.dataTransfer.getData(PAGE_DRAG)
+            if (id) movePageToFolder(id, undefined)
+          }}
+        >
+          Pages
+        </div>
+        {lists
+          .filter((l) => !l.folderId || !folders.some((f) => f.id === l.folderId))
+          .map((l) => (
+            <PageRow key={l.id} page={l} />
+          ))}
+        {folders.map((f) => (
+          <FolderRow key={f.id} folder={f} pages={lists.filter((l) => l.folderId === f.id)} />
+        ))}
+        <NewPage />
+
+        <button
+          className="nav-item folder"
+          aria-expanded={archiveOpen}
+          onClick={() => setArchiveOpen((o) => !o)}
+        >
+          <span className={'caret' + (archiveOpen ? ' open' : '')}>
+            <Icon name="chevron" className="" />
+          </span>
+          <span className="nav-text">Weekly Archive</span>
+          {archive.length > 0 && <span className="nav-count">{archive.length}</span>}
+        </button>
+        {archiveOpen && (
+          <div className="folder-items">
+            {archive.length === 0 && <div className="folder-empty">Nothing archived yet</div>}
+            {archive.map((w) => (
+              <NavItem key={w.id} view={{ name: 'archive', weekId: w.id }}>
+                <span className="nav-text">Week of {formatWeekShort(w.start)}</span>
+              </NavItem>
+            ))}
+          </div>
+        )}
+      </nav>
+
+      <footer className="sidebar-foot">
+        <button className="nav-item quiet cal-link" onClick={() => setCalOpen(true)}>
+          <Icon name="sync" />
+          <span className="nav-text">Calendar sync</span>
+          <span className="cal-provider">
+            <span className={'cal-dot' + (calendar ? ' on' : '')} />
+            {calendar ? (calendar.provider === 'google' ? 'Google' : 'Outlook') : 'Off'}
+          </span>
+        </button>
+        <div className="swatches" role="group" aria-label="Accent color">
+          {ACCENTS.map((a) => (
+            <button
+              key={a.id}
+              className={'swatch' + (settings.accent === a.id ? ' active' : '')}
+              style={{ background: a.color }}
+              aria-label={a.id}
+              onClick={() => setAccent(a.id)}
+            />
+          ))}
+        </div>
+        <div className="theme-seg" role="group" aria-label="Body font">
+          {BODY_FONTS.map((b) => (
+            <button
+              key={b.id}
+              className={((settings.body ?? 'sans') === b.id ? 'active' : '') + (b.id === 'serif' ? ' serif' : '')}
+              onClick={() => setBody(b.id)}
+            >
+              {b.label}
+            </button>
+          ))}
+        </div>
+        <div className="theme-seg" role="group" aria-label="Theme">
+          {THEMES.map((t) => (
+            <button
+              key={t.id}
+              className={settings.theme === t.id ? 'active' : ''}
+              onClick={() => setTheme(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </footer>
+      </div>
+      </div>
+      {calOpen && <CalendarSettings onClose={() => setCalOpen(false)} />}
+    </aside>
+  )
+}
