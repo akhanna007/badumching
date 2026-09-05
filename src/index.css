@@ -485,6 +485,7 @@ input {
 }
 
 .cal-dot.on { background: #30a46c; }
+.cal-dot.err { background: #e5484d; }
 
 .cal-controls {
   margin-left: auto;
@@ -576,6 +577,8 @@ input {
   line-height: 1.5;
   color: var(--muted);
 }
+
+.field-help.error { color: #e5484d; }
 
 .field-help code {
   font-size: 11px;

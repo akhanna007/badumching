@@ -165,6 +165,8 @@ export interface Routine {
 
 export interface AppData {
   version: 1
+  /** When this document last changed on any device (ms since epoch); newer wins when syncing. */
+  updatedAt?: number
   week: Week
   archive: Week[]
   lists: List[]

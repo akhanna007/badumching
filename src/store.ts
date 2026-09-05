@@ -224,11 +224,13 @@ interface Store {
   /** Session-only import state: 'importing', 'needs-auth', a result message, or null. */
   calendarStatus: string | null
   setCalendarStatus(status: string | null): void
+  /** Swap in a whole document from the sync backend; keeps its own updatedAt. */
+  replaceData(data: AppData): void
 }
 
 export const useStore = create<Store>((set, get) => {
   const update = (fn: (d: AppData) => AppData) => {
-    const data = fn(get().data)
+    const data = { ...fn(get().data), updatedAt: Date.now() }
     set({ data })
     void storage.save(data)
   }
@@ -238,6 +240,10 @@ export const useStore = create<Store>((set, get) => {
 
   return {
     data: defaultData(),
+    replaceData: (data) => {
+      set({ data })
+      void storage.save(data)
+    },
     view: { name: 'week' },
     focusId: null,
     selected: [],

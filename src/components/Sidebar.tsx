@@ -5,6 +5,8 @@ import { useStore, type Loc, type View } from '../store'
 import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
 import { CalendarSettings } from './CalendarSettings'
+import { AccountSettings } from './AccountSettings'
+import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
 
 export const ACCENTS = [
@@ -29,6 +31,22 @@ const BODY_FONTS: { id: BodyFont; label: string }[] = [
   { id: 'sans', label: 'Sans' },
   { id: 'serif', label: 'Serif' },
 ]
+
+const SYNC_LABEL: Record<SyncStatus, string> = {
+  unconfigured: 'Off',
+  'signed-out': 'Sign in',
+  syncing: 'Syncing',
+  synced: 'On',
+  error: 'Error',
+}
+
+const SYNC_DOT: Record<SyncStatus, string> = {
+  unconfigured: '',
+  'signed-out': '',
+  syncing: '',
+  synced: ' on',
+  error: ' err',
+}
 
 /** Pages dragged between sidebar folders. */
 const PAGE_DRAG = 'application/x-badumching-page'
@@ -97,6 +115,7 @@ type IconName =
   | 'plus'
   | 'archive'
   | 'sync'
+  | 'cloud'
   | 'chevron'
 
 /** 16px stroke icons for the nav; all share one line weight so they read as a set. */
@@ -180,6 +199,12 @@ function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: st
         <svg {...shared}>
           <path d="M13 8a5 5 0 0 1-8.6 3.5M3 8a5 5 0 0 1 8.6-3.5" />
           <path d="M11.5 1.8v2.9h-2.9M4.5 14.2v-2.9h2.9" />
+        </svg>
+      )
+    case 'cloud':
+      return (
+        <svg {...shared}>
+          <path d="M5 13h6.5a3 3 0 0 0 .3-6A4.3 4.3 0 0 0 3.6 8.6 2.3 2.3 0 0 0 5 13z" />
         </svg>
       )
     case 'chevron':
@@ -462,6 +487,8 @@ export function Sidebar() {
   const [menuOpen, setMenuOpen] = useState(false)
   const calendar = useStore((s) => s.data.settings.calendar)
   const customAccent = isHexColor(settings.accent)
+  const sync = useSync()
+  const [syncOpen, setSyncOpen] = useState(false)
 
   return (
     <aside className={'sidebar' + (menuOpen ? ' open' : '')}>
@@ -549,6 +576,14 @@ export function Sidebar() {
             {calendar ? (calendar.provider === 'google' ? 'Google' : 'Outlook') : 'Off'}
           </span>
         </button>
+        <button className="nav-item quiet cal-link" onClick={() => setSyncOpen(true)}>
+          <Icon name="cloud" />
+          <span className="nav-text">Sync</span>
+          <span className="cal-provider">
+            <span className={'cal-dot' + SYNC_DOT[sync.status]} />
+            {SYNC_LABEL[sync.status]}
+          </span>
+        </button>
         <div className="swatches" role="group" aria-label="Accent color">
           {ACCENTS.map((a) => (
             <button
@@ -599,6 +634,7 @@ export function Sidebar() {
       </div>
       </div>
       {calOpen && <CalendarSettings onClose={() => setCalOpen(false)} />}
+      {syncOpen && <AccountSettings onClose={() => setSyncOpen(false)} />}
     </aside>
   )
 }

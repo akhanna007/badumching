@@ -1,0 +1,13 @@
+# Netlify build settings for the Vite app.
+# Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in the Netlify UI
+# (Site configuration → Environment variables); .env stays out of git.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# Single-page app: every path serves index.html (the magic-link return lands on / anyway).
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
