@@ -11,23 +11,23 @@
   --border-strong: #d2cdc1;
   --shadow: 0 1px 2px rgb(28 26 22 / 4%), 0 2px 8px rgb(28 26 22 / 4%);
   --shadow-lift: 0 2px 4px rgb(28 26 22 / 5%), 0 8px 20px rgb(28 26 22 / 7%);
-  /* Accent-tinted stack used by the today card and by cards on hover. */
+  /* Ink-tinted lift for the today card (and its hover): the page's warm near-black, never the accent. */
   --card-lift:
-    0 1px 2px color-mix(in srgb, var(--accent) 20%, transparent),
-    0 4px 8px -2px color-mix(in srgb, var(--accent) 18%, transparent),
-    0 12px 24px -8px color-mix(in srgb, var(--accent) 24%, transparent),
-    0 24px 40px -16px color-mix(in srgb, var(--accent) 20%, transparent);
+    0 1px 2px rgb(28 26 22 / 5%),
+    0 4px 8px -2px rgb(28 26 22 / 5%),
+    0 12px 24px -8px rgb(28 26 22 / 9%),
+    0 24px 40px -16px rgb(28 26 22 / 12%);
   --card-lift-hover:
-    0 1px 2px color-mix(in srgb, var(--accent) 24%, transparent),
-    0 4px 8px -2px color-mix(in srgb, var(--accent) 22%, transparent),
-    0 12px 24px -8px color-mix(in srgb, var(--accent) 30%, transparent),
-    0 24px 40px -16px color-mix(in srgb, var(--accent) 26%, transparent);
+    0 1px 2px rgb(28 26 22 / 6%),
+    0 4px 8px -2px rgb(28 26 22 / 7%),
+    0 12px 24px -8px rgb(28 26 22 / 12%),
+    0 24px 40px -16px rgb(28 26 22 / 16%);
   --accent: #5b5bd6;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --hover: color-mix(in srgb, var(--text) 5%, transparent);
   --serif: 'Instrument Serif', Georgia, 'Times New Roman', serif;
-  --sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --display: 'Gabarito', 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --sans: 'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --display: 'Gabarito', 'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --body-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
 }
 
@@ -50,6 +50,8 @@
     --border-strong: #38352e;
     --shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
     --shadow-lift: inset 0 1px 0 rgb(255 255 255 / 5.5%);
+    --card-lift: inset 0 1px 0 rgb(255 255 255 / 7%), 0 12px 24px -8px rgb(0 0 0 / 40%), 0 24px 40px -16px rgb(0 0 0 / 45%);
+    --card-lift-hover: inset 0 1px 0 rgb(255 255 255 / 9%), 0 12px 24px -8px rgb(0 0 0 / 50%), 0 24px 40px -16px rgb(0 0 0 / 55%);
   }
 }
 :root[data-theme='dark'] {
@@ -64,6 +66,8 @@
   --border-strong: #38352e;
   --shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
   --shadow-lift: inset 0 1px 0 rgb(255 255 255 / 5.5%);
+  --card-lift: inset 0 1px 0 rgb(255 255 255 / 7%), 0 12px 24px -8px rgb(0 0 0 / 40%), 0 24px 40px -16px rgb(0 0 0 / 45%);
+  --card-lift-hover: inset 0 1px 0 rgb(255 255 255 / 9%), 0 12px 24px -8px rgb(0 0 0 / 50%), 0 24px 40px -16px rgb(0 0 0 / 55%);
 }
 
 /* ————— base ————— */
@@ -776,7 +780,7 @@ input {
 
 .day-hint {
   margin: 2px 0 6px;
-  font-family: var(--serif);
+  font-family: var(--body-serif);
   font-style: italic;
   font-size: 14px;
   line-height: 1.45;
@@ -1030,6 +1034,13 @@ input {
 .todo-text::placeholder { color: var(--faint); }
 
 /* ————— body font ————— */
+/* Italics inside body text set in Newsreader; Instrument Serif stays reserved for date numerals. */
+.block-text em,
+.block-text i {
+  font-family: var(--body-serif);
+  font-size: 1.08em;
+}
+
 :root[data-body='serif'] .block-text:not(.h1),
 :root[data-body='serif'] .add-input {
   font-family: var(--body-serif);
