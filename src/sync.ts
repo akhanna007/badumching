@@ -32,6 +32,8 @@ export const useSync = create<SyncState>(() => ({
 }))
 
 const TABLE = 'planners'
+/** localStorage slot holding this device's document from just before a sign-in replaced it. */
+export const BACKUP_KEY = 'badumching:data:before-sync'
 /** How long after the last edit to push (ms). Typing produces many edits; one upload is plenty. */
 const PUSH_DELAY = 800
 
@@ -106,8 +108,11 @@ async function pull(): Promise<void> {
   if (error) return fail(error.message)
   const remote = (row?.data ?? null) as AppData | null
   const local = useStore.getState().data
-  if (remote && stamp(remote) > stamp(local)) applyRemote(remote)
-  else if (!remote || stamp(local) > stamp(remote)) return push()
+  if (remote && stamp(remote) > stamp(local)) {
+    // Signing in replaces whatever this device had. Keep that copy so a wrong-order sign-in is recoverable.
+    localStorage.setItem(BACKUP_KEY, JSON.stringify(local))
+    applyRemote(remote)
+  } else if (!remote || stamp(local) > stamp(remote)) return push()
   useSync.setState({ status: 'synced', syncedAt: Date.now() })
 }
 

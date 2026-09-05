@@ -56,18 +56,77 @@ export function newBlock(type: BlockType = 'todo', text = ''): Block {
   return { id: uid(), type, text, ...(type === 'todo' ? { done: false } : {}) }
 }
 
+/** A fresh page of the given kind, seeded with draft content to work off of, not a blank stare. */
+export function newList(name: string, kind: PageKind = 'doc'): List {
+  const today = new Date()
+  const inDays = (n: number) => {
+    const d = new Date(today)
+    d.setDate(d.getDate() + n)
+    return toISODate(d)
+  }
+  const extras: Partial<List> =
+    kind === 'journal'
+      ? {
+          template: [newBlock('bullet'), newBlock('bullet'), newBlock('bullet')],
+          entries: [
+            {
+              id: uid(),
+              date: toISODate(today),
+              blocks: [newBlock('bullet'), newBlock('bullet'), newBlock('bullet')],
+            },
+          ],
+        }
+      : kind === 'board'
+        ? {
+            columns: [
+              {
+                id: uid(),
+                name: 'To do',
+                blocks: [newBlock('text', 'Sketch the idea'), newBlock('text', 'Collect references')],
+              },
+              { id: uid(), name: 'In progress', blocks: [newBlock('text', 'Build the prototype')] },
+              { id: uid(), name: 'Done', blocks: [newBlock('text', 'Kick-off notes')] },
+            ],
+            cardFields: [
+              { id: uid(), name: 'Assignee', type: 'person' as CardFieldType },
+              { id: uid(), name: 'Due', type: 'date' as CardFieldType },
+              { id: uid(), name: 'Tags', type: 'tags' as CardFieldType },
+              { id: uid(), name: 'Description', type: 'text' as CardFieldType },
+            ],
+            // A couple of reference tags to work from.
+            tags: [
+              { id: uid(), name: 'Home', color: '#30a46c' },
+              { id: uid(), name: 'Work', color: '#5b5bd6' },
+            ],
+          }
+        : kind === 'gantt'
+          ? {
+              tasks: [
+                { id: uid(), name: 'Research', start: inDays(0), end: inDays(6) },
+                { id: uid(), name: 'Design', start: inDays(4), end: inDays(11) },
+                { id: uid(), name: 'Build', start: inDays(10), end: inDays(24) },
+                { id: uid(), name: 'Launch', start: inDays(24), end: inDays(27) },
+              ],
+            }
+          : {}
+  return { id: uid(), name, kind, items: [], ...extras }
+}
+
 export function defaultData(): AppData {
   return {
     version: 1,
     week: emptyWeek(weekStart()),
     archive: [],
     lists: [
-      { id: uid(), name: 'Icebox', kind: 'doc', items: [] },
-      { id: uid(), name: 'IC Meta', kind: 'doc', items: [] },
+      newList('Icebox', 'doc'),
+      newList('Board', 'board'),
+      newList('Gratitude Journal', 'journal'),
+      newList('Gantt', 'gantt'),
     ],
     folders: [],
     routines: [],
-    settings: { accent: 'iris', theme: 'system' },
+    // The week opens under a night-sky badlands photo, cropped near its lower third.
+    settings: { accent: '#5b979f', theme: 'system', cover: '/covers/week.jpg', coverPos: 73 },
   }
 }
 
@@ -415,59 +474,7 @@ export const useStore = create<Store>((set, get) => {
       })),
 
     addList: (name, kind = 'doc') => {
-      // New pages arrive with draft content to work off of, not a blank stare.
-      const today = new Date()
-      const inDays = (n: number) => {
-        const d = new Date(today)
-        d.setDate(d.getDate() + n)
-        return toISODate(d)
-      }
-      const extras: Partial<List> =
-        kind === 'journal'
-          ? {
-              template: [newBlock('bullet'), newBlock('bullet'), newBlock('bullet')],
-              entries: [
-                {
-                  id: uid(),
-                  date: toISODate(today),
-                  blocks: [newBlock('bullet'), newBlock('bullet'), newBlock('bullet')],
-                },
-              ],
-            }
-          : kind === 'board'
-            ? {
-                columns: [
-                  {
-                    id: uid(),
-                    name: 'To do',
-                    blocks: [newBlock('text', 'Sketch the idea'), newBlock('text', 'Collect references')],
-                  },
-                  { id: uid(), name: 'In progress', blocks: [newBlock('text', 'Build the prototype')] },
-                  { id: uid(), name: 'Done', blocks: [newBlock('text', 'Kick-off notes')] },
-                ],
-                cardFields: [
-                  { id: uid(), name: 'Assignee', type: 'person' as CardFieldType },
-                  { id: uid(), name: 'Due', type: 'date' as CardFieldType },
-                  { id: uid(), name: 'Tags', type: 'tags' as CardFieldType },
-                  { id: uid(), name: 'Description', type: 'text' as CardFieldType },
-                ],
-                // A couple of reference tags to work from.
-                tags: [
-                  { id: uid(), name: 'Home', color: '#30a46c' },
-                  { id: uid(), name: 'Work', color: '#5b5bd6' },
-                ],
-              }
-            : kind === 'gantt'
-              ? {
-                  tasks: [
-                    { id: uid(), name: 'Research', start: inDays(0), end: inDays(6) },
-                    { id: uid(), name: 'Design', start: inDays(4), end: inDays(11) },
-                    { id: uid(), name: 'Build', start: inDays(10), end: inDays(24) },
-                    { id: uid(), name: 'Launch', start: inDays(24), end: inDays(27) },
-                  ],
-                }
-              : {}
-      const list: List = { id: uid(), name, kind, items: [], ...extras }
+      const list = newList(name, kind)
       update((d) => ({ ...d, lists: [...d.lists, list] }))
       set({ view: { name: 'list', listId: list.id } })
       return list.id
