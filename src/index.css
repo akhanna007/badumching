@@ -25,7 +25,7 @@
   --accent: #5b5bd6;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --hover: color-mix(in srgb, var(--text) 5%, transparent);
-  --serif: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --serif: 'Libre Caslon Display', Georgia, 'Times New Roman', serif;
   --sans: 'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --display: 'Gabarito', 'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --body-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
@@ -300,6 +300,25 @@ input {
 
 .swatch.active {
   box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent);
+}
+
+/* The "any color" swatch: a wheel of the preset hues until a custom color is chosen. */
+.swatch.custom {
+  position: relative;
+  overflow: hidden;
+  background: conic-gradient(from 180deg, #e93d82, #d97706, #30a46c, #12a594, #5b5bd6, #e93d82);
+}
+
+.swatch.custom input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .theme-seg {
@@ -1034,7 +1053,7 @@ input {
 .todo-text::placeholder { color: var(--faint); }
 
 /* ————— body font ————— */
-/* Italics inside body text set in Newsreader; Instrument Serif stays reserved for date numerals. */
+/* Italics inside body text set in Newsreader; Libre Caslon Display stays reserved for date numerals. */
 .block-text em,
 .block-text i {
   font-family: var(--body-serif);

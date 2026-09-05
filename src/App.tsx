@@ -6,7 +6,7 @@ import { ListView } from './components/ListView'
 import { ArchiveView } from './components/ArchiveView'
 import { FormatToolbar } from './components/FormatToolbar'
 import { importWeekMeetings } from './calendar'
-import { ACCENTS } from './components/Sidebar'
+import { ACCENTS, isHexColor } from './components/Sidebar'
 
 /** The rimshot mark as an SVG data URL, tinted with the current accent. */
 function faviconFor(color: string): string {
@@ -50,11 +50,15 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement
-    root.dataset.accent = settings.accent
+    // `accent` is a preset id, or a custom #rrggbb picked from the color input.
+    const preset = ACCENTS.find((a) => a.id === settings.accent)
+    const color = preset?.color ?? (isHexColor(settings.accent) ? settings.accent : '#5b5bd6')
+    root.dataset.accent = preset ? preset.id : 'custom'
+    if (preset) root.style.removeProperty('--accent')
+    else root.style.setProperty('--accent', color)
     if (settings.theme === 'system') delete root.dataset.theme
     else root.dataset.theme = settings.theme
     root.dataset.body = settings.body ?? 'sans'
-    const color = ACCENTS.find((a) => a.id === settings.accent)?.color ?? '#5b5bd6'
     document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', faviconFor(color))
   }, [settings])
 

@@ -132,6 +132,7 @@ export interface CoverCredit {
 export type BodyFont = 'sans' | 'serif'
 
 export interface Settings {
+  /** A preset id from ACCENTS, or a custom #rrggbb from the color picker. */
   accent: string
   theme: Theme
   /** Body face for to-do text; absent → sans. */

@@ -16,6 +16,9 @@ export const ACCENTS = [
   { id: 'graphite', color: '#5c5c66' },
 ]
 
+/** True for a custom accent stored as #rrggbb (what the color input produces). */
+export const isHexColor = (v: string): boolean => /^#[0-9a-f]{6}$/i.test(v)
+
 const THEMES: { id: Theme; label: string }[] = [
   { id: 'light', label: 'Light' },
   { id: 'system', label: 'Auto' },
@@ -32,7 +35,7 @@ const PAGE_DRAG = 'application/x-badumching-page'
 
 const STAR = 'M36.5 6.3Q37.74 11.26 42.7 12.5Q37.74 13.74 36.5 18.7Q35.26 13.74 30.3 12.5Q35.26 11.26 36.5 6.3Z'
 
-function Diamond({ cx, cy, s, mask }: { cx: number; cy: number; s: number; mask?: string }) {
+function Diamond({ cx, cy, s }: { cx: number; cy: number; s: number }) {
   return (
     <rect
       x={cx - s / 2}
@@ -41,7 +44,6 @@ function Diamond({ cx, cy, s, mask }: { cx: number; cy: number; s: number; mask?
       height={s}
       rx={s * 0.12}
       transform={`rotate(45 ${cx} ${cy})`}
-      mask={mask}
     />
   )
 }
@@ -51,7 +53,9 @@ function Diamond({ cx, cy, s, mask }: { cx: number; cy: number; s: number; mask?
  * rising on a shallow diagonal. The crash has a four-point burst cut out of it.
  */
 function BrandMark({ height = 40 }: { height?: number }) {
-  const maskId = 'crash-' + useId().replace(/[^a-zA-Z0-9]/g, '')
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
+  const maskId = 'mark-' + uid
+  const sheenId = 'sheen-' + uid
   return (
     <svg
       className="brand-mark"
@@ -62,16 +66,22 @@ function BrandMark({ height = 40 }: { height?: number }) {
       aria-label="badumching"
     >
       <defs>
+        {/* A quiet sheen that runs up the rise: full accent at the first beat, lifting toward the crash. */}
+        <linearGradient id={sheenId} x1="0" y1="27" x2="50" y2="0" gradientUnits="userSpaceOnUse">
+          <stop offset="0" style={{ stopColor: 'var(--accent)' }} />
+          <stop offset="1" style={{ stopColor: 'color-mix(in srgb, var(--accent) 76%, #fff)' }} />
+        </linearGradient>
+        {/* The three diamonds punch the mark out of the gradient; the burst is cut from the crash. */}
         <mask id={maskId}>
-          <rect width="50" height="27" fill="#fff" />
+          <g fill="#fff">
+            <Diamond cx={5} cy={22} s={6} />
+            <Diamond cx={17} cy={18.5} s={9} />
+            <Diamond cx={36.5} cy={12.5} s={17} />
+          </g>
           <path d={STAR} fill="#000" />
         </mask>
       </defs>
-      <g fill="currentColor">
-        <Diamond cx={5} cy={22} s={6} />
-        <Diamond cx={17} cy={18.5} s={9} />
-        <Diamond cx={36.5} cy={12.5} s={17} mask={`url(#${maskId})`} />
-      </g>
+      <rect width="50" height="27" fill={`url(#${sheenId})`} mask={`url(#${maskId})`} />
     </svg>
   )
 }
@@ -451,6 +461,7 @@ export function Sidebar() {
   // Small viewports collapse everything but the logo behind this toggle.
   const [menuOpen, setMenuOpen] = useState(false)
   const calendar = useStore((s) => s.data.settings.calendar)
+  const customAccent = isHexColor(settings.accent)
 
   return (
     <aside className={'sidebar' + (menuOpen ? ' open' : '')}>
@@ -548,6 +559,19 @@ export function Sidebar() {
               onClick={() => setAccent(a.id)}
             />
           ))}
+          {/* Any color: the native picker sits invisibly over a rainbow swatch, which takes the chosen color once set. */}
+          <span
+            className={'swatch custom' + (customAccent ? ' active' : '')}
+            style={customAccent ? { background: settings.accent } : undefined}
+            title="Custom color"
+          >
+            <input
+              type="color"
+              aria-label="Custom accent color"
+              value={customAccent ? settings.accent : (ACCENTS.find((a) => a.id === settings.accent)?.color ?? '#5b5bd6')}
+              onInput={(e) => setAccent(e.currentTarget.value)}
+            />
+          </span>
         </div>
         <div className="theme-seg" role="group" aria-label="Body font">
           {BODY_FONTS.map((b) => (
