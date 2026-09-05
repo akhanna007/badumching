@@ -1041,6 +1041,47 @@ input {
   background: var(--border);
 }
 
+/* The link field that replaces the bar's buttons while a URL is being entered. */
+.fmt-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fmt-link input {
+  width: 240px;
+  padding: 3px 8px;
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  outline: none;
+}
+
+.fmt-link input:focus { border-color: var(--border-strong); }
+
+.fmt-link input::placeholder { color: var(--faint); }
+
+.fmt-bar .fmt-link button {
+  width: auto;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.fmt-bar .fmt-link button.apply { color: var(--accent); }
+
+.block-text a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.block-text a:hover { text-decoration-color: var(--accent); }
+
 .add-input {
   border: none;
   background: transparent;

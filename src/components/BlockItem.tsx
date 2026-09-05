@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Block, BlockType } from '../types'
 import { useStore, type Loc } from '../store'
+import { looksLikeUrl, normalizeUrl } from './FormatToolbar'
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
 
@@ -34,6 +35,21 @@ function focusEnd(el: HTMLElement) {
 
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const escAttr = (s: string) => esc(s).replace(/"/g, '&quot;')
+
+/** Follow a link inside a block: any plain click opens it in a new tab; ⌥-click just places the caret. */
+function openLinkOnClick(e: React.MouseEvent<HTMLElement>) {
+  const anchor = (e.target as HTMLElement).closest('a')
+  if (!anchor || !e.currentTarget.contains(anchor) || e.altKey) return
+  // A drag that ended on the link was a selection, not a click to follow.
+  const sel = window.getSelection()
+  if (sel && !sel.isCollapsed) return
+  const href = anchor.getAttribute('href') ?? ''
+  if (!/^(https?:|mailto:)/i.test(href)) return
+  e.preventDefault()
+  window.open(href, '_blank', 'noopener')
+}
 
 function parseQuickAdd(raw: string, fallback: BlockType): { type: BlockType; text: string } {
   if (raw.startsWith('## ')) return { type: 'h2', text: raw.slice(3) }
@@ -310,9 +326,19 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
           onInput={onInput}
           onKeyDown={onKeyDown}
           onBlur={() => setMenuQuery(null)}
+          onClick={openLinkOnClick}
           onPaste={(e) => {
             e.preventDefault()
-            document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+            const text = e.clipboardData.getData('text/plain')
+            const url = looksLikeUrl(text) ? normalizeUrl(text) : null
+            if (url) {
+              // A pasted URL links the selected text, or drops in as a link of its own.
+              const sel = window.getSelection()
+              if (sel && !sel.isCollapsed) document.execCommand('createLink', false, url)
+              else document.execCommand('insertHTML', false, `<a href="${escAttr(url)}">${esc(text.trim())}</a>`)
+              return
+            }
+            document.execCommand('insertText', false, text)
           }}
         />
         {block.carried && (
