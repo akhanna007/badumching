@@ -974,6 +974,13 @@ input {
   background: var(--accent-soft);
   box-shadow: 0 0 0 3px var(--accent-soft);
   border-radius: 4px;
+  cursor: grab;
+}
+
+/* While selected, a row behaves as one object you can pick up, not as text to edit. */
+.block-row.selected .block-text {
+  user-select: none;
+  cursor: grab;
 }
 
 .menu-label {
@@ -1095,6 +1102,112 @@ input {
 
 .add-input::placeholder { color: var(--faint); }
 .todo-text::placeholder { color: var(--faint); }
+
+/* ————— multi-select bar ————— */
+.select-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 60;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px 5px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lift), 0 12px 32px rgb(0 0 0 / 18%);
+  font-size: 12.5px;
+}
+
+.select-count {
+  margin-right: 8px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.select-bar > button,
+.select-menu-wrap > button {
+  padding: 5px 9px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.select-bar > button:hover,
+.select-menu-wrap > button:hover,
+.select-menu-wrap > button.open { background: var(--hover); }
+
+.select-bar > button.danger { color: #e5484d; }
+
+.select-bar > button.dismiss {
+  width: 26px;
+  padding: 5px 0;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.select-menu-wrap { position: relative; }
+
+.select-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 61;
+  min-width: 170px;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+
+.select-menu button {
+  display: block;
+  width: 100%;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.select-menu button:hover { background: var(--hover); }
+
+/* Drag-to-select rectangle. */
+.marquee {
+  position: fixed;
+  z-index: 55;
+  pointer-events: none;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+body.marquee-active {
+  user-select: none;
+  cursor: crosshair;
+}
+
+body.marquee-active .block-text { cursor: crosshair; }
+
+/* Drag image for a multi-item drag. */
+.drag-badge {
+  position: fixed;
+  top: -100px;
+  left: -100px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
 
 /* ————— body font ————— */
 /* Italics inside body text set in Newsreader; Libre Caslon Display stays reserved for date numerals. */

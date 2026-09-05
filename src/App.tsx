@@ -5,6 +5,8 @@ import { WeekView } from './components/WeekView'
 import { ListView } from './components/ListView'
 import { ArchiveView } from './components/ArchiveView'
 import { FormatToolbar } from './components/FormatToolbar'
+import { SelectionBar } from './components/SelectionBar'
+import { Marquee } from './components/Marquee'
 import { importWeekMeetings } from './calendar'
 import { ACCENTS, isHexColor } from './components/Sidebar'
 
@@ -30,7 +32,9 @@ export default function App() {
       if (e.key === 'Escape') clearSelection()
     }
     const onDown = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest('.grip, .slash-menu')) clearSelection()
+      if (e.shiftKey || e.metaKey || e.ctrlKey) return
+      // A press on an already-selected row is the start of dragging the group; keep the selection.
+      if (!(e.target as HTMLElement).closest('.grip, .slash-menu, .select-bar, .block-row.selected')) clearSelection()
     }
     document.addEventListener('keydown', onKey)
     document.addEventListener('mousedown', onDown)
@@ -71,6 +75,8 @@ export default function App() {
         {view.name === 'archive' && <ArchiveView key={view.weekId} weekId={view.weekId} />}
       </main>
       <FormatToolbar />
+      <SelectionBar />
+      <Marquee />
     </div>
   )
 }

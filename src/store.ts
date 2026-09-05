@@ -180,6 +180,50 @@ function inContainer(
   })
 }
 
+/** The sibling list a block lives in: the container's top level, or a parent's children. */
+function containerBlocks(data: AppData, loc: Loc, parentId?: string): Block[] {
+  const top = getBlocks(data, loc)
+  if (!parentId) return top
+  const find = (blocks: Block[]): Block[] | null => {
+    for (const b of blocks) {
+      if (b.id === parentId) return b.children ?? []
+      if (b.children?.length) {
+        const hit = find(b.children)
+        if (hit) return hit
+      }
+    }
+    return null
+  }
+  return find(top) ?? []
+}
+
+/** Look a selected block up by reference. */
+export function findBlock(data: AppData, ref: BlockRef): Block | undefined {
+  return containerBlocks(data, ref.loc, ref.parentId).find((b) => b.id === ref.id)
+}
+
+/** Apply a per-container edit for every reference, one container at a time. */
+function editRefs(
+  data: AppData,
+  refs: BlockRef[],
+  fn: (blocks: Block[], ids: Set<string>) => Block[],
+): AppData {
+  const seen = new Set<string>()
+  return refs.reduce((acc, ref) => {
+    const key = JSON.stringify([ref.loc, ref.parentId ?? ''])
+    if (seen.has(key)) return acc
+    seen.add(key)
+    const ids = new Set(
+      refs.filter((r) => JSON.stringify([r.loc, r.parentId ?? '']) === key).map((r) => r.id),
+    )
+    return withBlocks(
+      acc,
+      ref.loc,
+      inContainer(getBlocks(acc, ref.loc), ref.parentId, (blocks) => fn(blocks, ids)),
+    )
+  }, data)
+}
+
 /** Change one block's type in place, keeping text; a toggle's children move up a level. */
 function convertIn(blocks: Block[], id: string, type: BlockType): Block[] {
   return blocks.flatMap((b) => {
@@ -229,7 +273,16 @@ interface Store {
   /** Convert several blocks (possibly across containers) at once. */
   convertMany(refs: BlockRef[], type: BlockType): void
   toggleSelect(ref: BlockRef): void
+  /** ⇧-click: select everything between the last selected sibling and this one. */
+  selectRange(ref: BlockRef): void
+  /** Replace the selection outright (drag-to-select). */
+  setSelection(refs: BlockRef[]): void
   clearSelection(): void
+  /** Bulk actions on a selection. */
+  setDoneMany(refs: BlockRef[], done: boolean): void
+  deleteMany(refs: BlockRef[]): void
+  /** Move blocks (in their current order) to the end of another container. */
+  moveMany(refs: BlockRef[], to: Loc): void
   /** Delete a block; any children move up to its place. */
   deleteBlock(loc: Loc, id: string, parentId?: string): void
   /** Make a day's to-do repeat every weekday (or stop it repeating). */
@@ -408,6 +461,57 @@ export const useStore = create<Store>((set, get) => {
       })),
 
     clearSelection: () => set((s) => (s.selected.length ? { selected: [] } : {})),
+
+    setSelection: (refs) =>
+      set((s) => {
+        const same =
+          refs.length === s.selected.length && refs.every((r, i) => r.id === s.selected[i].id)
+        return same ? {} : { selected: refs }
+      }),
+
+    selectRange: (ref) =>
+      set((s) => {
+        const anchor = [...s.selected]
+          .reverse()
+          .find((r) => sameLoc(r.loc, ref.loc) && r.parentId === ref.parentId)
+        const siblings = containerBlocks(s.data, ref.loc, ref.parentId)
+        const a = anchor ? siblings.findIndex((b) => b.id === anchor.id) : -1
+        const b = siblings.findIndex((b) => b.id === ref.id)
+        if (a < 0 || b < 0) {
+          return s.selected.some((r) => r.id === ref.id) ? {} : { selected: [...s.selected, ref] }
+        }
+        const [lo, hi] = a < b ? [a, b] : [b, a]
+        const have = new Set(s.selected.map((r) => r.id))
+        const range = siblings
+          .slice(lo, hi + 1)
+          .filter((blk) => !have.has(blk.id))
+          .map((blk) => ({ id: blk.id, loc: ref.loc, parentId: ref.parentId }))
+        return { selected: [...s.selected, ...range] }
+      }),
+
+    setDoneMany: (refs, done) =>
+      update((d) =>
+        editRefs(d, refs, (blocks, ids) =>
+          blocks.map((b) => (ids.has(b.id) && b.type === 'todo' ? { ...b, done } : b)),
+        ),
+      ),
+
+    deleteMany: (refs) =>
+      update((d) =>
+        editRefs(d, refs, (blocks, ids) =>
+          blocks.flatMap((b) => (ids.has(b.id) ? b.children ?? [] : [b])),
+        ),
+      ),
+
+    moveMany: (refs, to) =>
+      update((d) => {
+        const moved: Block[] = []
+        const removed = editRefs(d, refs, (blocks, ids) => {
+          moved.push(...blocks.filter((b) => ids.has(b.id)))
+          return blocks.filter((b) => !ids.has(b.id))
+        })
+        return withBlocks(removed, to, [...getBlocks(removed, to), ...moved])
+      }),
 
     deleteBlock: (loc, id, parentId) =>
       editBlocks(loc, parentId, (blocks) =>

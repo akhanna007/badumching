@@ -1,10 +1,12 @@
 import { Fragment, useState, type DragEvent, type ReactNode } from 'react'
 import type { Block } from '../types'
-import { useStore, type Loc } from '../store'
+import { useStore, type BlockRef, type Loc } from '../store'
 import { AddBlock, BlockItem, DRAG_TYPE } from './BlockItem'
 
 export function useTodoDrop(to: Loc | undefined) {
   const moveBlock = useStore((s) => s.moveBlock)
+  const moveMany = useStore((s) => s.moveMany)
+  const clearSelection = useStore((s) => s.clearSelection)
   const [over, setOver] = useState(false)
 
   if (!to) return { over: false, dropProps: {} }
@@ -22,8 +24,13 @@ export function useTodoDrop(to: Loc | undefined) {
       const raw = e.dataTransfer.getData(DRAG_TYPE)
       if (!raw) return
       e.preventDefault()
-      const { loc, id } = JSON.parse(raw) as { loc: Loc; id: string }
-      moveBlock(loc, id, to)
+      const { loc, id, refs } = JSON.parse(raw) as { loc: Loc; id: string; refs?: BlockRef[] }
+      if (refs?.length) {
+        moveMany(refs, to)
+        clearSelection()
+      } else {
+        moveBlock(loc, id, to)
+      }
     },
   }
   return { over, dropProps }

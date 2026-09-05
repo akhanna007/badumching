@@ -5,7 +5,7 @@ import { looksLikeUrl, normalizeUrl } from './FormatToolbar'
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
 
-const TYPE_OPTIONS: { type: BlockType; label: string; keywords: string }[] = [
+export const TYPE_OPTIONS: { type: BlockType; label: string; keywords: string }[] = [
   { type: 'todo', label: 'To-do', keywords: 'todo task check' },
   { type: 'bullet', label: 'Bulleted list', keywords: 'bullet list ul' },
   { type: 'toggle', label: 'Toggle list', keywords: 'toggle collapse dropdown' },
@@ -114,6 +114,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
   const clearFocus = useStore((s) => s.clearFocus)
   const selected = useStore((s) => s.selected)
   const toggleSelect = useStore((s) => s.toggleSelect)
+  const selectRange = useStore((s) => s.selectRange)
+  const setDoneMany = useStore((s) => s.setDoneMany)
   const clearSelection = useStore((s) => s.clearSelection)
   const [draggable, setDraggable] = useState(false)
   const [menuQuery, setMenuQuery] = useState<string | null>(null)
@@ -264,15 +266,40 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
   return (
     <li
       className={'block type-' + block.type + (block.done ? ' done' : '')}
-      draggable={draggable}
+      data-ref={loc ? JSON.stringify({ id: block.id, loc, parentId }) : undefined}
+      // A selected row can be picked up anywhere, not only by its handle.
+      draggable={draggable || (isSelected && !parentId)}
       onDragStart={(e) => {
         if (!loc || parentId) return
-        e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ loc, id: block.id }))
+        // Dragging one of several selected blocks brings the whole selection along.
+        const refs = isSelected && selected.length > 1 ? selected : undefined
+        e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ loc, id: block.id, refs }))
         e.dataTransfer.effectAllowed = 'move'
+        if (refs) {
+          const badge = document.createElement('div')
+          badge.className = 'drag-badge'
+          badge.textContent = `${refs.length} items`
+          document.body.appendChild(badge)
+          e.dataTransfer.setDragImage(badge, 14, 14)
+          setTimeout(() => badge.remove())
+        }
       }}
       onDragEnd={() => setDraggable(false)}
     >
-      <div className={'block-row' + (isSelected ? ' selected' : '')}>
+      <div
+        className={'block-row' + (isSelected ? ' selected' : '')}
+        onMouseDown={(e) => {
+          if (readOnly || !(e.shiftKey || e.metaKey || e.ctrlKey)) return
+          const target = e.target as HTMLElement
+          // The handle has its own selection handling; a caret in this text keeps native ⇧-click.
+          if (target.closest('.grip')) return
+          if (target.closest('.block-text') && document.activeElement === editorRef.current) return
+          e.preventDefault()
+          const ref = { id: block.id, loc: loc!, parentId }
+          if (e.shiftKey) selectRange(ref)
+          else toggleSelect(ref)
+        }}
+      >
         {!readOnly && (
           <span
             className="grip"
@@ -282,7 +309,9 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
             onClick={(e) => {
               e.stopPropagation()
               if (e.shiftKey || e.metaKey || e.ctrlKey) {
-                toggleSelect({ id: block.id, loc: loc!, parentId })
+                const ref = { id: block.id, loc: loc!, parentId }
+                if (e.shiftKey) selectRange(ref)
+                else toggleSelect(ref)
                 return
               }
               if (!isSelected && selected.length) clearSelection()
@@ -297,7 +326,12 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
             className="check"
             disabled={readOnly}
             aria-label={block.done ? 'Mark not done' : 'Mark done'}
-            onClick={() => loc && updateBlock(loc, block.id, { done: !block.done }, parentId)}
+            onClick={(e) => {
+              if (e.shiftKey || e.metaKey || e.ctrlKey || !loc) return
+              // Part of a selection: one checkbox speaks for all of them.
+              if (isSelected && selected.length > 1) setDoneMany(selected, !block.done)
+              else updateBlock(loc, block.id, { done: !block.done }, parentId)
+            }}
           >
             {block.done && (
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
