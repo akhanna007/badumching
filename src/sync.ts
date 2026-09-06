@@ -32,8 +32,11 @@ export const useSync = create<SyncState>(() => ({
 }))
 
 const TABLE = 'planners'
-/** localStorage slot holding this device's document from just before a sign-in replaced it. */
-export const BACKUP_KEY = 'badumching:data:before-sync'
+/** localStorage ring of this device's documents from just before sync replaced them (newest first). */
+export const BACKUPS_KEY = 'badumching:backups'
+const MAX_BACKUPS = 3
+/** Set once a device has synced with an account; until then the cloud copy is the truth. */
+const joinedKey = (uid: string) => `badumching:synced:${uid}`
 /** How long after the last edit to push (ms). Typing produces many edits; one upload is plenty. */
 const PUSH_DELAY = 800
 
@@ -61,6 +64,54 @@ function withLocalOnly(remote: AppData, local: AppData): AppData {
 
 const stamp = (d: AppData) => d.updatedAt ?? 0
 
+/** How much the user has actually written: blocks on the week, archived weeks, page items, journal text. */
+export function contentCount(d: AppData): number {
+  const week = Object.values(d.week.days).reduce((n, blocks) => n + blocks.length, 0)
+  const lists = d.lists.reduce(
+    (n, l) =>
+      n +
+      l.items.length +
+      (l.entries?.reduce((m, e) => m + e.blocks.filter((b) => b.text.trim()).length, 0) ?? 0),
+    0,
+  )
+  return week + d.archive.length + lists
+}
+
+export interface Backup {
+  at: number
+  data: AppData
+}
+
+export function listBackups(): Backup[] {
+  try {
+    return JSON.parse(localStorage.getItem(BACKUPS_KEY) ?? '[]') as Backup[]
+  } catch {
+    return []
+  }
+}
+
+/** Keep a copy of a document before sync replaces it. Uploaded covers are left out to fit in storage. */
+function saveBackup(data: AppData) {
+  if (contentCount(data) === 0) return
+  const settings = { ...data.settings }
+  if (settings.cover?.startsWith('data:')) delete settings.cover
+  const next = [{ at: Date.now(), data: { ...data, settings } }, ...listBackups()].slice(0, MAX_BACKUPS)
+  try {
+    localStorage.setItem(BACKUPS_KEY, JSON.stringify(next))
+  } catch {
+    // Storage full: better to skip the backup than to block the sync.
+  }
+}
+
+/** Bring a backup back as the live document; it then syncs like any other edit. */
+export function restoreBackup(backup: Backup) {
+  saveBackup(useStore.getState().data)
+  useStore.getState().replaceData({ ...backup.data, updatedAt: Date.now() })
+}
+
+/** Whether the cloud copy held real content the last time we saw it. */
+let remoteHadContent = false
+
 function fail(message: string) {
   useSync.setState({ status: 'error', error: message })
 }
@@ -70,11 +121,16 @@ async function push(): Promise<void> {
   clearTimeout(pushTimer)
   pushTimer = undefined
   const data = useStore.getState().data
+  // An empty planner never replaces a cloud copy that has work in it.
+  if (contentCount(data) === 0 && remoteHadContent) {
+    return fail('Not replacing your synced planner with an empty one. Restore a backup, or add something first.')
+  }
   useSync.setState({ status: 'syncing' })
   const { error } = await supabase
     .from(TABLE)
     .upsert({ user_id: userId, data: forRemote(data), updated_at: new Date().toISOString() })
   if (error) return fail(error.message)
+  remoteHadContent = contentCount(data) > 0
   useSync.setState({ status: 'synced', syncedAt: Date.now(), error: null })
 }
 
@@ -108,12 +164,30 @@ async function pull(): Promise<void> {
   if (error) return fail(error.message)
   const remote = (row?.data ?? null) as AppData | null
   const local = useStore.getState().data
-  if (remote && stamp(remote) > stamp(local)) {
-    // Signing in replaces whatever this device had. Keep that copy so a wrong-order sign-in is recoverable.
-    localStorage.setItem(BACKUP_KEY, JSON.stringify(local))
+  const joined = localStorage.getItem(joinedKey(userId)) === '1'
+  remoteHadContent = !!remote && contentCount(remote) > 0
+  const localHasContent = contentCount(local) > 0
+
+  if (!remote) {
+    // First device on this account seeds the cloud copy.
+    await push()
+  } else if (!joined) {
+    // First sign-in on this device: the cloud copy is the truth, whatever this device's clock says.
+    // What was here is kept as a backup. Only when the cloud is empty and this device isn't does local win.
+    if (localHasContent) saveBackup(local)
+    if (remoteHadContent || !localHasContent) applyRemote(remote)
+    else await push()
+  } else if (!remoteHadContent && localHasContent) {
+    // A device already in sync never takes an emptied cloud copy over real work; it puts the work back.
+    await push()
+  } else if (stamp(remote) > stamp(local)) {
+    saveBackup(local)
     applyRemote(remote)
-  } else if (!remote || stamp(local) > stamp(remote)) return push()
-  useSync.setState({ status: 'synced', syncedAt: Date.now() })
+  } else if (stamp(local) > stamp(remote)) {
+    await push()
+  }
+  localStorage.setItem(joinedKey(userId), '1')
+  if (useSync.getState().status !== 'error') useSync.setState({ status: 'synced', syncedAt: Date.now() })
 }
 
 function listen() {
@@ -126,8 +200,18 @@ function listen() {
       (payload) => {
         const remote = (payload.new as { data?: AppData } | undefined)?.data
         if (!remote) return
+        const local = useStore.getState().data
+        // Another device emptied the cloud copy while this one has work: put the work back.
+        if (contentCount(remote) === 0 && contentCount(local) > 0) {
+          void push()
+          return
+        }
+        remoteHadContent = contentCount(remote) > 0
         // Our own saves come back too; they carry the stamp we already have.
-        if (stamp(remote) > stamp(useStore.getState().data)) applyRemote(remote)
+        if (stamp(remote) > stamp(local)) {
+          saveBackup(local)
+          applyRemote(remote)
+        }
       },
     )
     .subscribe()

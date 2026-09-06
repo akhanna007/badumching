@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { signIn, signOut, useSync } from '../sync'
+import { contentCount, listBackups, restoreBackup, signIn, signOut, useSync, type Backup } from '../sync'
 
 function since(ms: number | null): string {
   if (!ms) return ''
@@ -17,6 +17,8 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
+  const [backups, setBackups] = useState<Backup[]>(() => listBackups())
+  const [restored, setRestored] = useState<number | null>(null)
 
   const send = async () => {
     setSending(true)
@@ -92,6 +94,35 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
               {status === 'synced' && `Synced ${since(syncedAt)}`}
               {status === 'error' && `Sync failed: ${error}`}
             </p>
+          </div>
+        )}
+
+        {backups.length > 0 && (
+          <div className="field">
+            <label>Backups on this device</label>
+            <p className="field-help">
+              Kept automatically whenever sync replaced what was here. Restoring makes that copy the live one
+              everywhere.
+            </p>
+            <div className="backup-list">
+              {backups.map((b) => (
+                <div key={b.at} className="backup-row">
+                  <span>
+                    {new Date(b.at).toLocaleString()} · {contentCount(b.data)} items
+                  </span>
+                  <button
+                    className="ghost-btn"
+                    onClick={() => {
+                      restoreBackup(b)
+                      setRestored(b.at)
+                      setBackups(listBackups())
+                    }}
+                  >
+                    {restored === b.at ? 'Restored' : 'Restore'}
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
