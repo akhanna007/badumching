@@ -5,6 +5,7 @@ import { TodoSection } from './TodoSection'
 import { JournalBody } from './JournalView'
 import { BoardBody } from './BoardView'
 import { GanttBody, GanttNotes } from './GanttView'
+import { SocialBody } from './SocialView'
 
 const KIND_LABEL: Record<PageKind, string> = {
   list: 'Page',
@@ -12,6 +13,7 @@ const KIND_LABEL: Record<PageKind, string> = {
   journal: 'Journal',
   board: 'Board',
   gantt: 'Gantt',
+  social: 'Social',
 }
 
 export function ListView({ listId }: { listId: string }) {
@@ -61,7 +63,7 @@ export function ListView({ listId }: { listId: string }) {
           />
         </div>
         <div className="view-tools">
-          {kind !== 'journal' && kind !== 'gantt' && open > 0 && (
+          {kind !== 'journal' && kind !== 'gantt' && kind !== 'social' && open > 0 && (
             <span className="view-meta">{open} open</span>
           )}
           {list.coverHidden && (
@@ -84,7 +86,9 @@ export function ListView({ listId }: { listId: string }) {
                     ? [(list.columns ?? []).reduce((n, c) => n + c.blocks.length, 0), 'cards']
                     : kind === 'gantt'
                       ? [(list.tasks ?? []).length, 'tasks']
-                      : [list.items.length, 'items']
+                      : kind === 'social'
+                        ? [Object.values(list.schedule ?? {}).reduce((n, b) => n + b.length, 0), 'posts']
+                        : [list.items.length, 'items']
               if (confirm(`Delete “${list.name}” and its ${count} ${what}?`)) {
                 deleteList(list.id)
               }
@@ -104,6 +108,8 @@ export function ListView({ listId }: { listId: string }) {
           <GanttBody list={list} />
           <GanttNotes list={list} />
         </>
+      ) : kind === 'social' ? (
+        <SocialBody list={list} />
       ) : (
         <TodoSection className="doc-body" blocks={list.items} loc={{ kind: 'list', listId: list.id }} />
       )}

@@ -14,6 +14,9 @@ import { AddBlock, BlockItem } from './BlockItem'
 
 const DAY = 86_400_000
 
+/** One shared empty list, so a page without tasks doesn't hand effects a new array every render. */
+const NO_TASKS: GanttTask[] = []
+
 const fmt = (t: number) =>
   new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 
@@ -52,11 +55,14 @@ function DatePopover({
   listId,
   task,
   align,
+  waitsFor,
   onClose,
 }: {
   listId: string
   task: GanttTask
   align: 'left' | 'right'
+  /** Names of the tasks this one waits for. */
+  waitsFor: string[]
   onClose: () => void
 }) {
   const updateTask = useStore((s) => s.updateTask)
@@ -104,6 +110,7 @@ function DatePopover({
           onChange={(e) => e.target.value && updateTask(listId, task.id, { end: e.target.value })}
         />
       </label>
+      {waitsFor.length > 0 && <p className="date-pop-after">After {waitsFor.join(', ')}</p>}
       <div className="date-pop-foot">
         <span className="date-pop-len">
           {length} {length === 1 ? 'day' : 'days'}
@@ -129,6 +136,8 @@ interface RowProps {
   /** Phone layout: the name and dates stack beside a bar that can't hold the name. */
   compact: boolean
   bandStyle: CSSProperties
+  /** Names of the tasks this one waits for, shown in the dates popover. */
+  waitsFor: string[]
 }
 
 function GanttRow({
@@ -142,6 +151,7 @@ function GanttRow({
   trackW,
   compact,
   bandStyle,
+  waitsFor,
 }: RowProps) {
   const updateTask = useStore((s) => s.updateTask)
   const deleteTask = useStore((s) => s.deleteTask)
@@ -277,6 +287,7 @@ function GanttRow({
   return (
     <div
       className="gantt-row"
+      data-task={task.id}
       style={{ '--row-a': from, '--row-b': to, animationDelay: `${index * 45}ms` } as CSSProperties}
     >
       <div className="gantt-track" aria-hidden="true">
@@ -320,7 +331,9 @@ function GanttRow({
         >
           {datesText}
         </button>
-        {editing && <DatePopover listId={listId} task={task} align={popAlign} onClose={closeDates} />}
+        {editing && (
+          <DatePopover listId={listId} task={task} align={popAlign} waitsFor={waitsFor} onClose={closeDates} />
+        )}
       </span>
       <button
         className="remove gantt-remove"
@@ -333,17 +346,89 @@ function GanttRow({
   )
 }
 
+interface LinesProps {
+  tasks: GanttTask[]
+  /** Vertical centre of each task's row, by task id, in the chart's pixels. */
+  rowYs: Record<string, number>
+  /** Where the tracks start, in the chart's pixels. */
+  left: number
+  chartStart: number
+  chartEnd: number
+  trackW: number
+}
+
+/** A curve from the end of each task a task waits for to its own start, in that bar's colour; dashed red when the order is broken. */
+function DependencyLines({ tasks, rowYs, left, chartStart, chartEnd, trackW }: LinesProps) {
+  const byId = new Map(tasks.map((task, index) => [task.id, { task, index }]))
+  const x = (t: number) => left + ((t - chartStart) / (chartEnd - chartStart)) * trackW
+  const links: { key: string; d: string; head: string; color: string; late: boolean }[] = []
+  for (const t of tasks) {
+    for (const depId of t.dependsOn ?? []) {
+      const dep = byId.get(depId)
+      const y1 = rowYs[depId]
+      const y2 = rowYs[t.id]
+      if (!dep || y1 == null || y2 == null) continue
+      const x1 = x(parseISODate(dep.task.end).getTime() + DAY)
+      const x2 = x(parseISODate(t.start).getTime())
+      const late = x2 < x1 - 0.5
+      const c = Math.min(40, Math.max(14, Math.abs(x2 - x1) / 2))
+      links.push({
+        key: `${depId}-${t.id}`,
+        d: `M${x1} ${y1} C${x1 + c} ${y1}, ${x2 - c} ${y2}, ${x2} ${y2}`,
+        head: `M${x2 - 5} ${y2 - 3.5} L${x2} ${y2} L${x2 - 5} ${y2 + 3.5}`,
+        color: late ? '#e5484d' : TASK_HUES[(dep.task.hue ?? dep.index) % TASK_HUES.length][1],
+        late,
+      })
+    }
+  }
+  if (!links.length) return null
+  return (
+    <svg className="gantt-links" aria-hidden="true">
+      {links.map((l, i) => (
+        <g
+          key={l.key}
+          className={'gantt-link' + (l.late ? ' late' : '')}
+          style={{ color: l.color, animationDelay: `${400 + i * 60}ms` }}
+        >
+          <path d={l.d} />
+          <path className="gantt-link-head" d={l.head} />
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+const fmtDue = (iso: string) =>
+  parseISODate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+
 /** Task bars on a weekly grid, each carrying its name, with a today line and a calendar head. */
 export function GanttBody({ list }: { list: List }) {
   const addTask = useStore((s) => s.addTask)
   const ensureTaskHues = useStore((s) => s.ensureTaskHues)
-  const tasks = list.tasks ?? []
+  const setView = useStore((s) => s.setView)
+  const board = useStore((s) => s.data.lists.find((l) => l.id === list.workback?.boardId))
+  const tasks = list.tasks ?? NO_TASKS
   const bodyRef = useRef<HTMLDivElement>(null)
   const headRef = useRef<HTMLDivElement>(null)
   const focusNew = useRef(false)
   const [trackW, setTrackW] = useState(0)
   const [, setFontsReady] = useState(false)
   const compact = useMediaQuery('(max-width: 760px)')
+  const [rowYs, setRowYs] = useState<Record<string, number>>({})
+  const [linkLeft, setLinkLeft] = useState(0)
+  const nameOf = new Map(tasks.map((t) => [t.id, t.name]))
+
+  // Connectors are drawn in pixels over the rows, so they follow wherever the rows really are.
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (!body) return
+    const ys: Record<string, number> = {}
+    body.querySelectorAll<HTMLElement>('.gantt-row[data-task]').forEach((el) => {
+      ys[el.dataset.task!] = el.offsetTop + el.offsetHeight / 2
+    })
+    setRowYs(ys)
+    setLinkLeft(headRef.current?.offsetLeft ?? 0)
+  }, [tasks, trackW, compact])
 
   // Tasks saved before colors were stored get one each, so bars stop changing color when a row is deleted.
   useEffect(() => {
@@ -388,7 +473,29 @@ export function GanttBody({ list }: { list: List }) {
   const bandStyle: CSSProperties = { left: `${pct(thisWeek)}%`, width: `${100 / weeks}%` }
 
   return (
-    <div className="gantt" ref={bodyRef} style={{ '--weekw': `${100 / weeks}%` } as CSSProperties}>
+    <>
+      {list.workback && (
+        <p className="gantt-caption">
+          Workback of{' '}
+          {board ? (
+            <button className="gantt-caption-link" onClick={() => setView({ name: 'list', listId: board.id })}>
+              {board.name}
+            </button>
+          ) : (
+            'a board since deleted'
+          )}
+          {' · '}due {fmtDue(list.workback.due)}{' · '}working days
+        </p>
+      )}
+      <div className="gantt" ref={bodyRef} style={{ '--weekw': `${100 / weeks}%` } as CSSProperties}>
+      <DependencyLines
+        tasks={tasks}
+        rowYs={rowYs}
+        left={linkLeft}
+        chartStart={start}
+        chartEnd={end}
+        trackW={trackW}
+      />
       <div className="gantt-row gantt-head" ref={headRef}>
         <span className="gantt-band" style={bandStyle} aria-hidden="true" />
         {weekStarts.map((t, i) => {
@@ -430,6 +537,7 @@ export function GanttBody({ list }: { list: List }) {
           trackW={trackW}
           compact={compact}
           bandStyle={bandStyle}
+          waitsFor={(t.dependsOn ?? []).map((id) => nameOf.get(id)).filter((n): n is string => !!n)}
         />
       ))}
       <button
@@ -442,6 +550,7 @@ export function GanttBody({ list }: { list: List }) {
         + Add task
       </button>
     </div>
+    </>
   )
 }
 

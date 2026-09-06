@@ -23,13 +23,19 @@ export interface Block {
   routineId?: string
 }
 
-export type CardFieldType = 'text' | 'date' | 'person' | 'tags'
+/**
+ * Card field kinds. `estimate` holds a number of working days; `depends` holds ids of other cards
+ * on the same board (CSV) that must finish first. Both feed the Gantt workback.
+ */
+export type CardFieldType = 'text' | 'date' | 'person' | 'tags' | 'estimate' | 'depends'
 
 /** A board-level tag; cards reference tags by id (CSV in the field value). */
 export interface BoardTag {
   id: string
   name: string
   color: string
+  /** Social pages: posts a week aimed at on this platform. */
+  target?: number
 }
 
 /** One property in a board's card template. */
@@ -75,7 +81,7 @@ export interface Week {
   reviewed?: boolean
 }
 
-export type PageKind = 'list' | 'doc' | 'journal' | 'board' | 'gantt'
+export type PageKind = 'list' | 'doc' | 'journal' | 'board' | 'gantt' | 'social'
 
 export interface JournalEntry {
   id: string
@@ -98,6 +104,10 @@ export interface GanttTask {
   end: string
   /** Index into TASK_HUES; stays with the task so bars keep their color when rows come and go. */
   hue?: number
+  /** Board card this task was built from by a workback, so a re-run updates it in place. */
+  cardId?: string
+  /** Tasks on the same page that must finish before this one starts; drawn as connectors. */
+  dependsOn?: string[]
 }
 
 export interface List {
@@ -118,6 +128,10 @@ export interface List {
   tags?: BoardTag[]
   /** Gantt pages: scheduled tasks. */
   tasks?: GanttTask[]
+  /** Social pages: posts by the ISO date they go out; `items` holds the ideas. */
+  schedule?: Record<string, Block[]>
+  /** Gantt pages built by a workback: the board they came from and the date they work back from. */
+  workback?: { boardId: string; due: string }
   /** Per-page cover image (data URL or Unsplash URL) and vertical crop. */
   cover?: string
   coverPos?: number

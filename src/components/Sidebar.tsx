@@ -117,6 +117,7 @@ type IconName =
   | 'journal'
   | 'board'
   | 'gantt'
+  | 'social'
   | 'folder'
   | 'plus'
   | 'archive'
@@ -180,6 +181,13 @@ function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: st
       return (
         <svg {...shared} strokeWidth={2.2}>
           <path d="M2 4h6.5M5.5 8h8M2.5 12h5" />
+        </svg>
+      )
+    case 'social':
+      return (
+        <svg {...shared}>
+          <circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none" />
+          <path d="M5.3 10.7a3.8 3.8 0 0 1 0-5.4M10.7 5.3a3.8 3.8 0 0 1 0 5.4M3.2 12.8a6.8 6.8 0 0 1 0-9.6M12.8 3.2a6.8 6.8 0 0 1 0 9.6" />
         </svg>
       )
     case 'folder':
@@ -273,7 +281,7 @@ function NavItem({
 }
 
 const pageIcon = (kind: PageKind | undefined): IconName =>
-  kind === 'journal' ? 'journal' : kind === 'board' ? 'board' : kind === 'gantt' ? 'gantt' : 'doc'
+  kind === 'journal' ? 'journal' : kind === 'board' ? 'board' : kind === 'gantt' ? 'gantt' : kind === 'social' ? 'social' : 'doc'
 
 function PageRow({ page }: { page: List }) {
   const kind = page.kind ?? 'doc'
@@ -377,6 +385,7 @@ const PANEL_KINDS: { id: PanelKind; icon: IconName; label: string; desc: string 
   { id: 'journal', icon: 'journal', label: 'Journal', desc: 'Dated entries from a template' },
   { id: 'board', icon: 'board', label: 'Board', desc: 'Kanban columns & cards' },
   { id: 'gantt', icon: 'gantt', label: 'Gantt', desc: 'Tasks on a timeline' },
+  { id: 'social', icon: 'social', label: 'Social', desc: 'Ideas over a week of posts' },
   { id: 'folder', icon: 'folder', label: 'Folder', desc: 'Group pages in the sidebar' },
 ]
 

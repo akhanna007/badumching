@@ -194,6 +194,7 @@ export function ReviewView() {
   const lists = useStore((s) => s.data.lists)
   const setView = useStore((s) => s.setView)
   const markReviewed = useStore((s) => s.markReviewed)
+  const notify = useStore((s) => s.notify)
 
   const stats = useMemo(() => (week ? reviewStats(week) : null), [week])
   const items = useMemo(
@@ -228,6 +229,12 @@ export function ReviewView() {
   const finish = () => {
     markReviewed(week.id)
     back()
+  }
+
+  /** No time to triage: everything stays in Notes and the review is done. */
+  const carryAll = () => {
+    finish()
+    notify(items.length === 1 ? '1 item carried over in Notes' : `${items.length} items carried over in Notes`)
   }
 
   return (
@@ -291,6 +298,15 @@ export function ReviewView() {
                 {items.length === 0 ? 'nothing waiting' : `${items.length} in Notes`}
               </span>
             </div>
+            {items.length > 0 && !week.reviewed && (
+              <button
+                className="ghost-btn carry-all"
+                title="Keep everything in Notes and finish the review"
+                onClick={carryAll}
+              >
+                Carry all over
+              </button>
+            )}
           </header>
           {items.length === 0 ? (
             <p className="day-hint">Nothing waiting in Notes. Clean slate.</p>
@@ -301,7 +317,7 @@ export function ReviewView() {
                   <TriageRow key={it.block.id} item={it} icebox={icebox} pages={pages} />
                 ))}
               </ul>
-              <p className="review-foot">Whatever you leave here stays in Notes.</p>
+              <p className="review-foot">Anything you don’t place stays in Notes.</p>
             </>
           )}
         </section>

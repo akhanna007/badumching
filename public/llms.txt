@@ -1,16 +1,18 @@
 # badumching
 
 A personal weekly planner: a Monday-to-Friday grid plus Weekend and Notes, with pages for an
-Icebox, a kanban Board, a Gratitude Journal, and a Gantt timeline. Items are to-dos, bullets,
-headings, or text; to-dos can be checked off, moved between days and pages, and edited.
+Icebox, a kanban Board, a Gratitude Journal, and a Gantt timeline; new pages can also be Social
+media pages (a list of ideas over a week of posts, each tagged with its platforms). Items are
+to-dos, bullets, headings, or text; to-dos can be checked off, moved between days and pages, and edited.
 
 In browsers with WebMCP, the page registers these tools on document.modelContext:
 
 - Week and pages: get_items, add_item, complete_item, edit_item, move_item, delete_item, open_view
   (open_view also takes "review": the weekly review of last week, with what got done and what rolled into Notes)
-- Boards: set_card_field, add_column
+- Boards: set_card_field (Assignee, Due, Tags, Description, Estimate in working days, Depends on other cards), add_column
 - Journals: add_journal_entry (add_item and get_items take a date for a specific entry)
-- Gantt timelines: add_task, edit_task, delete_task
+- Gantt timelines: add_task, edit_task, delete_task, create_workback (schedules a board's cards
+  backwards from a due date on working days, using their estimates and dependencies)
 - Pages: create_page, delete_page
 - Appearance: set_appearance
 

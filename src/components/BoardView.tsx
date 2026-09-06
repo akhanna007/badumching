@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import type { Block, BoardColumn, BoardTag, CardFieldDef, CardFieldType, List } from '../types'
 import { TAG_COLORS, useStore, type Loc } from '../store'
 import { parseISODate } from '../week'
+import { formatEstimate, parseEstimate } from '../workback'
+import { plainText } from '../text'
 import { AddBlock, BlockItem } from './BlockItem'
 import { useTodoDrop } from './TodoSection'
 
@@ -47,6 +49,22 @@ function FieldIcon({ type }: { type: CardFieldType }) {
       </svg>
     )
   }
+  if (type === 'estimate') {
+    return (
+      <svg {...shared}>
+        <circle cx="8" cy="8" r="6" />
+        <path d="M8 4.5V8l2.5 1.5" />
+      </svg>
+    )
+  }
+  if (type === 'depends') {
+    return (
+      <svg {...shared}>
+        <circle cx="4" cy="8" r="2" />
+        <path d="M6 8h6M9.5 5.5 12 8l-2.5 2.5" />
+      </svg>
+    )
+  }
   return (
     <svg {...shared}>
       <path d="M2 4h12M2 8h12M2 12h7" />
@@ -56,7 +74,7 @@ function FieldIcon({ type }: { type: CardFieldType }) {
 
 const hueOf = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
 
-const tagChipStyle = (color: string) => ({
+export const tagChipStyle = (color: string) => ({
   color,
   background: `color-mix(in srgb, ${color} 16%, transparent)`,
 })
@@ -93,21 +111,25 @@ function DueField({ loc, block, def }: { loc: Loc; block: Block; def: CardFieldD
   )
 }
 
-function TagPicker({
+/** Find, create, toggle, recolor, rename and delete tags; social pages also set a weekly target per tag. */
+export function TagPicker({
   listId,
   selected,
   onToggle,
   onClose,
+  withTargets = false,
 }: {
   listId: string
   selected: string[]
   onToggle(tagId: string): void
   onClose(): void
+  withTargets?: boolean
 }) {
   const tags = useStore((s) => s.data.lists.find((l) => l.id === listId)?.tags ?? [])
   const addBoardTag = useStore((s) => s.addBoardTag)
   const renameBoardTag = useStore((s) => s.renameBoardTag)
   const setTagColor = useStore((s) => s.setTagColor)
+  const setTagTarget = useStore((s) => s.setTagTarget)
   const deleteBoardTag = useStore((s) => s.deleteBoardTag)
   const [query, setQuery] = useState('')
   const [colorFor, setColorFor] = useState<string | null>(null)
@@ -181,6 +203,21 @@ function TagPicker({
               </button>
             )}
             {selected.includes(t.id) && <span className="tag-check">✓</span>}
+            {withTargets && (
+              <input
+                className="tag-target"
+                type="number"
+                min={0}
+                inputMode="numeric"
+                placeholder="/wk"
+                title="Posts a week"
+                aria-label={`${t.name} posts a week`}
+                value={t.target ?? ''}
+                onChange={(e) =>
+                  setTagTarget(listId, t.id, e.target.value === '' ? undefined : Math.max(0, Number(e.target.value)))
+                }
+              />
+            )}
             <button
               className="remove"
               aria-label="Delete tag"
@@ -260,6 +297,148 @@ function TagsField({
   )
 }
 
+/** Working-day estimate: a chip once it reads as a number of days, a field until then or while editing. */
+function EstimateField({ loc, block, def }: { loc: Loc; block: Block; def: CardFieldDef }) {
+  const updateBlock = useStore((s) => s.updateBlock)
+  const [editing, setEditing] = useState(false)
+  const value = block.fields?.[def.id] ?? ''
+  const days = parseEstimate(value)
+  const set = (v: string) => updateBlock(loc, block.id, { fields: { ...block.fields, [def.id]: v } })
+
+  if (!value || editing || days == null) {
+    return (
+      <input
+        className="cf-input"
+        inputMode="decimal"
+        autoFocus={editing}
+        placeholder={`${def.name} (days)`}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+        onBlur={() => {
+          // Keep the number of days, so "2w" reads back as 10d everywhere.
+          if (days != null && String(days) !== value) set(String(days))
+          setEditing(false)
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      />
+    )
+  }
+  return (
+    <button className="due-chip" title={`${def.name}: ${formatEstimate(days)}`} onClick={() => setEditing(true)}>
+      {formatEstimate(days)}
+    </button>
+  )
+}
+
+/** Every card on the board but this one, by title with its column, to pick what this card waits for. */
+function CardPicker({
+  listId,
+  selfId,
+  selected,
+  onToggle,
+  onClose,
+}: {
+  listId: string
+  selfId: string
+  selected: string[]
+  onToggle(id: string): void
+  onClose(): void
+}) {
+  const columns = useStore((s) => s.data.lists.find((l) => l.id === listId)?.columns)
+  const [query, setQuery] = useState('')
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.dep-pop, .deps-value')) onClose()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [onClose])
+
+  const q = query.trim().toLowerCase()
+  const options = (columns ?? []).flatMap((c) =>
+    c.blocks
+      .filter((b) => b.id !== selfId)
+      .map((b) => ({ id: b.id, name: plainText(b.text) || 'Untitled card', column: c.name })),
+  )
+  const shown = q ? options.filter((o) => o.name.toLowerCase().includes(q)) : options
+
+  return (
+    <div className="tag-pop dep-pop">
+      <input
+        className="tag-search"
+        autoFocus
+        placeholder="Find a card…"
+        aria-label="Find a card"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      {shown.length === 0 && (
+        <p className="dep-none">{options.length ? 'No cards match.' : 'No other cards on this board yet.'}</p>
+      )}
+      {shown.map((o) => {
+        const on = selected.includes(o.id)
+        return (
+          <button
+            key={o.id}
+            type="button"
+            className={'tag-row dep-row' + (on ? ' sel' : '')}
+            aria-pressed={on}
+            onClick={() => onToggle(o.id)}
+          >
+            <span className="dep-row-name">{o.name}</span>
+            <span className="dep-row-col">{o.column}</span>
+            {on && <span className="tag-check">✓</span>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** The cards this one waits for, as chips; ids of cards since deleted are dropped on read. */
+function DependsField({ listId, loc, block, def }: { listId: string; loc: Loc; block: Block; def: CardFieldDef }) {
+  const updateBlock = useStore((s) => s.updateBlock)
+  const columns = useStore((s) => s.data.lists.find((l) => l.id === listId)?.columns)
+  const [open, setOpen] = useState(false)
+  const names = new Map(
+    (columns ?? []).flatMap((c) => c.blocks.map((b) => [b.id, plainText(b.text) || 'Untitled card'] as const)),
+  )
+  const ids = (block.fields?.[def.id] ?? '').split(',').filter((id) => id !== block.id && names.has(id))
+
+  const toggle = (id: string) => {
+    const next = ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]
+    updateBlock(loc, block.id, { fields: { ...block.fields, [def.id]: next.join(',') } })
+  }
+
+  return (
+    <div className="card-field tags-field">
+      <FieldIcon type="depends" />
+      <button className="deps-value" title={def.name} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {ids.length > 0 ? (
+          ids.map((id) => (
+            <span key={id} className="dep-chip">
+              {names.get(id)}
+            </span>
+          ))
+        ) : (
+          <span className="cf-placeholder">{def.name}</span>
+        )}
+      </button>
+      {open && (
+        <CardPicker listId={listId} selfId={block.id} selected={ids} onToggle={toggle} onClose={() => setOpen(false)} />
+      )}
+    </div>
+  )
+}
+
 /** The property rows under a card's title, driven by the board's card template. */
 function CardFields({
   listId,
@@ -292,6 +471,17 @@ function CardFields({
               <DueField loc={loc} block={block} def={def} />
             </label>
           )
+        }
+        if (def.type === 'estimate') {
+          return (
+            <label key={def.id} className="card-field" title={def.name}>
+              <FieldIcon type="estimate" />
+              <EstimateField loc={loc} block={block} def={def} />
+            </label>
+          )
+        }
+        if (def.type === 'depends') {
+          return <DependsField key={def.id} listId={listId} loc={loc} block={block} def={def} />
         }
         return (
           <label key={def.id} className="card-field" title={def.name}>
@@ -348,6 +538,8 @@ function CardTemplate({ list }: { list: List }) {
         <button className="kind-chip" onClick={() => addCardField(list.id, 'date')}>+ Date</button>
         <button className="kind-chip" onClick={() => addCardField(list.id, 'person')}>+ Person</button>
         <button className="kind-chip" onClick={() => addCardField(list.id, 'tags')}>+ Tags</button>
+        <button className="kind-chip" onClick={() => addCardField(list.id, 'estimate')}>+ Estimate</button>
+        <button className="kind-chip" onClick={() => addCardField(list.id, 'depends')}>+ Depends on</button>
       </div>
     </article>
   )

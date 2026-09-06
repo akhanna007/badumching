@@ -25,6 +25,7 @@ export type Loc =
   | { kind: 'entry'; listId: string; entryId: string }
   | { kind: 'template'; listId: string }
   | { kind: 'column'; listId: string; columnId: string }
+  | { kind: 'schedule'; listId: string; date: string }
 
 export type View =
   | { name: 'week' }
@@ -74,6 +75,64 @@ export function newBlock(type: BlockType = 'todo', text = ''): Block {
   return { id: uid(), type, text, ...(type === 'todo' ? { done: false } : {}) }
 }
 
+/** A board's starter content: a few cards with estimates and one dependency, so a workback has something to plan. */
+function seedBoard(): Partial<List> {
+  const estimate = { id: uid(), name: 'Estimate', type: 'estimate' as CardFieldType }
+  const depends = { id: uid(), name: 'Depends on', type: 'depends' as CardFieldType }
+  const sketch = { ...newBlock('text', 'Sketch the idea'), fields: { [estimate.id]: '2' } }
+  const refs = { ...newBlock('text', 'Collect references'), fields: { [estimate.id]: '1' } }
+  const build = {
+    ...newBlock('text', 'Build the prototype'),
+    fields: { [estimate.id]: '5', [depends.id]: sketch.id },
+  }
+  return {
+    columns: [
+      { id: uid(), name: 'To do', blocks: [sketch, refs] },
+      { id: uid(), name: 'In progress', blocks: [build] },
+      { id: uid(), name: 'Done', blocks: [newBlock('text', 'Kick-off notes')] },
+    ],
+    cardFields: [
+      { id: uid(), name: 'Assignee', type: 'person' as CardFieldType },
+      { id: uid(), name: 'Due', type: 'date' as CardFieldType },
+      estimate,
+      depends,
+      { id: uid(), name: 'Tags', type: 'tags' as CardFieldType },
+      { id: uid(), name: 'Description', type: 'text' as CardFieldType },
+    ],
+    // A couple of reference tags to work from.
+    tags: [
+      { id: uid(), name: 'Home', color: '#30a46c' },
+      { id: uid(), name: 'Work', color: '#5b5bd6' },
+    ],
+  }
+}
+
+/** Post properties on a social page, stored on the block like board card fields. */
+export const PLATFORMS_FIELD = 'platforms'
+export const STATUS_FIELD = 'status'
+
+/** A social page's starter content: three platforms with weekly targets, two ideas and one post today. */
+function seedSocial(today: string): Partial<List> {
+  const x = { id: uid(), name: 'X', color: '#3b82f6', target: 3 }
+  const linkedin = { id: uid(), name: 'LinkedIn', color: '#12a594', target: 1 }
+  const substack = { id: uid(), name: 'Substack', color: '#d97706', target: 1 }
+  return {
+    tags: [x, linkedin, substack],
+    items: [
+      { ...newBlock('bullet', 'Something you figured out this week'), fields: { [PLATFORMS_FIELD]: x.id } },
+      { ...newBlock('bullet', 'A question people keep asking you'), fields: { [PLATFORMS_FIELD]: linkedin.id } },
+    ],
+    schedule: {
+      [today]: [
+        {
+          ...newBlock('bullet', 'First post planned from here'),
+          fields: { [PLATFORMS_FIELD]: x.id, [STATUS_FIELD]: 'scheduled' },
+        },
+      ],
+    },
+  }
+}
+
 /** A fresh page of the given kind, seeded with draft content to work off of, not a blank stare. */
 export function newList(name: string, kind: PageKind = 'doc'): List {
   const today = new Date()
@@ -95,28 +154,9 @@ export function newList(name: string, kind: PageKind = 'doc'): List {
           ],
         }
       : kind === 'board'
-        ? {
-            columns: [
-              {
-                id: uid(),
-                name: 'To do',
-                blocks: [newBlock('text', 'Sketch the idea'), newBlock('text', 'Collect references')],
-              },
-              { id: uid(), name: 'In progress', blocks: [newBlock('text', 'Build the prototype')] },
-              { id: uid(), name: 'Done', blocks: [newBlock('text', 'Kick-off notes')] },
-            ],
-            cardFields: [
-              { id: uid(), name: 'Assignee', type: 'person' as CardFieldType },
-              { id: uid(), name: 'Due', type: 'date' as CardFieldType },
-              { id: uid(), name: 'Tags', type: 'tags' as CardFieldType },
-              { id: uid(), name: 'Description', type: 'text' as CardFieldType },
-            ],
-            // A couple of reference tags to work from.
-            tags: [
-              { id: uid(), name: 'Home', color: '#30a46c' },
-              { id: uid(), name: 'Work', color: '#5b5bd6' },
-            ],
-          }
+        ? seedBoard()
+        : kind === 'social'
+          ? seedSocial(toISODate(today))
         : kind === 'gantt'
           ? {
               tasks: [
@@ -155,6 +195,7 @@ function getBlocks(data: AppData, loc: Loc): Block[] {
   if (loc.kind === 'entry') return list.entries?.find((e) => e.id === loc.entryId)?.blocks ?? []
   if (loc.kind === 'template') return list.template ?? []
   if (loc.kind === 'column') return list.columns?.find((c) => c.id === loc.columnId)?.blocks ?? []
+  if (loc.kind === 'schedule') return list.schedule?.[loc.date] ?? []
   return list.items
 }
 
@@ -178,6 +219,13 @@ function withBlocks(data: AppData, loc: Loc, blocks: Block[]): AppData {
           ...l,
           columns: (l.columns ?? []).map((c) => (c.id === loc.columnId ? { ...c, blocks } : c)),
         }
+      }
+      if (loc.kind === 'schedule') {
+        // Days keep no empty entries, so the schedule only lists days with posts.
+        const schedule = { ...(l.schedule ?? {}) }
+        if (blocks.length) schedule[loc.date] = blocks
+        else delete schedule[loc.date]
+        return { ...l, schedule }
       }
       return { ...l, items: blocks }
     }),
@@ -270,6 +318,10 @@ function sameLoc(a: Loc, b: Loc): boolean {
     const other = b as { listId: string; columnId: string }
     return a.listId === other.listId && a.columnId === other.columnId
   }
+  if (a.kind === 'schedule') {
+    const other = b as { listId: string; date: string }
+    return a.listId === other.listId && a.date === other.date
+  }
   return a.listId === (b as { listId: string }).listId
 }
 
@@ -335,12 +387,16 @@ interface Store {
   addBoardTag(listId: string, name: string): string
   renameBoardTag(listId: string, tagId: string, name: string): void
   setTagColor(listId: string, tagId: string, color: string): void
+  /** Social pages: how many posts a week the platform is aiming for; undefined clears it. */
+  setTagTarget(listId: string, tagId: string, target: number | undefined): void
   deleteBoardTag(listId: string, tagId: string): void
   addTask(listId: string): void
   updateTask(listId: string, taskId: string, patch: Partial<GanttTask>): void
   deleteTask(listId: string, taskId: string): void
   /** Give tasks saved before colors were stored a color each, once. */
   ensureTaskHues(listId: string): void
+  /** Replace a Gantt page's tasks wholesale (a workback), noting the board and due date they came from. */
+  setTasks(listId: string, tasks: GanttTask[], workback?: List['workback']): void
   setAccent(accent: string): void
   setTheme(theme: Theme): void
   setBody(body: 'sans' | 'serif'): void
@@ -746,6 +802,16 @@ export const useStore = create<Store>((set, get) => {
         ),
       })),
 
+    setTagTarget: (listId, tagId, target) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) =>
+          l.id === listId
+            ? { ...l, tags: (l.tags ?? []).map((t) => (t.id === tagId ? { ...t, target } : t)) }
+            : l,
+        ),
+      }), `target:${tagId}`),
+
     deleteBoardTag: (listId, tagId) =>
       update((d) => ({
         ...d,
@@ -760,6 +826,8 @@ export const useStore = create<Store>((set, get) => {
         date: 'Date',
         person: 'Person',
         tags: 'Tags',
+        estimate: 'Estimate',
+        depends: 'Depends on',
       }
       update((d) => ({
         ...d,
@@ -863,6 +931,12 @@ export const useStore = create<Store>((set, get) => {
       }))
       get().notify(name ? `Deleted “${name}”` : 'Deleted task')
     },
+
+    setTasks: (listId, tasks, workback) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => (l.id === listId ? { ...l, tasks, ...(workback ? { workback } : {}) } : l)),
+      })),
 
     ensureTaskHues: (listId) =>
       update((d) => ({

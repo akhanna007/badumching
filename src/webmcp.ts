@@ -1,8 +1,10 @@
-import type { Block, BlockType, DayKey, List, Theme } from './types'
+import type { Block, BlockType, DayKey, GanttTask, List, Theme } from './types'
 import { DAY_KEYS } from './types'
-import { useStore, type BlockRef, type Loc } from './store'
+import { nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
 import { toISODate } from './week'
+import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
+import { plainText } from './text'
 
 /**
  * WebMCP tools: the planner's actions exposed to browser agents through document.modelContext.
@@ -62,11 +64,7 @@ export class ToolError extends Error {}
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 /** Block text is stored as HTML; agents get plain text. */
-function plain(html: string): string {
-  const el = document.createElement('div')
-  el.innerHTML = html
-  return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
-}
+const plain = plainText
 
 const shortId = (id: string) => id.slice(0, 6)
 
@@ -154,6 +152,7 @@ function blocksAt(loc: Loc): Block[] {
   if (loc.kind === 'entry') return list.entries?.find((e) => e.id === loc.entryId)?.blocks ?? []
   if (loc.kind === 'template') return list.template ?? []
   if (loc.kind === 'column') return list.columns?.find((c) => c.id === loc.columnId)?.blocks ?? []
+  if (loc.kind === 'schedule') return list.schedule?.[loc.date] ?? []
   return list.items
 }
 
@@ -247,16 +246,47 @@ export function clipOutput(s: string): string {
   return s.length <= MAX_OUTPUT ? s : s.slice(0, MAX_OUTPUT - 12).replace(/\s+\S*$/, '') + ' … (more)'
 }
 
+function cardById(list: List, id: string): Block | undefined {
+  for (const c of list.columns ?? []) {
+    const hit = c.blocks.find((b) => b.id === id)
+    if (hit) return hit
+  }
+  return undefined
+}
+
+/** A card's estimate and what it waits for, for listings: ` · 3d · after "Sketch the idea"`. */
+function cardMeta(list: List, b: Block): string {
+  const parts: string[] = []
+  for (const def of list.cardFields ?? []) {
+    const v = b.fields?.[def.id]
+    if (!v) continue
+    if (def.type === 'estimate') {
+      const days = parseEstimate(v)
+      if (days != null) parts.push(formatEstimate(days))
+    } else if (def.type === 'depends') {
+      const names = v.split(',').map((id) => cardById(list, id)).filter((c): c is Block => !!c).map((c) => `"${plain(c.text)}"`)
+      if (names.length) parts.push(`after ${names.join(', ')}`)
+    }
+  }
+  return parts.length ? ` · ${parts.join(' · ')}` : ''
+}
+
 function listPlace(place: Place): string {
   const list = place.list
   if (list && (list.kind ?? 'doc') === 'gantt') {
     const tasks = list.tasks ?? []
+    const names = new Map(tasks.map((t) => [t.id, t.name]))
+    const after = (t: GanttTask) => {
+      const deps = (t.dependsOn ?? []).map((id) => names.get(id)).filter(Boolean)
+      return deps.length ? `, after ${deps.map((n) => `"${n}"`).join(', ')}` : ''
+    }
+    const head = list.workback ? `${list.name} (workback due ${list.workback.due}) tasks:\n` : `${list.name} tasks:\n`
     return tasks.length
-      ? `${list.name} tasks:\n` + tasks.map((t) => `- ${t.name}: ${t.start} → ${t.end} (id ${shortId(t.id)})`).join('\n')
+      ? head + tasks.map((t) => `- ${t.name}: ${t.start} → ${t.end}${after(t)} (id ${shortId(t.id)})`).join('\n')
       : `${list.name} has no tasks yet.`
   }
   if (list && list.kind === 'board' && place.searchLocs) {
-    return `${list.name} board:\n` + (list.columns ?? []).map((c) => `${c.name}: ${c.blocks.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ') || '(empty)'}`).join('\n')
+    return `${list.name} board:\n` + (list.columns ?? []).map((c) => `${c.name}: ${c.blocks.map((b) => `${describe(b)}${cardMeta(list, b)} (${shortId(b.id)})`).join(' · ') || '(empty)'}`).join('\n')
   }
   if (list && list.kind === 'journal') {
     const entries = (list.entries ?? []).slice(0, 5)
@@ -542,14 +572,14 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'set_card_field',
     description:
-      "Fill in a field on a board card: its assignee, due date (YYYY-MM-DD), description, or tags (comma-separated; new tag names are created). Field names are the board's own, such as Assignee, Due, Tags, Description.",
+      "Fill in a field on a board card: assignee, due date (YYYY-MM-DD), description, tags (comma-separated; new names are created), estimate (working days, e.g. 3d or 2w), or what it depends on (other cards by name, comma-separated; 'none' clears). Field names are the board's own, such as Assignee, Due, Estimate, Depends on.",
     inputSchema: {
       type: 'object',
       properties: {
         item: { type: 'string', description: 'The card, by text or id.' },
         board: { type: 'string', description: 'The board page. Optional when there is only one.' },
         field: { type: 'string', description: 'Field name, e.g. Assignee, Due, Tags, Description.' },
-        value: { type: 'string', description: 'The value; empty clears it. Tags as a comma-separated list.' },
+        value: { type: 'string', description: 'The value; empty clears it. Tags, or the cards a card depends on, as a comma-separated list.' },
       },
       required: ['item', 'field', 'value'],
     },
@@ -563,6 +593,19 @@ export const TOOL_SPECS: ToolSpec[] = [
       let stored = str(value).trim()
       let shown = stored
       if (stored && def.type === 'date' && !isIsoDate(stored)) throw new ToolError(`${def.name} needs a date written as YYYY-MM-DD.`)
+      if (stored && def.type === 'estimate') {
+        const days = parseEstimate(stored)
+        if (days == null) throw new ToolError(`${def.name} needs a number of working days, such as 3, 3d, or 2w.`)
+        stored = String(days)
+        shown = formatEstimate(days)
+      }
+      if (def.type === 'depends') {
+        const names = /^(none|nothing|clear|-)$/i.test(stored) ? [] : stored.split(',').map((n) => n.trim()).filter(Boolean)
+        const found = names.map((n) => findItem(n, list.name))
+        if (found.some((c) => c.block.id === f.block.id)) throw new ToolError(`"${plain(f.block.text)}" can't depend on itself.`)
+        stored = [...new Set(found.map((c) => c.block.id))].join(',')
+        shown = found.map((c) => `"${plain(c.block.text)}"`).join(', ')
+      }
       if (def.type === 'tags') {
         const names = stored.split(',').map((n) => n.trim()).filter(Boolean)
         const ids = names.map((n) => {
@@ -670,14 +713,107 @@ export const TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'create_workback',
+    description:
+      "Plan a board backwards from a due date onto a Gantt page: each card becomes a task sized by its Estimate (working days, 1 when unset) and placed so whatever it depends on finishes first, with the final tasks ending on the due date. Cards in a Done column are left out. Running it again for the same board rebuilds that page.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        board: { type: 'string', description: 'The board page. Optional when there is only one.' },
+        due: { type: 'string', description: 'The date everything must be finished by, as YYYY-MM-DD.' },
+        name: { type: 'string', description: 'Name for the Gantt page. Defaults to "<board> workback".' },
+      },
+      required: ['due'],
+    },
+    execute: ({ board, due, name }) => {
+      const list = pageByName(str(board), 'board')
+      const d = str(due).trim()
+      if (!isIsoDate(d)) throw new ToolError('due must be a date written as YYYY-MM-DD.')
+      const estimateDef = (list.cardFields ?? []).find((c) => c.type === 'estimate')
+      const dependsDef = (list.cardFields ?? []).find((c) => c.type === 'depends')
+      const cards: WorkbackCard[] = []
+      let skipped = 0
+      for (const col of list.columns ?? []) {
+        if (/^done$/i.test(col.name.trim())) {
+          skipped += col.blocks.length
+          continue
+        }
+        for (const b of col.blocks) {
+          if (b.type === 'todo' && b.done) {
+            skipped++
+            continue
+          }
+          const est = estimateDef ? parseEstimate(b.fields?.[estimateDef.id] ?? '') : undefined
+          cards.push({
+            id: b.id,
+            name: plain(b.text) || 'Untitled card',
+            estimate: est ?? undefined,
+            dependsOn: dependsDef ? (b.fields?.[dependsDef.id] ?? '').split(',').filter(Boolean) : [],
+          })
+        }
+      }
+      if (!cards.length) throw new ToolError(`"${list.name}" has no cards to schedule${skipped ? ' outside Done' : ''}. Add some with add_item first.`)
+      let plan: ReturnType<typeof planWorkback>
+      try {
+        plan = planWorkback(cards, d)
+      } catch (e) {
+        throw new ToolError(`${(e as Error).message} Change a "Depends on" with set_card_field, then try again.`)
+      }
+
+      const store = useStore.getState()
+      const wanted = str(name).trim()
+      const gantts = store.data.lists.filter((l) => l.kind === 'gantt')
+      const existing = wanted
+        ? gantts.find((l) => l.name.toLowerCase() === wanted.toLowerCase())
+        : gantts.find((l) => l.workback?.boardId === list.id)
+      if (existing && existing.workback?.boardId !== list.id && (existing.tasks ?? []).length) {
+        throw new ToolError(`"${existing.name}" is a Gantt page with ${existing.tasks!.length} tasks that were not built from ${list.name}. Give the workback another name.`)
+      }
+      const pageName = existing?.name ?? (wanted || `${list.name} workback`)
+      const pageId = existing?.id ?? store.addList(pageName, 'gantt')
+
+      // Tasks keep their id and colour across re-runs, matched by the card they came from.
+      const prev = existing?.tasks ?? []
+      const built: GanttTask[] = []
+      const idFor = new Map<string, string>()
+      for (const t of plan.tasks) {
+        const old = prev.find((p) => p.cardId === t.cardId)
+        const id = old?.id ?? crypto.randomUUID()
+        idFor.set(t.cardId, id)
+        built.push({ id, name: t.name, start: t.start, end: t.end, cardId: t.cardId, hue: old?.hue ?? nextHue(built) })
+      }
+      plan.tasks.forEach((t, i) => {
+        const deps = t.dependsOn.map((c) => idFor.get(c)).filter((x): x is string => !!x)
+        if (deps.length) built[i].dependsOn = deps
+      })
+      store.setTasks(pageId, built, { boardId: list.id, due: d })
+      store.setView({ name: 'list', listId: pageId })
+
+      const q = (n: string) => `"${n}"`
+      const lines = [
+        `${existing ? 'Rebuilt' : 'Created'} "${pageName}": ${built.length} tasks working back from ${plan.due}${plan.due !== d ? ` (${d} is a weekend)` : ''} on working days${skipped ? `; ${skipped} done card${skipped === 1 ? '' : 's'} left out` : ''}.`,
+      ]
+      if (plan.late.length) {
+        lines.push(`Warning: "${plan.late[0].name}" would have to start ${plan.late[0].start}, which has passed${plan.late.length > 1 ? ` (${plan.late.length} tasks start in the past)` : ''}. Move the due date out or cut estimates.`)
+      }
+      if (plan.defaulted.length) lines.push(`No estimate on ${plan.defaulted.map(q).join(', ')}: given 1 day each. Set one with set_card_field.`)
+      if (plan.unlinked.length) lines.push(`Not linked to anything: ${plan.unlinked.map(q).join(', ')}. They run side by side and end on the due date; add a "Depends on" to sequence them.`)
+      const names = new Map(cards.map((c) => [c.id, c.name]))
+      for (const t of plan.tasks) {
+        lines.push(`- ${t.name}: ${t.start} → ${t.end}, ${t.days}d${t.dependsOn.length ? ` after ${t.dependsOn.map((id) => q(names.get(id) ?? '?')).join(', ')}` : ''}`)
+      }
+      return lines.join('\n')
+    },
+  },
+  {
     name: 'create_page',
     description:
-      'Create a new page in the sidebar and show it: a doc (a simple list), a kanban board, a journal with dated entries, or a Gantt timeline. New pages come with starter content to edit.',
+      'Create a new page in the sidebar and show it: a doc (a simple list), a kanban board, a journal with dated entries, a Gantt timeline, or a social media page (ideas over a week of posts tagged by platform). New pages come with starter content to edit.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string', description: 'The page name.' },
-        kind: { type: 'string', enum: ['doc', 'board', 'journal', 'gantt'], description: 'What kind of page. Defaults to doc.' },
+        kind: { type: 'string', enum: ['doc', 'board', 'journal', 'gantt', 'social'], description: 'What kind of page. Defaults to doc.' },
       },
       required: ['name'],
     },
@@ -685,7 +821,7 @@ export const TOOL_SPECS: ToolSpec[] = [
       const n = str(name).trim()
       if (!n) throw new ToolError('Give the page a name.')
       const k = (str(kind).trim().toLowerCase() || 'doc') as List['kind']
-      if (!['doc', 'board', 'journal', 'gantt'].includes(k as string)) throw new ToolError('kind must be doc, board, journal, or gantt.')
+      if (!['doc', 'board', 'journal', 'gantt', 'social'].includes(k as string)) throw new ToolError('kind must be doc, board, journal, gantt, or social.')
       const { data, addList } = useStore.getState()
       if (data.lists.some((l) => l.name.toLowerCase() === n.toLowerCase())) throw new ToolError(`A page called "${n}" already exists.`)
       addList(n, k)

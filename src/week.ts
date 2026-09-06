@@ -94,7 +94,7 @@ export function migrate(data: AppData): AppData {
     lists: data.lists.map((l) => ({
       ...l,
       // 'list' and 'doc' merged into one freeform Page kind.
-      kind: l.kind === 'journal' || l.kind === 'board' || l.kind === 'gantt' ? l.kind : 'doc',
+      kind: l.kind === 'journal' || l.kind === 'board' || l.kind === 'gantt' || l.kind === 'social' ? l.kind : 'doc',
       items: fix(l.items),
     })),
   }
