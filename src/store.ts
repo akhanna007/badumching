@@ -30,6 +30,7 @@ export type View =
   | { name: 'week' }
   | { name: 'list'; listId: string }
   | { name: 'archive'; weekId: string }
+  | { name: 'review' }
 
 /** Address of a block anywhere in the app, for multi-block operations. */
 export interface BlockRef {
@@ -357,6 +358,8 @@ interface Store {
   setCalendarStatus(status: string | null): void
   /** Swap in a whole document from the sync backend; keeps its own updatedAt. */
   replaceData(data: AppData): void
+  /** Close the Monday review of an archived week. */
+  markReviewed(weekId: string): void
   /** Step the document back to before the last change, or forward again. False when there is nothing to do. */
   undo(): boolean
   redo(): boolean
@@ -970,6 +973,12 @@ export const useStore = create<Store>((set, get) => {
 
     setCalendarConfig: (calendar) =>
       update((d) => ({ ...d, settings: { ...d.settings, calendar } })),
+
+    markReviewed: (weekId) =>
+      update((d) => ({
+        ...d,
+        archive: d.archive.map((w) => (w.id === weekId ? { ...w, reviewed: true } : w)),
+      })),
 
     setAnthropicKey: (anthropicKey) =>
       update((d) => ({ ...d, settings: { ...d.settings, anthropicKey } })),

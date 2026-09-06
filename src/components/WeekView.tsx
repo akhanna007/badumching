@@ -1,5 +1,5 @@
 import { useStore } from '../store'
-import { formatWeekRange, formatWeekTitle, weekNumber, weekTotals } from '../week'
+import { formatWeekRange, formatWeekTitle, pendingReview, weekNumber, weekTotals } from '../week'
 import { importWeekMeetings } from '../calendar'
 import { Cover } from './Cover'
 import { ScreenshotImport } from './ScreenshotImport'
@@ -13,6 +13,9 @@ export function WeekView() {
   const setCoverPos = useStore((s) => s.setCoverPos)
   const setCoverHidden = useStore((s) => s.setCoverHidden)
   const status = useStore((s) => s.calendarStatus)
+  const hasArchive = useStore((s) => s.data.archive.length > 0)
+  const pending = useStore((s) => pendingReview(s.data))
+  const setView = useStore((s) => s.setView)
   const totals = weekTotals(week)
 
   return (
@@ -39,6 +42,15 @@ export function WeekView() {
           {settings.coverHidden && (
             <button className="ghost-btn subtle" onClick={() => setCoverHidden(false)}>
               Add cover
+            </button>
+          )}
+          {hasArchive && (
+            <button
+              className={'ghost-btn subtle review-link' + (pending ? ' pending' : '')}
+              title={pending ? 'Last week is waiting to be reviewed' : undefined}
+              onClick={() => setView({ name: 'review' })}
+            >
+              Review last week
             </button>
           )}
           <span className="view-meta">

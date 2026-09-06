@@ -13,6 +13,8 @@ export interface Block {
   children?: Block[]
   /** True when this item was copied forward from an unfinished item last week. */
   carried?: boolean
+  /** Rollovers this to-do has sat through without getting done. */
+  carries?: number
   /** Calendar event this to-do was imported from (dedupe key). */
   eventId?: string
   /** Board card property values, keyed by the board's CardFieldDef id. */
@@ -69,6 +71,8 @@ export interface Week {
   /** ISO date (yyyy-mm-dd) of the week's Monday. */
   start: string
   days: Record<DayKey, Block[]>
+  /** Archived weeks: true once the Monday review of this week has been finished. */
+  reviewed?: boolean
 }
 
 export type PageKind = 'list' | 'doc' | 'journal' | 'board' | 'gantt'

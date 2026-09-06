@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Block, BlockType } from '../types'
 import { useStore, type Loc } from '../store'
+import { carryCount } from '../week'
 import { looksLikeUrl, normalizeUrl } from './FormatToolbar'
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
@@ -125,6 +126,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
 
   const readOnly = !loc
   const isSelected = selected.some((r) => r.id === block.id)
+  const weeks = carryCount(block)
+  const carriedTitle = weeks > 1 ? `Carried over ${weeks} weeks running` : 'Carried over from last week'
   // Only a day's own top-level to-dos can repeat; events and Notes items can't.
   const canRepeat =
     !readOnly && loc.kind === 'day' && loc.day !== 'notes' && block.type === 'todo' && !parentId && !block.eventId
@@ -376,8 +379,9 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
           }}
         />
         {block.carried && (
-          <span className="carried" title="Carried over from last week">
-            ↺
+          <span className="carried" title={carriedTitle} aria-label={carriedTitle}>
+            <span aria-hidden="true">↺</span>
+            {weeks > 1 && <span className="carried-n">{weeks}</span>}
           </span>
         )}
         {block.routineId && (

@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent,
+} from 'react'
 import type { GanttTask, List } from '../types'
 import { TASK_HUES, useStore, type Loc } from '../store'
 import { parseISODate, toISODate, weekStart } from '../week'
@@ -9,15 +17,46 @@ const DAY = 86_400_000
 const fmt = (t: number) =>
   new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 
+/** Bar padding around a name that rides inside it, and the gap to text placed beside a bar. */
+const BAR_PAD = 9
+const GAP_IN = 10
+const GAP_OUT = 8
+
 type DragMode = 'move' | 'start' | 'end'
+
+// Names and dates are placed around each bar by measured width, so text never spills past the track.
+let measureCtx: CanvasRenderingContext2D | null | undefined
+let bodyFont = ''
+
+function textWidth(text: string, size: number, weight = 400): number {
+  if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d')
+  if (!measureCtx) return text.length * size * 0.55
+  if (!bodyFont) bodyFont = getComputedStyle(document.body).fontFamily
+  measureCtx.font = `${weight} ${size}px ${bodyFont}`
+  return Math.ceil(measureCtx.measureText(text).width)
+}
+
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const update = () => setMatches(mq.matches)
+    update()
+    mq.addEventListener('change', update)
+    return () => mq.removeEventListener('change', update)
+  }, [query])
+  return matches
+}
 
 function DatePopover({
   listId,
   task,
+  align,
   onClose,
 }: {
   listId: string
   task: GanttTask
+  align: 'left' | 'right'
   onClose: () => void
 }) {
   const updateTask = useStore((s) => s.updateTask)
@@ -43,7 +82,11 @@ function DatePopover({
   const length = nights + 1
 
   return (
-    <div className="date-pop" role="dialog" aria-label={`Dates for ${task.name || 'task'}`}>
+    <div
+      className={'date-pop' + (align === 'left' ? ' align-left' : '')}
+      role="dialog"
+      aria-label={`Dates for ${task.name || 'task'}`}
+    >
       <label>
         Start
         <input
@@ -81,7 +124,11 @@ interface RowProps {
   chartEnd: number
   days: number
   todayTime: number
-  trackStyle: CSSProperties
+  /** Pixel width of a row's track, for placing text around the bar. */
+  trackW: number
+  /** Phone layout: the name and dates stack beside a bar that can't hold the name. */
+  compact: boolean
+  bandStyle: CSSProperties
 }
 
 function GanttRow({
@@ -92,7 +139,9 @@ function GanttRow({
   chartEnd,
   days,
   todayTime,
-  trackStyle,
+  trackW,
+  compact,
+  bandStyle,
 }: RowProps) {
   const updateTask = useStore((s) => s.updateTask)
   const deleteTask = useStore((s) => s.deleteTask)
@@ -100,6 +149,7 @@ function GanttRow({
   const [drag, setDrag] = useState<{ mode: DragMode; delta: number } | null>(null)
   const dragRef = useRef<{ mode: DragMode; originX: number; pxPerDay: number; delta: number } | null>(null)
   const datesRef = useRef<HTMLButtonElement>(null)
+  const nameRef = useRef<HTMLInputElement>(null)
 
   const s0 = parseISODate(task.start).getTime()
   const e0 = parseISODate(task.end).getTime()
@@ -118,9 +168,12 @@ function GanttRow({
   const pct = (t: number) => ((t - chartStart) / (chartEnd - chartStart)) * 100
 
   const beginDrag = (mode: DragMode) => (ev: PointerEvent<HTMLElement>) => {
+    // A name being edited keeps its native caret and selection.
+    if (ev.currentTarget === nameRef.current && document.activeElement === nameRef.current) return
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return
     ev.preventDefault()
     ev.stopPropagation()
-    const track = ev.currentTarget.closest('.gantt-track')
+    const track = ev.currentTarget.closest('.gantt-row')?.querySelector('.gantt-track')
     if (!track) return
     dragRef.current = {
       mode,
@@ -147,6 +200,13 @@ function GanttRow({
     if (d.delta !== 0) {
       const [ns, ne] = rangeFor(d.mode, d.delta)
       updateTask(listId, task.id, { start: toISODate(new Date(ns)), end: toISODate(new Date(ne)) })
+    } else if (d.mode === 'move') {
+      // A press that never moved is a click on the bar: rename, with the caret at the end.
+      const el = nameRef.current
+      if (el) {
+        el.focus()
+        el.setSelectionRange(el.value.length, el.value.length)
+      }
     }
     setDrag(null)
   }
@@ -158,42 +218,69 @@ function GanttRow({
 
   const [from, to] = TASK_HUES[(task.hue ?? index) % TASK_HUES.length]
 
+  // ————— placing the name and the dates around the bar —————
+  const pxPerDay = trackW / days
+  const barL = ((s - chartStart) / DAY) * pxPerDay
+  const barW = ((e + DAY - s) / DAY) * pxPerDay
+  const barR = barL + barW
+  const len = Math.round((e - s) / DAY) + 1
+  const datesText = `${fmt(s)} – ${fmt(e)}`
+  const nameW = textWidth(task.name || 'Task name', 12.5, 500) + 2
+  const datesW = textWidth(datesText, compact ? 10.5 : 11.5)
+  const lenW = textWidth(`${len}d`, 11)
+  const edge = trackW - (compact ? 4 : 12)
+
+  const showLen = !compact && len >= 5 && barW >= nameW + BAR_PAD * 2 + lenW + GAP_OUT
+  const inside = barW >= nameW + BAR_PAD * 2 + (showLen ? lenW + GAP_OUT : 0)
+
+  // Everything is placed from the left, so the row can keep a gutter past the track without shifting text.
+  let nameLeft: number
+  let datesLeft: number
+  let stacked = false
+  if (inside) {
+    nameLeft = barL + BAR_PAD
+    const after = barR + GAP_IN
+    datesLeft = after + datesW <= edge ? after : barL - GAP_IN - datesW
+  } else if (compact) {
+    // Phone: the name over the dates, both flush to the same side of the bar.
+    stacked = true
+    const after = barR + GAP_OUT
+    const fitsAfter = after + Math.max(nameW, datesW) <= edge
+    nameLeft = fitsAfter ? after : barL - GAP_OUT - nameW
+    datesLeft = fitsAfter ? after : barL - GAP_OUT - datesW
+  } else {
+    // Desktop: the name flanks the bar and the dates follow it, flipping to the other side when out of room.
+    const after = barR + GAP_OUT
+    if (after + nameW + GAP_OUT + datesW <= edge) {
+      nameLeft = after
+      datesLeft = after + nameW + GAP_OUT
+    } else {
+      nameLeft = barL - GAP_OUT - nameW
+      datesLeft = nameLeft - GAP_OUT - datesW
+    }
+  }
+  const nameStyle: CSSProperties = {
+    left: nameLeft,
+    width: inside ? barW - BAR_PAD * 2 - (showLen ? lenW + GAP_OUT : 0) : nameW,
+  }
+  const datesStyle: CSSProperties = { left: datesLeft }
+  // The popover opens towards whichever side of the dates has room for it.
+  const popAlign: 'left' | 'right' = datesLeft + 200 <= trackW ? 'left' : 'right'
+
+  const dragProps = {
+    onPointerDown: beginDrag('move'),
+    onPointerMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+  }
+
   return (
     <div
       className="gantt-row"
       style={{ '--row-a': from, '--row-b': to, animationDelay: `${index * 45}ms` } as CSSProperties}
     >
-      <div className="gantt-side">
-        <span className="gantt-swatch" aria-hidden="true" />
-        <input
-          className="gantt-name"
-          value={task.name}
-          placeholder="Task name"
-          aria-label="Task name"
-          onChange={(ev) => updateTask(listId, task.id, { name: ev.target.value })}
-          onKeyDown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()}
-        />
-        <span className="gantt-dates-wrap">
-          <button
-            ref={datesRef}
-            className={'gantt-dates' + (drag ? ' live' : '')}
-            title="Change dates"
-            aria-expanded={editing}
-            onClick={() => setEditing((o) => !o)}
-          >
-            {fmt(s)} – {fmt(e)}
-          </button>
-          {editing && <DatePopover listId={listId} task={task} onClose={closeDates} />}
-        </span>
-        <button
-          className="remove gantt-remove"
-          aria-label={`Delete ${task.name || 'task'}`}
-          onClick={() => deleteTask(listId, task.id)}
-        >
-          ×
-        </button>
-      </div>
-      <div className="gantt-track" style={trackStyle}>
+      <div className="gantt-track" aria-hidden="true">
+        <span className="gantt-band" style={bandStyle} />
         <span
           className={'gantt-bar' + (drag ? ' dragging' : '')}
           style={{
@@ -201,28 +288,62 @@ function GanttRow({
             width: `${pct(e + DAY) - pct(s)}%`,
             animationDelay: `${120 + index * 70}ms`,
           }}
-          aria-hidden="true"
-          onPointerDown={beginDrag('move')}
-          onPointerMove={onPointerMove}
-          onPointerUp={endDrag}
-          onPointerCancel={endDrag}
+          {...dragProps}
         >
           <i className="gantt-handle left" onPointerDown={beginDrag('start')} />
           <i className="gantt-handle right" onPointerDown={beginDrag('end')} />
+          {showLen && <span className="gantt-len">{len}d</span>}
         </span>
         <span className="gantt-today" style={{ left: `${pct(todayTime)}%` }} />
       </div>
+      <input
+        ref={nameRef}
+        className={'gantt-name' + (inside ? ' in' : '') + (stacked ? ' stacked' : '')}
+        style={nameStyle}
+        value={task.name}
+        placeholder="Task name"
+        aria-label="Task name"
+        onChange={(ev) => updateTask(listId, task.id, { name: ev.target.value })}
+        onKeyDown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()}
+        {...dragProps}
+      />
+      <span
+        className={'gantt-dates-wrap' + (stacked ? ' stacked' : '') + (editing ? ' open' : '')}
+        style={datesStyle}
+      >
+        <button
+          ref={datesRef}
+          className={'gantt-dates' + (drag ? ' live' : '')}
+          title="Change dates"
+          aria-expanded={editing}
+          onClick={() => setEditing((o) => !o)}
+        >
+          {datesText}
+        </button>
+        {editing && <DatePopover listId={listId} task={task} align={popAlign} onClose={closeDates} />}
+      </span>
+      <button
+        className="remove gantt-remove"
+        aria-label={`Delete ${task.name || 'task'}`}
+        onClick={() => deleteTask(listId, task.id)}
+      >
+        ×
+      </button>
     </div>
   )
 }
 
-/** Task rows with editable ranges, draggable bars on a weekly grid, and a today line. */
+/** Task bars on a weekly grid, each carrying its name, with a today line and a calendar head. */
 export function GanttBody({ list }: { list: List }) {
   const addTask = useStore((s) => s.addTask)
   const ensureTaskHues = useStore((s) => s.ensureTaskHues)
   const tasks = list.tasks ?? []
   const bodyRef = useRef<HTMLDivElement>(null)
+  const headRef = useRef<HTMLDivElement>(null)
   const focusNew = useRef(false)
+  const [trackW, setTrackW] = useState(0)
+  const [, setFontsReady] = useState(false)
+  const compact = useMediaQuery('(max-width: 760px)')
 
   // Tasks saved before colors were stored get one each, so bars stop changing color when a row is deleted.
   useEffect(() => {
@@ -239,8 +360,22 @@ export function GanttBody({ list }: { list: List }) {
     last?.select()
   }, [tasks.length])
 
+  // Text is placed by pixel, so rows follow the track's real width and the loaded font's metrics.
+  useLayoutEffect(() => {
+    const el = headRef.current
+    if (!el) return
+    setTrackW(el.getBoundingClientRect().width)
+    const ro = new ResizeObserver(([entry]) => setTrackW(entry.contentRect.width))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  useEffect(() => {
+    document.fonts?.ready.then(() => setFontsReady(true))
+  }, [])
+
   const now = new Date()
   const todayTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const thisWeek = parseISODate(weekStart(now)).getTime()
   const times = tasks.flatMap((t) => [parseISODate(t.start).getTime(), parseISODate(t.end).getTime()])
   const rawMin = Math.min(todayTime, ...times)
   const rawMax = Math.max(todayTime + 21 * DAY, ...times)
@@ -248,24 +383,36 @@ export function GanttBody({ list }: { list: List }) {
   const end = start + Math.ceil((rawMax + DAY - start) / (7 * DAY)) * 7 * DAY
   const days = Math.round((end - start) / DAY)
   const weeks = days / 7
-  const trackStyle = { '--weekw': `${100 / weeks}%` } as CSSProperties
+  const weekStarts = Array.from({ length: weeks }, (_, i) => start + i * 7 * DAY)
   const pct = (t: number) => ((t - start) / (end - start)) * 100
+  const bandStyle: CSSProperties = { left: `${pct(thisWeek)}%`, width: `${100 / weeks}%` }
 
   return (
-    <div className="gantt" ref={bodyRef}>
-      <div className="gantt-row gantt-head">
-        <div className="gantt-side" />
-        <div className="gantt-track head">
-          {Array.from({ length: weeks }, (_, i) => {
-            const t = start + i * 7 * DAY
-            return (
-              <span key={i} className="gantt-week" style={{ left: `${pct(t)}%` }}>
-                {fmt(t)}
+    <div className="gantt" ref={bodyRef} style={{ '--weekw': `${100 / weeks}%` } as CSSProperties}>
+      <div className="gantt-row gantt-head" ref={headRef}>
+        <span className="gantt-band" style={bandStyle} aria-hidden="true" />
+        {weekStarts.map((t, i) => {
+          const d = new Date(t)
+          const newMonth = i === 0 || d.getMonth() !== new Date(weekStarts[i - 1]).getMonth()
+          return (
+            <Fragment key={t}>
+              {newMonth && (
+                <span className="gantt-month" style={{ left: `${pct(t)}%` }}>
+                  <span className="long">{d.toLocaleDateString(undefined, { month: 'long' })}</span>
+                  <span className="short">{d.toLocaleDateString(undefined, { month: 'short' })}</span>
+                </span>
+              )}
+              <span
+                className={'gantt-week' + (t === thisWeek ? ' current' : '')}
+                style={{ left: `${pct(t)}%` }}
+                title={fmt(t)}
+              >
+                {d.getDate()}
               </span>
-            )
-          })}
-          <span className="gantt-today head" style={{ left: `${pct(todayTime)}%` }} title="Today" aria-hidden="true" />
-        </div>
+            </Fragment>
+          )
+        })}
+        <span className="gantt-today head" style={{ left: `${pct(todayTime)}%` }} title="Today" aria-hidden="true" />
       </div>
       {tasks.length === 0 && (
         <p className="gantt-empty">No tasks yet. Add one, then drag its bar to schedule it.</p>
@@ -280,7 +427,9 @@ export function GanttBody({ list }: { list: List }) {
           chartEnd={end}
           days={days}
           todayTime={todayTime}
-          trackStyle={trackStyle}
+          trackW={trackW}
+          compact={compact}
+          bandStyle={bandStyle}
         />
       ))}
       <button

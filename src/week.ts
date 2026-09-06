@@ -1,4 +1,4 @@
-import type { AppData, Block, BlockType, Routine, Week } from './types'
+import type { AppData, Block, BlockType, DayKey, Routine, Week } from './types'
 import { DAY_KEYS } from './types'
 
 const uid = () => crypto.randomUUID()
@@ -101,24 +101,35 @@ export function migrate(data: AppData): AppData {
 }
 
 /**
- * Unfinished to-dos, including ones nested inside toggles or under calendar
- * events, as fresh copies. Events belong to their week and recurring to-dos
- * regenerate, so neither is carried.
+ * Unfinished to-dos, including ones nested inside toggles, under calendar
+ * events or under other to-dos, as fresh flat copies that count one more
+ * rollover. Events belong to their week and recurring to-dos regenerate, so
+ * neither is carried.
  */
 function unfinishedTodos(blocks: Block[]): Block[] {
   return blocks.flatMap((b) => {
-    if (b.eventId || b.routineId) return b.children?.length ? unfinishedTodos(b.children) : []
-    if (b.type === 'todo' && !b.done) return [{ ...b, id: uid(), children: undefined, carried: true }]
-    if (b.children?.length) return unfinishedTodos(b.children)
-    return []
+    const nested = b.children?.length ? unfinishedTodos(b.children) : []
+    if (b.eventId || b.routineId) return nested
+    if (b.type === 'todo' && !b.done) {
+      return [{ ...b, id: uid(), children: undefined, carried: true, carries: (b.carries ?? 0) + 1 }, ...nested]
+    }
+    return nested
   })
 }
 
-/** Fresh copies with completed to-dos removed; other block types survive. */
+/**
+ * Fresh copies with completed to-dos removed; other block types survive, and
+ * the to-dos still open have sat through one more rollover.
+ */
 function pruneDone(blocks: Block[]): Block[] {
   return blocks
     .filter((b) => !(b.type === 'todo' && b.done))
-    .map((b) => ({ ...b, id: uid(), children: b.children && pruneDone(b.children) }))
+    .map((b) => ({
+      ...b,
+      id: uid(),
+      carries: b.type === 'todo' ? (b.carries ?? 0) + 1 : b.carries,
+      children: b.children && pruneDone(b.children),
+    }))
 }
 
 /**
@@ -172,4 +183,70 @@ export function countTodos(blocks: Block[]): { open: number; done: number } {
 
 export function weekTotals(week: Week): { open: number; done: number } {
   return countTodos(DAY_KEYS.flatMap((k) => week.days[k]))
+}
+
+/** The most recent archived week, while its Monday review is still open. */
+export function pendingReview(data: AppData): Week | null {
+  const last = data.archive[0]
+  return last && !last.reviewed ? last : null
+}
+
+/** How many rollovers a to-do has survived; older data only knows that it was carried once. */
+export function carryCount(b: Block): number {
+  return b.carries ?? (b.carried ? 1 : 0)
+}
+
+/** To-dos at any depth, leaving calendar events out: they are attended, not done. */
+function workTodos(blocks: Block[]): Block[] {
+  return blocks.flatMap((b) => {
+    const nested = b.children?.length ? workTodos(b.children) : []
+    return b.type === 'todo' && !b.eventId ? [b, ...nested] : nested
+  })
+}
+
+export interface DayStat {
+  key: DayKey
+  done: number
+  total: number
+}
+
+export interface ReviewStats {
+  /** To-dos checked off anywhere in the week, Notes included. */
+  done: number
+  /** What rolled into Notes: the day cards' unfinished to-dos. */
+  carried: number
+  /** Of the day cards' to-dos, the share that got done (0–100), or null with nothing to measure. */
+  finished: number | null
+  /** Monday to Friday and the weekend. */
+  days: DayStat[]
+  /** The day with the most to-dos done; null when nothing was. */
+  bestDay: DayKey | null
+  /** Done to-dos by day, in week order, for days that have any. */
+  doneByDay: { key: DayKey; blocks: Block[] }[]
+}
+
+/** The numbers behind the Monday review of an archived week. */
+export function reviewStats(week: Week): ReviewStats {
+  const dayKeys: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend']
+  const days = dayKeys.map((key) => {
+    const todos = workTodos(week.days[key])
+    return { key, done: todos.filter((t) => t.done).length, total: todos.length }
+  })
+  const doneByDay = DAY_KEYS.map((key) => ({
+    key,
+    blocks: workTodos(week.days[key]).filter((t) => t.done),
+  })).filter((g) => g.blocks.length > 0)
+  const done = doneByDay.reduce((n, g) => n + g.blocks.length, 0)
+  const doneOnDays = days.reduce((n, d) => n + d.done, 0)
+  const carried = dayKeys.flatMap((k) => unfinishedTodos(week.days[k])).length
+  const planned = doneOnDays + carried
+  const best = days.reduce<DayStat | null>((b, d) => (d.done > 0 && (!b || d.done > b.done) ? d : b), null)
+  return {
+    done,
+    carried,
+    finished: planned ? Math.round((doneOnDays / planned) * 100) : null,
+    days,
+    bestDay: best?.key ?? null,
+    doneByDay,
+  }
 }

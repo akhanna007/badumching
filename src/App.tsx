@@ -4,12 +4,14 @@ import { Sidebar } from './components/Sidebar'
 import { WeekView } from './components/WeekView'
 import { ListView } from './components/ListView'
 import { ArchiveView } from './components/ArchiveView'
+import { ReviewView } from './components/ReviewView'
 import { FormatToolbar } from './components/FormatToolbar'
 import { SelectionBar } from './components/SelectionBar'
 import { Marquee } from './components/Marquee'
 import { WebMcpTools } from './components/WebMcpTools'
 import { Toast } from './components/Toast'
 import { importWeekMeetings } from './calendar'
+import { pendingReview } from './week'
 import { ACCENTS, isHexColor } from './components/Sidebar'
 
 /** The rimshot mark as an SVG data URL, tinted with the current accent. */
@@ -65,6 +67,20 @@ export default function App() {
     }
   }, [clearSelection, undo, redo, lastChangeWasTyping])
 
+  // A week was archived and not yet reviewed: open the review, once per device.
+  useEffect(() => {
+    const pending = pendingReview(useStore.getState().data)
+    if (!pending) return
+    const key = 'badumching:review-shown'
+    try {
+      if (localStorage.getItem(key) === pending.id) return
+      localStorage.setItem(key, pending.id)
+    } catch {
+      /* storage blocked: still show it */
+    }
+    useStore.getState().setView({ name: 'review' })
+  }, [])
+
   // New week (or first run after connecting): try a silent meeting import.
   // If it needs a sign-in click, WeekView shows the button instead.
   useEffect(() => {
@@ -94,6 +110,7 @@ export default function App() {
         {view.name === 'week' && <WeekView />}
         {view.name === 'list' && <ListView key={view.listId} listId={view.listId} />}
         {view.name === 'archive' && <ArchiveView key={view.weekId} weekId={view.weekId} />}
+        {view.name === 'review' && <ReviewView />}
       </main>
       <FormatToolbar />
       <SelectionBar />

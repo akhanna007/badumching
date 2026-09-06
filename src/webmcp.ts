@@ -514,7 +514,7 @@ export const TOOL_SPECS: ToolSpec[] = [
     inputSchema: {
       type: 'object',
       properties: {
-        view: { type: 'string', description: '"this week" or a page name.' },
+        view: { type: 'string', description: '"this week", "review" (the weekly review of last week), or a page name.' },
       },
       required: ['view'],
     },
@@ -524,6 +524,11 @@ export const TOOL_SPECS: ToolSpec[] = [
       if (!v || /^(this )?week$/i.test(v) || DAY_BY_NAME[v.toLowerCase()]) {
         store.setView({ name: 'week' })
         return 'Showing this week.'
+      }
+      if (/^(the |weekly )?review$|^last week/i.test(v)) {
+        if (!store.data.archive.length) throw new ToolError('There is no past week to review yet.')
+        store.setView({ name: 'review' })
+        return 'Showing the weekly review of last week.'
       }
       const place = resolvePlace(v)
       if (!place.list) {
