@@ -100,6 +100,7 @@ async function fetchGoogleWeek(token: string, weekStartISO: string): Promise<Mee
         id: String(e.id),
         title: e.summary ?? '(no title)',
         start: allDay ? parseISODate(e.start.date) : new Date(e.start.dateTime),
+        end: allDay || !e.end?.dateTime ? undefined : new Date(e.end.dateTime),
         allDay,
       }
     })
@@ -159,6 +160,7 @@ async function fetchOutlookWeek(token: string, weekStartISO: string): Promise<Me
       allDay: Boolean(e.isAllDay),
       // With the Prefer header, dateTime arrives in the local timezone.
       start: new Date(e.start.dateTime + (e.start.timeZone === 'UTC' ? 'Z' : '')),
+      end: e.isAllDay || !e.end?.dateTime ? undefined : new Date(e.end.dateTime + (e.end.timeZone === 'UTC' ? 'Z' : '')),
     }))
 }
 

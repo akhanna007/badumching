@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { Block, BlockType } from '../types'
 import { useStore, type Loc } from '../store'
 import { carryCount } from '../week'
+import { formatMinutes, stripDuration } from '../capacity'
 import { looksLikeUrl, normalizeUrl } from './FormatToolbar'
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
@@ -84,13 +85,18 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
       onKeyDown={(e) => {
         if (e.key === 'Enter' && text.trim()) {
           const parsed = parseQuickAdd(text.trim(), defaultType)
-          addBlock(loc, esc(parsed.text), parsed.type, parentId)
+          // "Write the docs 2h" → a to-do that will take two hours.
+          const timed = parsed.type === 'todo' ? stripDuration(parsed.text) : { text: parsed.text }
+          addBlock(loc, esc(timed.text), parsed.type, parentId, timed.minutes ? { minutes: timed.minutes } : undefined)
           setText('')
         }
       }}
     />
   )
 }
+
+/** Lengths the handle menu offers for a to-do; picking the current one clears it. */
+const TAKES = [15, 30, 60, 120, 240]
 
 interface Props {
   block: Block
@@ -114,6 +120,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const convertMany = useStore((s) => s.convertMany)
   const deleteBlock = useStore((s) => s.deleteBlock)
   const setRepeat = useStore((s) => s.setRepeat)
+  const shiftBlock = useStore((s) => s.shiftBlock)
   const focusId = useStore((s) => s.focusId)
   const setFocus = useStore((s) => s.setFocus)
   const clearFocus = useStore((s) => s.clearFocus)
@@ -238,6 +245,14 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       }
     }
 
+    // ⌥↑ / ⌥↓ (Alt on Windows) moves the block a place up or down among its siblings.
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      e.preventDefault()
+      shiftBlock(loc, block.id, e.key === 'ArrowUp' ? -1 : 1, parentId)
+      setFocus(block.id)
+      return
+    }
+
     if (e.key === 'Tab') {
       e.preventDefault()
       if (e.shiftKey) {
@@ -274,6 +289,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   return (
     <li
       className={'block type-' + block.type + (block.done ? ' done' : '')}
+      data-block-id={block.id}
       data-ref={loc ? JSON.stringify({ id: block.id, loc, parentId }) : undefined}
       // A selected row can be picked up anywhere, not only by its handle.
       draggable={draggable || (isSelected && !parentId)}
@@ -318,7 +334,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         {!readOnly && (
           <span
             className="grip"
-            title="Click to turn into · drag to move · ⇧click to select"
+            title="Click to turn into · drag to move or reorder · ⌥↑↓ to nudge · ⇧click to select"
             onMouseDown={() => !parentId && setDraggable(true)}
             onMouseUp={() => setDraggable(false)}
             onClick={(e) => {
@@ -427,6 +443,25 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
                 {o.label}
               </button>
             ))}
+            {block.type === 'todo' && !(isSelected && selected.length > 1) && (
+              <>
+                <div className="menu-label">Takes</div>
+                <div className="menu-row">
+                  {TAKES.map((m) => (
+                    <button
+                      key={m}
+                      className={block.minutes === m ? 'sel' : ''}
+                      onClick={() => {
+                        updateBlock(loc!, block.id, { minutes: block.minutes === m ? undefined : m }, parentId)
+                        setTypeMenu(false)
+                      }}
+                    >
+                      {formatMinutes(m)}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
             {canRepeat && (
               <>
                 <div className="menu-label">Repeat</div>

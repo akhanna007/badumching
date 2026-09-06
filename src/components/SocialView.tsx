@@ -4,7 +4,7 @@ import type { Block, BoardTag, List } from '../types'
 import { PLATFORMS_FIELD, STATUS_FIELD, useStore, type Loc } from '../store'
 import { dayDate, parseISODate, toISODate, weekStart } from '../week'
 import { AddBlock, BlockItem } from './BlockItem'
-import { useTodoDrop } from './TodoSection'
+import { DropLine, useTodoDrop } from './TodoSection'
 import { TagPicker, tagChipStyle } from './BoardView'
 
 type Status = 'draft' | 'scheduled' | 'posted'
@@ -272,7 +272,7 @@ function DayCell({
   const date = toISODate(day)
   const loc: Loc = { kind: 'schedule', listId, date }
   const posts = useStore((s) => s.data.lists.find((l) => l.id === listId)?.schedule?.[date]) ?? NONE
-  const { over, dropProps } = useTodoDrop(loc)
+  const { over, slot, dropProps } = useTodoDrop(loc)
 
   return (
     <div
@@ -309,6 +309,7 @@ function DayCell({
         </ul>
         <AddBlock loc={loc} defaultType="bullet" placeholder="+ Post" />
       </div>
+      <DropLine slot={slot} />
     </div>
   )
 }

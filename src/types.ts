@@ -21,6 +21,8 @@ export interface Block {
   fields?: Record<string, string>
   /** Routine this to-do is an instance of; instances come back every week. */
   routineId?: string
+  /** How long this will take, in minutes: an estimate on a to-do, or a meeting's length from the calendar. */
+  minutes?: number
 }
 
 /**
@@ -49,6 +51,8 @@ export interface Meeting {
   id: string
   title: string
   start: Date
+  /** Absent for all-day events and providers that gave none. */
+  end?: Date
   allDay: boolean
 }
 
@@ -169,6 +173,8 @@ export interface Settings {
   /** Unsplash access key for cover search; stored locally only. */
   unsplashKey?: string
   coverCredit?: CoverCredit
+  /** Hours of work a weekday holds, for the capacity readout; absent → 8. */
+  dayHours?: number
 }
 
 export interface Folder {

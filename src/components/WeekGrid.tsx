@@ -1,6 +1,8 @@
 import type { Week } from '../types'
 import { WEEKDAYS } from '../types'
 import { dayDate, toISODate } from '../week'
+import { useStore } from '../store'
+import { DEFAULT_DAY_HOURS } from '../capacity'
 import { TodoSection } from './TodoSection'
 
 const month = (d: Date) => d.toLocaleDateString(undefined, { month: 'short' })
@@ -12,6 +14,7 @@ export function WeekGrid({ week, live }: { week: Week; live: boolean }) {
   const sun = dayDate(week.start, 6)
   const weekendMonth = sat.getMonth() === sun.getMonth() ? month(sat) : `${month(sat)}–${month(sun)}`
   const weekendIsToday = live && (toISODate(sat) === todayISO || toISODate(sun) === todayISO)
+  const dayHours = useStore((s) => s.data.settings.dayHours) ?? DEFAULT_DAY_HOURS
 
   return (
     <div className="week-grid">
@@ -26,6 +29,7 @@ export function WeekGrid({ week, live }: { week: Week; live: boolean }) {
             date={{ month: month(date), day: String(date.getDate()) }}
             blocks={week.days[key]}
             loc={live ? { kind: 'day', day: key } : undefined}
+            capacity={dayHours * 60}
           />
         )
       })}
@@ -35,6 +39,7 @@ export function WeekGrid({ week, live }: { week: Week; live: boolean }) {
         date={{ month: weekendMonth, day: `${sat.getDate()}–${sun.getDate()}` }}
         blocks={week.days.weekend}
         loc={live ? { kind: 'day', day: 'weekend' } : undefined}
+        capacity={null}
       />
       <TodoSection
         className="notes"

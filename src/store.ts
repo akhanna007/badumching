@@ -18,6 +18,13 @@ import type {
 import { DAY_KEYS } from './types'
 import { storage } from './storage'
 import { emptyWeek, parseISODate, stampRoutines, toISODate, weekStart } from './week'
+import { meetingMinutes } from './capacity'
+
+/** A button on a notice, e.g. reloading into a new version. */
+export interface NoticeAction {
+  label: string
+  run: () => void
+}
 
 export type Loc =
   | { kind: 'day'; day: DayKey }
@@ -335,7 +342,8 @@ interface Store {
   setView(view: View): void
   setFocus(id: string): void
   clearFocus(): void
-  addBlock(loc: Loc, text: string, type?: BlockType, parentId?: string): void
+  /** `extra` seeds other fields on the new block, such as a time estimate. */
+  addBlock(loc: Loc, text: string, type?: BlockType, parentId?: string, extra?: Partial<Block>): void
   insertAfter(loc: Loc, id: string, type: BlockType, parentId?: string): void
   updateBlock(loc: Loc, id: string, patch: Partial<Block>, parentId?: string): void
   /** Change a block's type, keeping its text. A toggle's children move up a level. */
@@ -351,13 +359,16 @@ interface Store {
   /** Bulk actions on a selection. */
   setDoneMany(refs: BlockRef[], done: boolean): void
   deleteMany(refs: BlockRef[]): void
-  /** Move blocks (in their current order) to the end of another container. */
-  moveMany(refs: BlockRef[], to: Loc): void
+  /** Move blocks (in their current order) into another container, at `index` or the end. */
+  moveMany(refs: BlockRef[], to: Loc, index?: number): void
+  /** Nudge a block among its siblings by `delta` places (−1 up, +1 down). */
+  shiftBlock(loc: Loc, id: string, delta: number, parentId?: string): void
   /** Delete a block; any children move up to its place. */
   deleteBlock(loc: Loc, id: string, parentId?: string): void
   /** Make a day's to-do repeat every weekday (or stop it repeating). */
   setRepeat(loc: Loc, id: string, on: boolean): void
-  moveBlock(from: Loc, id: string, to: Loc): void
+  /** Move a top-level block into a container, at `index` or the end; within its own list, a reorder. */
+  moveBlock(from: Loc, id: string, to: Loc, index?: number): void
   /** Tab: nest the block under its previous sibling. */
   indentBlock(loc: Loc, id: string, parentId?: string): void
   /** Shift+Tab: move the block out to sit after its parent. */
@@ -400,6 +411,8 @@ interface Store {
   setAccent(accent: string): void
   setTheme(theme: Theme): void
   setBody(body: 'sans' | 'serif'): void
+  /** Hours of work a weekday holds, for the capacity readout; undefined goes back to the default. */
+  setDayHours(hours?: number): void
   setCover(cover?: string, coverCredit?: CoverCredit): void
   setUnsplashKey(unsplashKey?: string): void
   setCoverPos(coverPos: number): void
@@ -421,9 +434,13 @@ interface Store {
   redo(): boolean
   /** True while the latest change was typing or dragging, so a focused field's own undo should win. */
   lastChangeWasTyping(): boolean
+  /** The ⌘K search palette (session-only). */
+  palette: boolean
+  setPalette(open: boolean): void
   /** A short bottom-center message, usually offering Undo after a deletion. */
-  notice: { id: number; text: string } | null
-  notify(text: string): void
+  notice: { id: number; text: string; action?: NoticeAction } | null
+  /** Bottom-centre notice; with an action it offers that instead of Undo. */
+  notify(text: string, action?: NoticeAction): void
   dismissNotice(): void
 }
 
@@ -490,8 +507,11 @@ export const useStore = create<Store>((set, get) => {
     },
     lastChangeWasTyping: () => lastKey != null,
 
+    palette: false,
+    setPalette: (palette) => set({ palette }),
+
     notice: null,
-    notify: (text) => set({ notice: { id: Date.now(), text } }),
+    notify: (text, action) => set({ notice: { id: Date.now(), text, action } }),
     dismissNotice: () => set({ notice: null }),
     view: { name: 'week' },
     focusId: null,
@@ -501,8 +521,8 @@ export const useStore = create<Store>((set, get) => {
     setFocus: (id) => set({ focusId: id }),
     clearFocus: () => set({ focusId: null }),
 
-    addBlock: (loc, text, type = 'todo', parentId) =>
-      editBlocks(loc, parentId, (blocks) => [...blocks, newBlock(type, text)]),
+    addBlock: (loc, text, type = 'todo', parentId, extra) =>
+      editBlocks(loc, parentId, (blocks) => [...blocks, { ...newBlock(type, text), ...extra }]),
 
     insertAfter: (loc, id, type, parentId) => {
       const block = newBlock(type)
@@ -655,14 +675,33 @@ export const useStore = create<Store>((set, get) => {
       get().notify(refs.length === 1 ? 'Deleted 1 item' : `Deleted ${refs.length} items`)
     },
 
-    moveMany: (refs, to) =>
+    moveMany: (refs, to, index) =>
       update((d) => {
         const moved: Block[] = []
+        const before = getBlocks(d, to)
         const removed = editRefs(d, refs, (blocks, ids) => {
           moved.push(...blocks.filter((b) => ids.has(b.id)))
           return blocks.filter((b) => !ids.has(b.id))
         })
-        return withBlocks(removed, to, [...getBlocks(removed, to), ...moved])
+        const dest = getBlocks(removed, to)
+        let at = dest.length
+        if (index !== undefined) {
+          // Slots above the drop point that the move itself emptied no longer count.
+          const gone = new Set(moved.map((b) => b.id))
+          at = Math.max(0, Math.min(index - before.slice(0, index).filter((b) => gone.has(b.id)).length, dest.length))
+        }
+        return withBlocks(removed, to, [...dest.slice(0, at), ...moved, ...dest.slice(at)])
+      }),
+
+    shiftBlock: (loc, id, delta, parentId) =>
+      editBlocks(loc, parentId, (blocks) => {
+        const i = blocks.findIndex((b) => b.id === id)
+        const j = i + delta
+        if (i < 0 || j < 0 || j >= blocks.length) return blocks
+        const out = [...blocks]
+        const [block] = out.splice(i, 1)
+        out.splice(j, 0, block)
+        return out
       }),
 
     deleteBlock: (loc, id, parentId) => {
@@ -702,13 +741,23 @@ export const useStore = create<Store>((set, get) => {
         return withBlocks(d, loc, lift(getBlocks(d, loc)))
       }),
 
-    moveBlock: (from, id, to) =>
+    moveBlock: (from, id, to, index) =>
       update((d) => {
-        if (sameLoc(from, to)) return d
-        const block = getBlocks(d, from).find((b) => b.id === id)
+        const source = getBlocks(d, from)
+        const block = source.find((b) => b.id === id)
         if (!block) return d
-        const removed = withBlocks(d, from, getBlocks(d, from).filter((b) => b.id !== id))
-        return withBlocks(removed, to, [...getBlocks(removed, to), block])
+        const rest = source.filter((b) => b.id !== id)
+        if (sameLoc(from, to)) {
+          const i = source.indexOf(block)
+          // Taking the block out shifts every later slot up one; landing on its own slot is no move.
+          const at = Math.min(index ?? rest.length, rest.length) - (index !== undefined && index > i ? 1 : 0)
+          if (at === i) return d
+          return withBlocks(d, from, [...rest.slice(0, at), block, ...rest.slice(at)])
+        }
+        const removed = withBlocks(d, from, rest)
+        const dest = getBlocks(removed, to)
+        const at = Math.min(index ?? dest.length, dest.length)
+        return withBlocks(removed, to, [...dest.slice(0, at), block, ...dest.slice(at)])
       }),
 
     addFolder: (name) =>
@@ -1018,6 +1067,7 @@ export const useStore = create<Store>((set, get) => {
 
     setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
     setBody: (body) => update((d) => ({ ...d, settings: { ...d.settings, body } })),
+    setDayHours: (dayHours) => update((d) => ({ ...d, settings: { ...d.settings, dayHours } }), 'day-hours'),
 
     setCover: (cover, coverCredit) =>
       update((d) => ({
@@ -1073,7 +1123,15 @@ export const useStore = create<Store>((set, get) => {
           const offset = Math.round((local.getTime() - monday) / 86_400_000)
           if (offset < 0 || offset > 6) continue
           const key: DayKey = offset <= 4 ? WEEKDAY_KEYS[offset] : 'weekend'
-          if (days[key].some((b) => b.eventId === m.id)) continue
+          const minutes = meetingMinutes(m)
+          const existing = days[key].find((b) => b.eventId === m.id)
+          if (existing) {
+            // An event imported before lengths were kept picks its length up on the next import.
+            if (minutes && existing.minutes == null) {
+              days = { ...days, [key]: days[key].map((b) => (b === existing ? { ...b, minutes } : b)) }
+            }
+            continue
+          }
           const time = m.allDay
             ? ''
             : m.start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -1082,7 +1140,7 @@ export const useStore = create<Store>((set, get) => {
           const list = days[key]
           let cut = 0
           while (cut < list.length && list[cut].eventId) cut++
-          const event = { id: uid(), type: 'todo' as BlockType, done: false, text, eventId: m.id }
+          const event: Block = { id: uid(), type: 'todo', done: false, text, eventId: m.id, ...(minutes ? { minutes } : {}) }
           days = { ...days, [key]: [...list.slice(0, cut), event, ...list.slice(cut)] }
           added++
         }

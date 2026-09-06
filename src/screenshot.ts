@@ -47,8 +47,8 @@ The dates for this week are: ${dates}.
 Extract every meeting or event visible for this week. Skip events that are visibly cancelled or declined.
 
 Respond with ONLY a JSON array, no other text. Each item:
-{"title": string, "weekday": "monday"|"tuesday"|"wednesday"|"thursday"|"friday"|"saturday"|"sunday", "date": "yyyy-mm-dd", "time": "HH:MM" | null}
-where "weekday" is the column the event appears under, "date" is that weekday's date from the list above, and "time" is the 24-hour start time, or null for all-day events.
+{"title": string, "weekday": "monday"|"tuesday"|"wednesday"|"thursday"|"friday"|"saturday"|"sunday", "date": "yyyy-mm-dd", "time": "HH:MM" | null, "end": "HH:MM" | null}
+where "weekday" is the column the event appears under, "date" is that weekday's date from the list above, "time" is the 24-hour start time, or null for all-day events, and "end" is the 24-hour end time: read it from the event's text when shown, otherwise work it out from the height of the event's block against the hour lines (most blocks are 30 or 60 minutes tall); null only when it truly cannot be told or the event is all-day.
 If no events are visible, respond with [].`
 }
 
@@ -57,7 +57,10 @@ interface ExtractedRow {
   weekday?: string
   date?: string
   time?: string | null
+  end?: string | null
 }
+
+const HHMM = /^\d{1,2}:\d{2}$/
 
 /**
  * Read a calendar screenshot with Claude and add its meetings as to-dos on
@@ -127,13 +130,18 @@ export async function importScreenshotMeetings(file: File): Promise<void> {
       .flatMap((r) => {
         const date = resolveDate(r)
         if (!date) return []
+        const timed = !!r.time && HHMM.test(r.time)
+        const start = timed ? new Date(`${date}T${r.time!.padStart(5, '0')}:00`) : parseISODate(date)
+        // The end gives the meeting its length; one that reads before the start is a misread and is dropped.
+        const end = timed && r.end && HHMM.test(r.end) ? new Date(`${date}T${r.end.padStart(5, '0')}:00`) : undefined
         return [
           {
             // Stable id so re-importing the same screenshot never duplicates.
             id: `shot-${date}-${slug(r.title)}`,
             title: r.title,
-            allDay: !r.time,
-            start: r.time ? new Date(`${date}T${r.time}:00`) : parseISODate(date),
+            allDay: !timed,
+            start,
+            end: end && end > start ? end : undefined,
           },
         ]
       })

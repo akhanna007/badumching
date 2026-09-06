@@ -5,7 +5,7 @@ import { parseISODate } from '../week'
 import { formatEstimate, parseEstimate } from '../workback'
 import { plainText } from '../text'
 import { AddBlock, BlockItem } from './BlockItem'
-import { useTodoDrop } from './TodoSection'
+import { DropLine, useTodoDrop } from './TodoSection'
 
 // Notion-ish status colors, cycled by column position.
 const COLUMN_COLORS = ['#8a8577', '#d97706', '#30a46c', '#3b82f6', '#8b5cf6', '#e93d82']
@@ -549,7 +549,7 @@ function Column({ list, column, color }: { list: List; column: BoardColumn; colo
   const renameColumn = useStore((s) => s.renameColumn)
   const deleteColumn = useStore((s) => s.deleteColumn)
   const loc: Loc = { kind: 'column', listId: list.id, columnId: column.id }
-  const { over, dropProps } = useTodoDrop(loc)
+  const { over, slot, dropProps } = useTodoDrop(loc)
   const defs = list.cardFields ?? []
 
   return (
@@ -595,6 +595,7 @@ function Column({ list, column, color }: { list: List; column: BoardColumn; colo
         ))}
       </ul>
       <AddBlock loc={loc} defaultType="text" placeholder="+ New card" />
+      <DropLine slot={slot} />
     </section>
   )
 }

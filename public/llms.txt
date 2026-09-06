@@ -16,5 +16,8 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
 - Pages: create_page, delete_page
 - Appearance: set_appearance
 
+To-dos can carry a time estimate (add_item and edit_item take estimate, e.g. 2h or 1h30) and
+imported meetings carry their length; get_items shows each weekday's hours against its capacity.
+
 Items are addressed by their text or the short id get_items returns; places by day name
 (Monday…Friday, Weekend, Notes, today, tomorrow) or page name; dates as YYYY-MM-DD.

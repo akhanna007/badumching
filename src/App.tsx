@@ -5,6 +5,7 @@ import { WeekView } from './components/WeekView'
 import { ListView } from './components/ListView'
 import { ArchiveView } from './components/ArchiveView'
 import { ReviewView } from './components/ReviewView'
+import { CommandPalette } from './components/CommandPalette'
 import { FormatToolbar } from './components/FormatToolbar'
 import { SelectionBar } from './components/SelectionBar'
 import { Marquee } from './components/Marquee'
@@ -47,7 +48,15 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') clearSelection()
+      // ⌘K opens search, unless text is selected in a block: then the format toolbar makes a link.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        if (document.querySelector('.fmt-bar')) return
+        e.preventDefault()
+        useStore.getState().setPalette(!useStore.getState().palette)
+        return
+      }
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (useStore.getState().palette) return
         if (isTypingTarget(document.activeElement) && lastChangeWasTyping()) return
         e.preventDefault()
         if (e.shiftKey) redo()
@@ -101,6 +110,9 @@ export default function App() {
     else root.dataset.theme = settings.theme
     root.dataset.body = settings.body ?? 'sans'
     document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', faviconFor(color))
+    // Installed as an app, the window chrome takes the page's own paper color, whichever theme is on.
+    const bg = getComputedStyle(root).getPropertyValue('--bg').trim()
+    if (bg) document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', bg))
   }, [settings])
 
   return (
@@ -116,6 +128,7 @@ export default function App() {
       <SelectionBar />
       <Marquee />
       <Toast />
+      <CommandPalette />
       <WebMcpTools />
     </div>
   )

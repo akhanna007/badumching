@@ -5,6 +5,7 @@ import { ACCENTS } from './components/Sidebar'
 import { toISODate } from './week'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
+import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
 
 /**
  * WebMCP tools: the planner's actions exposed to browser agents through document.modelContext.
@@ -144,6 +145,9 @@ function nextDay(key: DayKey): DayKey {
   return order[Math.min(i + 1, order.length - 1)]
 }
 
+/** Same container, compared by value. */
+const sameLocLoose = (a: Loc, b: Loc) => JSON.stringify(a) === JSON.stringify(b)
+
 function blocksAt(loc: Loc): Block[] {
   const { data } = useStore.getState()
   if (loc.kind === 'day') return data.week.days[loc.day]
@@ -238,7 +242,18 @@ function findTask(query: string, page?: string) {
 function describe(b: Block): string {
   const t = plain(b.text) || '(empty)'
   const mark = b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'h1' || b.type === 'h2' ? '#' : '–'
-  return `${mark} ${t}`
+  const { minutes, assumed } = blockMinutes(b)
+  return `${mark} ${t}${minutes ? ` (${assumed ? '~' : ''}${formatMinutes(minutes)})` : ''}`
+}
+
+/** " (5h of 8h, over by 1h: 3h meetings, 2h to-dos)" for a day with hours on it. */
+function loadNote(blocks: Block[], capacity: number | null): string {
+  const load = dayLoad(blocks)
+  const total = totalMinutes(load)
+  if (!total) return ''
+  const cap = capacity ? ` of ${formatMinutes(capacity)}${total > capacity ? `, over by ${formatMinutes(total - capacity)}` : ''}` : ''
+  const assumed = load.assumed ? `; ~ = ${formatMinutes(load.assumed)} assumed at 30m per meeting` : ''
+  return ` (${formatLoad(load)}${cap}: ${formatMinutes(load.meetings)} meetings, ${formatMinutes(load.todos)} to-dos${assumed})`
 }
 
 /** Keep any output inside the size agents handle comfortably. */
@@ -301,9 +316,11 @@ function listPlace(place: Place): string {
 function listWeek(): string {
   const { data } = useStore.getState()
   const lines = [`Week of ${data.week.start}:`]
+  const capacity = (data.settings.dayHours ?? DEFAULT_DAY_HOURS) * 60
   for (const day of DAY_KEYS) {
     const items = data.week.days[day]
-    lines.push(`${DAY_LABEL[day]}: ${items.length ? items.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ') : '—'}`)
+    const note = day === 'notes' ? '' : loadNote(items, day === 'weekend' ? null : capacity)
+    lines.push(`${DAY_LABEL[day]}${note}: ${items.length ? items.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ') : '—'}`)
   }
   return lines.join('\n')
 }
@@ -314,7 +331,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'get_items',
     description:
-      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal or Gantt. Each item comes back with its done state and a short id you can pass to the other tools.',
+      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal or Gantt. Each item comes back with its done state, any time estimate, and a short id you can pass to the other tools; each weekday shows its hours of meetings and to-dos against its capacity.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -347,19 +364,23 @@ export const TOOL_SPECS: ToolSpec[] = [
         type: { type: 'string', enum: ['todo', 'bullet', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
         column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
         date: { type: 'string', description: 'Journal pages only: which entry, as YYYY-MM-DD. Defaults to today; created if missing.' },
+        estimate: { type: 'string', description: 'How long a to-do will take, such as 30m, 2h, or 1h30. Counts toward the day\'s hours.' },
       },
       required: ['text', 'where'],
     },
-    execute: ({ text, where, type, column, date }) => {
+    execute: ({ text, where, type, column, date, estimate }) => {
       const t = str(text).trim()
       if (!t) throw new ToolError('Give the item some text.')
       const kind = BLOCK_TYPE[str(type).trim().toLowerCase() || 'todo']
       if (!kind) throw new ToolError('type must be one of todo, bullet, heading, text.')
       const place = resolvePlace(str(where), str(column) || undefined, str(date) || undefined)
       if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
-      useStore.getState().addBlock(place.loc, esc(t), kind)
+      const est = str(estimate).trim()
+      const minutes = est ? parseMinutes(est) : undefined
+      if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
+      useStore.getState().addBlock(place.loc, esc(t), kind, undefined, minutes ? { minutes } : undefined)
       const added = blocksAt(place.loc).at(-1)
-      return `Added "${t}" to ${place.label}${added ? ` (id ${shortId(added.id)})` : ''}.`
+      return `Added "${t}" to ${place.label}${minutes ? `, ${formatMinutes(minutes)}` : ''}${added ? ` (id ${shortId(added.id)})` : ''}.`
     },
   },
   {
@@ -386,7 +407,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'edit_item',
     description:
-      'Change an item\'s text, or turn it into another kind of item (todo, bullet, heading, text). Find it by text or id, naming the day or page if needed.',
+      'Change an item\'s text, turn it into another kind of item (todo, bullet, heading, text), or set how long a to-do will take. Find it by text or id, naming the day or page if needed.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -394,16 +415,29 @@ export const TOOL_SPECS: ToolSpec[] = [
         where: { type: 'string', description: 'Day or page to look in. Optional.' },
         text: { type: 'string', description: 'New text for the item.' },
         type: { type: 'string', enum: ['todo', 'bullet', 'heading', 'text'], description: 'New kind of item.' },
+        estimate: { type: 'string', description: 'How long it will take, such as 30m, 2h, or 1h30; "none" clears it.' },
       },
       required: ['item'],
     },
-    execute: ({ item, where, text, type }) => {
+    execute: ({ item, where, text, type, estimate }) => {
       const f = findItem(str(item), str(where) || undefined)
       const newText = str(text).trim()
       const newType = str(type).trim().toLowerCase()
-      if (!newText && !newType) throw new ToolError('Give new text, a new type, or both.')
+      const est = str(estimate).trim()
+      if (!newText && !newType && !est) throw new ToolError('Give new text, a new type, an estimate, or a mix of them.')
       const store = useStore.getState()
       const changes: string[] = []
+      if (est) {
+        if (/^(none|clear|0)$/i.test(est)) {
+          store.updateBlock(f.ref.loc, f.ref.id, { minutes: undefined }, f.ref.parentId)
+          changes.push('the estimate is cleared')
+        } else {
+          const minutes = parseMinutes(est)
+          if (!minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30, or none to clear it.')
+          store.updateBlock(f.ref.loc, f.ref.id, { minutes }, f.ref.parentId)
+          changes.push(`it should take ${formatMinutes(minutes)}`)
+        }
+      }
       if (newText) {
         store.updateBlock(f.ref.loc, f.ref.id, { text: esc(newText) }, f.ref.parentId)
         changes.push(`text is now "${newText}"`)
@@ -420,7 +454,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'move_item',
     description:
-      'Move an item to another day of this week or to a page (it lands at the end). Find it by text or id, naming where it is now if the text is not unique.',
+      'Move an item to another day of this week or to a page, or reorder it within its list. It lands at the end unless "before" names the item it should sit above. Find it by text or id, naming where it is now if the text is not unique.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -428,15 +462,29 @@ export const TOOL_SPECS: ToolSpec[] = [
         to: { type: 'string', description: 'Destination day (Monday…Friday, Weekend, Notes, today, tomorrow) or page.' },
         from: { type: 'string', description: 'Where the item is now. Optional.' },
         column: { type: 'string', description: 'Board destinations only: the column to move it to.' },
+        before: { type: 'string', description: 'An item already at the destination, by text or id, to place this one directly above. Leave out for the end.' },
       },
       required: ['item', 'to'],
     },
-    execute: ({ item, to, from, column }) => {
+    execute: ({ item, to, from, column, before }) => {
       const f = findItem(str(item), str(from) || undefined)
       const dest = resolvePlace(str(to), str(column) || undefined)
       if (!dest.loc) throw new ToolError(`"${dest.label}" is a timeline and holds tasks, not items.`)
-      useStore.getState().moveMany([f.ref], dest.loc)
-      return `Moved "${plain(f.block.text)}" from ${f.where} to ${dest.label}.`
+      let index: number | undefined
+      let anchorName = ''
+      const anchor = str(before).trim()
+      if (anchor) {
+        const target = findItem(anchor, dest.label.split(' › ')[0])
+        if (target.ref.parentId || !sameLocLoose(target.ref.loc, dest.loc)) throw new ToolError(`"${plain(target.block.text)}" is not a top-level item at ${dest.label}; name one that is, or leave "before" out.`)
+        index = blocksAt(dest.loc).findIndex((b) => b.id === target.block.id)
+        if (index < 0) index = undefined
+        else anchorName = plain(target.block.text)
+      }
+      useStore.getState().moveMany([f.ref], dest.loc, index)
+      const placed = anchorName ? ` above "${anchorName}"` : ''
+      return sameLocLoose(f.ref.loc, dest.loc)
+        ? `Moved "${plain(f.block.text)}" within ${dest.label}${placed}.`
+        : `Moved "${plain(f.block.text)}" from ${f.where} to ${dest.label}${placed}.`
     },
   },
   {

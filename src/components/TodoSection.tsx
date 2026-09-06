@@ -2,14 +2,50 @@ import { Fragment, useState, type DragEvent, type ReactNode } from 'react'
 import type { Block } from '../types'
 import { useStore, type BlockRef, type Loc } from '../store'
 import { AddBlock, BlockItem, DRAG_TYPE } from './BlockItem'
+import { dayLoad, formatLoad, formatMinutes, totalMinutes } from '../capacity'
 
+/** Where in a container a drop would land: the slot, and the line to draw there, in the container's pixels. */
+export interface DropSlot {
+  index: number
+  top: number
+  left: number
+  width: number
+}
+
+/**
+ * The slot under the pointer: the count of top-level rows whose middle is above it. Rows are the
+ * container's own list (`.todos`), not the lists nested inside toggles.
+ */
+function slotAt(container: HTMLElement, y: number): DropSlot | undefined {
+  const list = container.querySelector<HTMLElement>('.todos')
+  if (!list) return undefined
+  const rows = [...list.querySelectorAll<HTMLElement>(':scope > li.block')]
+  if (!rows.length) return undefined
+  const box = container.getBoundingClientRect()
+  const listBox = list.getBoundingClientRect()
+  let index = 0
+  while (index < rows.length && y > rows[index].getBoundingClientRect().top + rows[index].offsetHeight / 2) index++
+  const edge = index < rows.length ? rows[index].getBoundingClientRect().top : rows[rows.length - 1].getBoundingClientRect().bottom
+  return {
+    index,
+    top: edge - box.top - container.clientTop,
+    left: listBox.left - box.left - container.clientLeft,
+    width: listBox.width,
+  }
+}
+
+/**
+ * Makes a container accept dragged blocks. Dropping between rows puts the block there; dropping on
+ * empty space puts it at the end. `slot` is where the next drop would land, for drawing a line.
+ */
 export function useTodoDrop(to: Loc | undefined) {
   const moveBlock = useStore((s) => s.moveBlock)
   const moveMany = useStore((s) => s.moveMany)
   const clearSelection = useStore((s) => s.clearSelection)
   const [over, setOver] = useState(false)
+  const [slot, setSlot] = useState<DropSlot | undefined>(undefined)
 
-  if (!to) return { over: false, dropProps: {} }
+  if (!to) return { over: false, slot: undefined, dropProps: {} }
 
   const dropProps = {
     onDragOver: (e: DragEvent) => {
@@ -17,23 +53,38 @@ export function useTodoDrop(to: Loc | undefined) {
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
       setOver(true)
+      const next = slotAt(e.currentTarget as HTMLElement, e.clientY)
+      setSlot((prev) => (prev?.index === next?.index && prev?.top === next?.top ? prev : next))
     },
-    onDragLeave: () => setOver(false),
+    onDragLeave: (e: DragEvent) => {
+      // Leaving for one of the container's own children is not leaving.
+      if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return
+      setOver(false)
+      setSlot(undefined)
+    },
     onDrop: (e: DragEvent) => {
       setOver(false)
+      setSlot(undefined)
       const raw = e.dataTransfer.getData(DRAG_TYPE)
       if (!raw) return
       e.preventDefault()
+      const index = slotAt(e.currentTarget as HTMLElement, e.clientY)?.index
       const { loc, id, refs } = JSON.parse(raw) as { loc: Loc; id: string; refs?: BlockRef[] }
       if (refs?.length) {
-        moveMany(refs, to)
+        moveMany(refs, to, index)
         clearSelection()
       } else {
-        moveBlock(loc, id, to)
+        moveBlock(loc, id, to, index)
       }
     },
   }
-  return { over, dropProps }
+  return { over, slot, dropProps }
+}
+
+/** The line a drop would land on, drawn inside a `position: relative` container. */
+export function DropLine({ slot }: { slot: DropSlot | undefined }) {
+  if (!slot) return null
+  return <span className="drop-line" style={{ top: slot.top, left: slot.left, width: slot.width }} aria-hidden="true" />
 }
 
 interface Props {
@@ -46,6 +97,11 @@ interface Props {
   blocks: Block[]
   loc?: Loc // absent → read-only (archive)
   className?: string
+  /**
+   * Show the hours the day holds: meetings plus estimated to-dos. A number is the day's capacity
+   * in minutes and draws the bar against it; null shows the total alone (the weekend).
+   */
+  capacity?: number | null
 }
 
 /**
@@ -61,9 +117,20 @@ function ruleBefore(blocks: Block[]): number {
   return first > 0 ? first : -1
 }
 
-export function TodoSection({ title, meta, date, hint, blocks, loc, className }: Props) {
-  const { over, dropProps } = useTodoDrop(loc)
+export function TodoSection({ title, meta, date, hint, blocks, loc, className, capacity }: Props) {
+  const { over, slot, dropProps } = useTodoDrop(loc)
   const rule = ruleBefore(blocks)
+
+  // ————— the day's hours —————
+  const load = capacity !== undefined ? dayLoad(blocks) : null
+  const total = load ? totalMinutes(load) : 0
+  const cap = typeof capacity === 'number' ? capacity : null
+  const overloaded = load !== null && cap !== null && total > cap
+  const loadLabel = !load || !total ? null : overloaded ? `${formatLoad(load)} · ${formatMinutes(total - cap!)} over` : formatLoad(load)
+  const loadTitle = load
+    ? `${formatMinutes(load.meetings)} in meetings + ${formatMinutes(load.todos)} of to-dos${cap ? `, of ${formatMinutes(cap)}` : ''}` +
+      (load.assumed ? `. ~ means ${formatMinutes(load.assumed)} of it is assumed: import meetings again for real lengths.` : '')
+    : undefined
 
   return (
     <section
@@ -82,6 +149,11 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className }:
           <div className="day-title">
             <span className="day-name">{title}</span>
             {meta && <span className="day-meta">{meta}</span>}
+            {loadLabel && (
+              <span className={'day-meta day-load-label' + (overloaded ? ' over' : '')} title={loadTitle}>
+                {loadLabel}
+              </span>
+            )}
           </div>
           {date && (
             <span className="day-date">
@@ -101,6 +173,7 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className }:
         ))}
       </ul>
       {loc && <AddBlock loc={loc} />}
+      <DropLine slot={slot} />
     </section>
   )
 }

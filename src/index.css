@@ -758,6 +758,32 @@ input {
 
 .day-card.drag-over { border-color: var(--accent); }
 
+/* Where a dragged block will land: a line between rows, drawn inside the container. */
+.day-card,
+.board-col,
+.social-day { position: relative; }
+
+.drop-line {
+  position: absolute;
+  z-index: 3;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.drop-line::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 .day-head {
   display: flex;
   align-items: flex-end;
@@ -2756,6 +2782,58 @@ input[type='date'].cf-input { color-scheme: inherit; }
   font-weight: 700;
 }
 
+/* ————— capacity: the day's hours in its head ————— */
+/* The handle menu's row of lengths a to-do can take. */
+.menu-row {
+  display: flex;
+  gap: 3px;
+  padding: 2px 4px 4px;
+}
+
+.slash-menu .menu-row button {
+  width: auto;
+  flex: 1;
+  padding: 4px 0;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  color: var(--muted);
+  background: var(--hover);
+}
+
+.slash-menu .menu-row button:hover { color: var(--text); }
+
+.slash-menu .menu-row button.sel {
+  color: #fff;
+  background: var(--accent);
+}
+
+.day-load-label.over { color: #e5484d; }
+
+/* Under the head: meetings in grey, to-dos in the accent, the rest of the day empty. */
+.cap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.cap-input {
+  width: 58px;
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg);
+  font-size: 12.5px;
+  text-align: right;
+  outline: none;
+}
+
+.cap-input:focus { border-color: var(--accent); }
+
+.view-meta .over { color: #e5484d; }
+
 /* ————— board card template ————— */
 .card-template {
   max-width: 420px;
@@ -3442,4 +3520,209 @@ input[type='date'].cf-input { color-scheme: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
   .triage-actions { transition: none; }
+}
+
+/* ————— command palette (⌘K) ————— */
+.search-btn .nav-kbd {
+  margin-left: auto;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+@keyframes palette-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes palette-in {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+.palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 12vh;
+  background: rgb(0 0 0 / 35%);
+  animation: palette-fade 0.12s ease;
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lift), 0 24px 60px rgb(0 0 0 / 28%);
+  animation: palette-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.palette-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.palette-input-row > svg {
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.palette-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 16px;
+  color: var(--text);
+}
+
+.palette-input::placeholder { color: var(--faint); }
+
+.palette-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.palette-list .menu-label { padding: 8px 10px 4px; }
+
+.palette-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.palette-row.sel { background: var(--accent-soft); }
+
+.palette-icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--faint);
+}
+
+.palette-row.sel .palette-icon { color: var(--accent); }
+
+.palette-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette-title mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  color: inherit;
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.palette-row.done .palette-title {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.palette-where {
+  flex-shrink: 0;
+  max-width: 42%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.palette-empty {
+  padding: 28px 12px;
+  text-align: center;
+  font-family: var(--body-serif);
+  font-style: italic;
+  font-size: 14px;
+  color: var(--faint);
+}
+
+.palette-foot {
+  display: flex;
+  gap: 16px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.palette-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+kbd.key {
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--muted);
+  background: var(--panel);
+}
+
+/* A found block lights up for a moment after the palette jumps to it. */
+@keyframes block-flash {
+  0%, 35% {
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  100% {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+
+.block.flash > .block-row {
+  border-radius: 4px;
+  animation: block-flash 1.7s ease-out;
+}
+
+@media (max-width: 760px), (hover: none) {
+  .search-btn .nav-kbd { display: none; }
+}
+
+@media (max-width: 760px) {
+  .palette-overlay { padding-top: 8px; }
+  .palette { max-height: calc(100vh - 16px); }
+  .palette-foot { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-overlay,
+  .palette { animation: none; }
+  .block.flash > .block-row {
+    animation: none;
+    background: var(--accent-soft);
+  }
 }

@@ -1,5 +1,7 @@
 import { useStore } from '../store'
 import { formatWeekRange, formatWeekTitle, pendingReview, weekNumber, weekTotals } from '../week'
+import { WEEKDAYS } from '../types'
+import { DEFAULT_DAY_HOURS, dayLoad, formatMinutes, totalMinutes } from '../capacity'
 import { importWeekMeetings } from '../calendar'
 import { Cover } from './Cover'
 import { ScreenshotImport } from './ScreenshotImport'
@@ -17,6 +19,11 @@ export function WeekView() {
   const pending = useStore((s) => pendingReview(s.data))
   const setView = useStore((s) => s.setView)
   const totals = weekTotals(week)
+  // Hours on the weekdays against the week's capacity, so an overloaded week reads at the top.
+  const loads = WEEKDAYS.map((d) => dayLoad(week.days[d.key]))
+  const planned = loads.reduce((n, l) => n + totalMinutes(l), 0)
+  const assumed = loads.some((l) => l.assumed > 0)
+  const weekCapacity = (settings.dayHours ?? DEFAULT_DAY_HOURS) * 60 * WEEKDAYS.length
 
   return (
     <div className="view">
@@ -55,6 +62,18 @@ export function WeekView() {
           )}
           <span className="view-meta">
             {totals.open} open · {totals.done} done
+            {planned > 0 && (
+              <>
+                {' · '}
+                <span
+                  className={planned > weekCapacity ? 'over' : undefined}
+                  title={`Meetings and estimated to-dos, Monday to Friday, against ${formatMinutes(weekCapacity)}`}
+                >
+                  {assumed ? '~' : ''}
+                  {formatMinutes(planned)} of {formatMinutes(weekCapacity)}
+                </span>
+              </>
+            )}
           </span>
           <ScreenshotImport />
           {!calendar && status && <span className="cal-status">{status}</span>}

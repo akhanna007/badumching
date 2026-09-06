@@ -8,6 +8,7 @@ import { CalendarSettings } from './CalendarSettings'
 import { AccountSettings } from './AccountSettings'
 import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
+import { DEFAULT_DAY_HOURS } from '../capacity'
 
 export const ACCENTS = [
   { id: 'iris', color: '#5b5bd6' },
@@ -124,6 +125,7 @@ type IconName =
   | 'sync'
   | 'cloud'
   | 'gear'
+  | 'search'
   | 'chevron'
 
 /** 16px stroke icons for the nav; all share one line weight so they read as a set. */
@@ -228,6 +230,13 @@ function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: st
           <circle cx="8" cy="8" r="2.2" />
           <path d="M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.5 3.5l1.5 1.5M11 11l1.5 1.5M12.5 3.5 11 5M5 11l-1.5 1.5" />
           <circle cx="8" cy="8" r="4.6" />
+        </svg>
+      )
+    case 'search':
+      return (
+        <svg {...shared}>
+          <circle cx="7" cy="7" r="4.3" />
+          <path d="M10.3 10.3 13.5 13.5" />
         </svg>
       )
     case 'chevron':
@@ -510,6 +519,8 @@ export function Sidebar() {
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
   const setBody = useStore((s) => s.setBody)
+  const setDayHours = useStore((s) => s.setDayHours)
+  const setPalette = useStore((s) => s.setPalette)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
   // Small viewports collapse everything but the logo behind this toggle.
@@ -585,6 +596,18 @@ export function Sidebar() {
           <Icon name="week" />
           <span className="nav-text">This Week</span>
         </NavItem>
+        <button
+          className="nav-item quiet search-btn"
+          onClick={() => {
+            // On a phone the menu would otherwise stay open behind the palette and over the result.
+            setMenuOpen(false)
+            setPalette(true)
+          }}
+        >
+          <Icon name="search" />
+          <span className="nav-text">Search</span>
+          <kbd className="nav-kbd" aria-hidden="true">⌘K</kbd>
+        </button>
 
         <div
           className="nav-label"
@@ -691,6 +714,24 @@ export function Sidebar() {
             </button>
           ))}
         </div>
+          </div>
+          <div className="settings-group">
+            <div className="panel-title">Capacity</div>
+            <label className="cap-row">
+              <span>Hours of work in a weekday</span>
+              <input
+                className="cap-input"
+                type="number"
+                min={1}
+                max={16}
+                step={0.5}
+                value={settings.dayHours ?? DEFAULT_DAY_HOURS}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  if (n >= 1 && n <= 16) setDayHours(n === DEFAULT_DAY_HOURS ? undefined : n)
+                }}
+              />
+            </label>
           </div>
           <div className="settings-group">
             <div className="panel-title">Connections</div>
