@@ -6,12 +6,12 @@ This is an app designed to help me with my weekly productivity, calendaring, gan
 
 Out of the box everything lives in this browser's localStorage. To keep the planner the same across devices:
 
-1. Create a Supabase project and run `supabase/schema.sql` in its SQL editor. It makes one `planners` table (one JSON document per user, row-level security on) and turns on Realtime for it.
+1. Create a Supabase project and run `supabase/schema.sql` in its SQL editor. It makes one `planners` table (one JSON document per user, row-level security on) and turns on Realtime for it. Then run `supabase/storage.sql`, which makes the `covers` bucket where uploaded cover images live (each user writes only inside their own folder; images are readable by link).
 2. Enable the Email provider under Authentication → Providers (magic links are on by default).
 3. Copy `.env.example` to `.env.local` and paste the project URL and publishable key from Project Settings → API Keys (an older project's anon key works too, as `VITE_SUPABASE_ANON_KEY`). Keep the secret key out of any `VITE_` variable. Restart `npm run dev`.
 4. In the app, open **Sync** at the bottom of the sidebar and enter your email. The link it sends signs you in.
 
-Whatever was on the device that signs in first becomes the synced copy. After that the newest save wins, every edit uploads about a second after you stop typing, and other open devices pick it up live. API keys you paste into settings (Anthropic, Unsplash) never leave the device.
+Uploaded cover images show immediately on the device that picked them and are uploaded to the `covers` bucket on the next sync, so other devices get a link rather than the image data. Whatever was on the device that signs in first becomes the synced copy. After that the newest save wins, every edit uploads about a second after you stop typing, and other open devices pick it up live. API keys you paste into settings (Anthropic, Unsplash) never leave the device.
 
 ---
 

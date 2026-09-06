@@ -4,6 +4,7 @@ import type { AppData } from './types'
 import { supabase } from './supabase'
 import { useStore } from './store'
 import { migrate, rolloverIfNeeded } from './week'
+import { migrateCovers } from './covers'
 
 /**
  * Keeps the planner document in sync with Supabase for a signed-in user.
@@ -120,17 +121,38 @@ async function push(): Promise<void> {
   if (!supabase || !userId) return
   clearTimeout(pushTimer)
   pushTimer = undefined
-  const data = useStore.getState().data
+  let data = useStore.getState().data
   // An empty planner never replaces a cloud copy that has work in it.
   if (contentCount(data) === 0 && remoteHadContent) {
     return fail('Not replacing your synced planner with an empty one. Restore a backup, or add something first.')
   }
   useSync.setState({ status: 'syncing' })
+
+  // Uploaded covers travel as hosted images, not as base64 inside the document.
+  let coverProblem: string | null = null
+  try {
+    const hosted = await migrateCovers(data)
+    if (hosted) {
+      applyingRemote = true
+      try {
+        useStore.getState().replaceData(hosted)
+      } finally {
+        applyingRemote = false
+      }
+      data = hosted
+    }
+  } catch (e) {
+    coverProblem = e instanceof Error ? e.message : String(e)
+  }
+
   const { error } = await supabase
     .from(TABLE)
     .upsert({ user_id: userId, data: forRemote(data), updated_at: new Date().toISOString() })
   if (error) return fail(error.message)
   remoteHadContent = contentCount(data) > 0
+  if (coverProblem) {
+    return fail(`Synced, but the cover is still embedded in the document. ${coverProblem}. Run supabase/storage.sql once and it will upload on the next change.`)
+  }
   useSync.setState({ status: 'synced', syncedAt: Date.now(), error: null })
 }
 
