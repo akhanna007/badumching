@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
 import type { GanttTask, List } from '../types'
-import { useStore, type Loc } from '../store'
+import { TASK_HUES, useStore, type Loc } from '../store'
 import { parseISODate, toISODate, weekStart } from '../week'
 import { AddBlock, BlockItem } from './BlockItem'
 
@@ -10,16 +10,6 @@ const fmt = (t: number) =>
   new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 
 type DragMode = 'move' | 'start' | 'end'
-
-// Gradient pairs cycled per row so each task reads at a glance.
-const ROW_GRADIENTS: [string, string][] = [
-  ['#5b5bd6', '#8b5cf6'],
-  ['#12a594', '#30a46c'],
-  ['#d97706', '#e5484d'],
-  ['#e93d82', '#8b5cf6'],
-  ['#3b82f6', '#12a594'],
-  ['#8b5cf6', '#e93d82'],
-]
 
 function DatePopover({
   listId,
@@ -50,9 +40,10 @@ function DatePopover({
   const nights = Math.round(
     (parseISODate(task.end).getTime() - parseISODate(task.start).getTime()) / DAY,
   )
+  const length = nights + 1
 
   return (
-    <div className="date-pop">
+    <div className="date-pop" role="dialog" aria-label={`Dates for ${task.name || 'task'}`}>
       <label>
         Start
         <input
@@ -71,7 +62,9 @@ function DatePopover({
         />
       </label>
       <div className="date-pop-foot">
-        <span className="date-pop-len">{nights + 1}d</span>
+        <span className="date-pop-len">
+          {length} {length === 1 ? 'day' : 'days'}
+        </span>
         <button className="primary-btn small" onClick={onClose}>
           Done
         </button>
@@ -91,30 +84,36 @@ interface RowProps {
   trackStyle: CSSProperties
 }
 
-function GanttRow({ listId, task, index, chartStart, chartEnd, days, todayTime, trackStyle }: RowProps) {
+function GanttRow({
+  listId,
+  task,
+  index,
+  chartStart,
+  chartEnd,
+  days,
+  todayTime,
+  trackStyle,
+}: RowProps) {
   const updateTask = useStore((s) => s.updateTask)
   const deleteTask = useStore((s) => s.deleteTask)
   const [editing, setEditing] = useState(false)
   const [drag, setDrag] = useState<{ mode: DragMode; delta: number } | null>(null)
-  const dragRef = useRef<{ mode: DragMode; originX: number; pxPerDay: number } | null>(null)
+  const dragRef = useRef<{ mode: DragMode; originX: number; pxPerDay: number; delta: number } | null>(null)
+  const datesRef = useRef<HTMLButtonElement>(null)
 
   const s0 = parseISODate(task.start).getTime()
   const e0 = parseISODate(task.end).getTime()
 
-  // Preview range while dragging; falls back to the stored range.
-  let s = s0
-  let e = e0
-  if (drag) {
-    const d = drag.delta * DAY
-    if (drag.mode === 'move') {
-      s += d
-      e += d
-    } else if (drag.mode === 'start') {
-      s = Math.min(s0 + d, e0)
-    } else {
-      e = Math.max(e0 + d, s0)
-    }
+  /** The range a drag of `mode` by `delta` days would produce. */
+  const rangeFor = (mode: DragMode, delta: number): [number, number] => {
+    const d = delta * DAY
+    if (mode === 'move') return [s0 + d, e0 + d]
+    if (mode === 'start') return [Math.min(s0 + d, e0), e0]
+    return [s0, Math.max(e0 + d, s0)]
   }
+
+  // Preview range while dragging; falls back to the stored range.
+  const [s, e] = drag ? rangeFor(drag.mode, drag.delta) : [s0, e0]
 
   const pct = (t: number) => ((t - chartStart) / (chartEnd - chartStart)) * 100
 
@@ -127,6 +126,7 @@ function GanttRow({ listId, task, index, chartStart, chartEnd, days, todayTime, 
       mode,
       originX: ev.clientX,
       pxPerDay: track.getBoundingClientRect().width / days,
+      delta: 0,
     }
     ev.currentTarget.setPointerCapture(ev.pointerId)
     setDrag({ mode, delta: 0 })
@@ -135,19 +135,28 @@ function GanttRow({ listId, task, index, chartStart, chartEnd, days, todayTime, 
   const onPointerMove = (ev: PointerEvent<HTMLElement>) => {
     const d = dragRef.current
     if (!d) return
-    setDrag({ mode: d.mode, delta: Math.round((ev.clientX - d.originX) / d.pxPerDay) })
+    d.delta = Math.round((ev.clientX - d.originX) / d.pxPerDay)
+    setDrag({ mode: d.mode, delta: d.delta })
   }
 
-  const onPointerUp = () => {
-    if (!dragRef.current) return
+  // Commit from the ref, not React state: a quick flick can release before the last move has rendered.
+  const endDrag = () => {
+    const d = dragRef.current
+    if (!d) return
     dragRef.current = null
-    if (drag && drag.delta !== 0) {
-      updateTask(listId, task.id, { start: toISODate(new Date(s)), end: toISODate(new Date(e)) })
+    if (d.delta !== 0) {
+      const [ns, ne] = rangeFor(d.mode, d.delta)
+      updateTask(listId, task.id, { start: toISODate(new Date(ns)), end: toISODate(new Date(ne)) })
     }
     setDrag(null)
   }
 
-  const [from, to] = ROW_GRADIENTS[index % ROW_GRADIENTS.length]
+  const closeDates = () => {
+    setEditing(false)
+    datesRef.current?.focus()
+  }
+
+  const [from, to] = TASK_HUES[(task.hue ?? index) % TASK_HUES.length]
 
   return (
     <div
@@ -155,27 +164,30 @@ function GanttRow({ listId, task, index, chartStart, chartEnd, days, todayTime, 
       style={{ '--row-a': from, '--row-b': to, animationDelay: `${index * 45}ms` } as CSSProperties}
     >
       <div className="gantt-side">
-        <span className="gantt-swatch" />
+        <span className="gantt-swatch" aria-hidden="true" />
         <input
           className="gantt-name"
           value={task.name}
+          placeholder="Task name"
           aria-label="Task name"
           onChange={(ev) => updateTask(listId, task.id, { name: ev.target.value })}
           onKeyDown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()}
         />
         <span className="gantt-dates-wrap">
           <button
+            ref={datesRef}
             className={'gantt-dates' + (drag ? ' live' : '')}
             title="Change dates"
+            aria-expanded={editing}
             onClick={() => setEditing((o) => !o)}
           >
             {fmt(s)} – {fmt(e)}
           </button>
-          {editing && <DatePopover listId={listId} task={task} onClose={() => setEditing(false)} />}
+          {editing && <DatePopover listId={listId} task={task} onClose={closeDates} />}
         </span>
         <button
           className="remove gantt-remove"
-          aria-label="Delete task"
+          aria-label={`Delete ${task.name || 'task'}`}
           onClick={() => deleteTask(listId, task.id)}
         >
           ×
@@ -189,9 +201,11 @@ function GanttRow({ listId, task, index, chartStart, chartEnd, days, todayTime, 
             width: `${pct(e + DAY) - pct(s)}%`,
             animationDelay: `${120 + index * 70}ms`,
           }}
+          aria-hidden="true"
           onPointerDown={beginDrag('move')}
           onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
         >
           <i className="gantt-handle left" onPointerDown={beginDrag('start')} />
           <i className="gantt-handle right" onPointerDown={beginDrag('end')} />
@@ -205,7 +219,25 @@ function GanttRow({ listId, task, index, chartStart, chartEnd, days, todayTime, 
 /** Task rows with editable ranges, draggable bars on a weekly grid, and a today line. */
 export function GanttBody({ list }: { list: List }) {
   const addTask = useStore((s) => s.addTask)
+  const ensureTaskHues = useStore((s) => s.ensureTaskHues)
   const tasks = list.tasks ?? []
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const focusNew = useRef(false)
+
+  // Tasks saved before colors were stored get one each, so bars stop changing color when a row is deleted.
+  useEffect(() => {
+    if (tasks.some((t) => t.hue == null)) ensureTaskHues(list.id)
+  }, [list.id, tasks, ensureTaskHues])
+
+  // After adding, drop the caret into the new row's name so it can be typed over straight away.
+  useEffect(() => {
+    if (!focusNew.current) return
+    focusNew.current = false
+    const inputs = bodyRef.current?.querySelectorAll<HTMLInputElement>('.gantt-name')
+    const last = inputs?.[inputs.length - 1]
+    last?.focus()
+    last?.select()
+  }, [tasks.length])
 
   const now = new Date()
   const todayTime = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
@@ -217,22 +249,27 @@ export function GanttBody({ list }: { list: List }) {
   const days = Math.round((end - start) / DAY)
   const weeks = days / 7
   const trackStyle = { '--weekw': `${100 / weeks}%` } as CSSProperties
+  const pct = (t: number) => ((t - start) / (end - start)) * 100
 
   return (
-    <div className="gantt">
+    <div className="gantt" ref={bodyRef}>
       <div className="gantt-row gantt-head">
         <div className="gantt-side" />
         <div className="gantt-track head">
           {Array.from({ length: weeks }, (_, i) => {
             const t = start + i * 7 * DAY
             return (
-              <span key={i} className="gantt-week" style={{ left: `${((t - start) / (end - start)) * 100}%` }}>
+              <span key={i} className="gantt-week" style={{ left: `${pct(t)}%` }}>
                 {fmt(t)}
               </span>
             )
           })}
+          <span className="gantt-today head" style={{ left: `${pct(todayTime)}%` }} title="Today" aria-hidden="true" />
         </div>
       </div>
+      {tasks.length === 0 && (
+        <p className="gantt-empty">No tasks yet. Add one, then drag its bar to schedule it.</p>
+      )}
       {tasks.map((t, i) => (
         <GanttRow
           key={t.id}
@@ -246,7 +283,13 @@ export function GanttBody({ list }: { list: List }) {
           trackStyle={trackStyle}
         />
       ))}
-      <button className="ghost-btn gantt-add" onClick={() => addTask(list.id)}>
+      <button
+        className="ghost-btn subtle gantt-add"
+        onClick={() => {
+          focusNew.current = true
+          addTask(list.id)
+        }}
+      >
         + Add task
       </button>
     </div>

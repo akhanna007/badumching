@@ -52,6 +52,23 @@ export const TAG_COLORS = [
   '#3b82f6',
 ]
 
+/** Task bar gradients (start → end); a task stores its index so its colors never change under it. */
+export const TASK_HUES: [string, string][] = [
+  ['#5b5bd6', '#8b5cf6'],
+  ['#12a594', '#30a46c'],
+  ['#d97706', '#e5484d'],
+  ['#e93d82', '#8b5cf6'],
+  ['#3b82f6', '#12a594'],
+  ['#8b5cf6', '#e93d82'],
+]
+
+/** The least-used bar color among `tasks`, so a new row never matches its neighbour. */
+export function nextHue(tasks: GanttTask[]): number {
+  const counts = TASK_HUES.map(() => 0)
+  for (const t of tasks) if (t.hue != null) counts[t.hue % TASK_HUES.length]++
+  return counts.indexOf(Math.min(...counts))
+}
+
 export function newBlock(type: BlockType = 'todo', text = ''): Block {
   return { id: uid(), type, text, ...(type === 'todo' ? { done: false } : {}) }
 }
@@ -102,10 +119,10 @@ export function newList(name: string, kind: PageKind = 'doc'): List {
         : kind === 'gantt'
           ? {
               tasks: [
-                { id: uid(), name: 'Research', start: inDays(0), end: inDays(6) },
-                { id: uid(), name: 'Design', start: inDays(4), end: inDays(11) },
-                { id: uid(), name: 'Build', start: inDays(10), end: inDays(24) },
-                { id: uid(), name: 'Launch', start: inDays(24), end: inDays(27) },
+                { id: uid(), name: 'Research', start: inDays(0), end: inDays(6), hue: 0 },
+                { id: uid(), name: 'Design', start: inDays(4), end: inDays(11), hue: 1 },
+                { id: uid(), name: 'Build', start: inDays(10), end: inDays(24), hue: 2 },
+                { id: uid(), name: 'Launch', start: inDays(24), end: inDays(27), hue: 3 },
               ],
             }
           : {}
@@ -321,6 +338,8 @@ interface Store {
   addTask(listId: string): void
   updateTask(listId: string, taskId: string, patch: Partial<GanttTask>): void
   deleteTask(listId: string, taskId: string): void
+  /** Give tasks saved before colors were stored a color each, once. */
+  ensureTaskHues(listId: string): void
   setAccent(accent: string): void
   setTheme(theme: Theme): void
   setBody(body: 'sans' | 'serif'): void
@@ -708,7 +727,13 @@ export const useStore = create<Store>((set, get) => {
                 ...l,
                 tasks: [
                   ...(l.tasks ?? []),
-                  { id: uid(), name: 'New task', start: toISODate(start), end: toISODate(end) },
+                  {
+                    id: uid(),
+                    name: 'New task',
+                    start: toISODate(start),
+                    end: toISODate(end),
+                    hue: nextHue(l.tasks ?? []),
+                  },
                 ],
               }
             : l,
@@ -743,6 +768,17 @@ export const useStore = create<Store>((set, get) => {
         lists: d.lists.map((l) =>
           l.id === listId ? { ...l, tasks: (l.tasks ?? []).filter((t) => t.id !== taskId) } : l,
         ),
+      })),
+
+    ensureTaskHues: (listId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => {
+          if (l.id !== listId || !(l.tasks ?? []).some((t) => t.hue == null)) return l
+          const colored: GanttTask[] = []
+          for (const t of l.tasks ?? []) colored.push(t.hue == null ? { ...t, hue: nextHue(colored) } : t)
+          return { ...l, tasks: colored }
+        }),
       })),
 
     setPageCover: (listId, cover, coverCredit) =>

@@ -92,6 +92,8 @@ export interface GanttTask {
   /** ISO dates (yyyy-mm-dd), inclusive. */
   start: string
   end: string
+  /** Index into TASK_HUES; stays with the task so bars keep their color when rows come and go. */
+  hue?: number
 }
 
 export interface List {

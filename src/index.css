@@ -1589,7 +1589,16 @@ body.marquee-active .block-text { cursor: crosshair; }
   align-items: stretch;
 }
 
-.gantt-row:not(.gantt-head) { border-top: 1px solid var(--border); }
+.gantt-row:not(.gantt-head) {
+  border-top: 1px solid var(--border);
+  animation: gantt-row-in 0.3s ease backwards;
+  transition: background 0.15s ease;
+}
+
+.gantt-row:not(.gantt-head):hover,
+.gantt-row:not(.gantt-head):focus-within {
+  background: color-mix(in srgb, var(--row-a, var(--accent)) 5%, transparent);
+}
 
 .gantt-side {
   display: flex;
@@ -1599,47 +1608,66 @@ body.marquee-active .block-text { cursor: crosshair; }
   padding: 7px 14px 7px 0;
 }
 
+/* Each task keeps one gradient for life (stored on the task), the way a board column keeps its dot. */
+.gantt-swatch {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--row-a, var(--accent)), var(--row-b, var(--accent)));
+}
+
 .gantt-name {
   flex: 1;
   min-width: 0;
+  padding: 2px 0;
   border: none;
   background: transparent;
   outline: none;
   font-size: 13.5px;
 }
 
+.gantt-name::placeholder { color: var(--muted); }
+
+/* Borderless fields take a writing line on keyboard focus; buttons take the accent ring. */
+.gantt-name:focus-visible { box-shadow: inset 0 -2px 0 var(--accent); }
+
+.gantt-dates:focus-visible,
+.gantt-remove:focus-visible,
+.gantt .gantt-add:focus-visible,
+.date-pop button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .gantt-dates {
   font-size: 11.5px;
-  color: var(--faint);
+  color: var(--muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-.gantt-dates:hover { color: var(--muted); }
+.gantt-dates:hover { color: var(--text); }
 
-.gantt-dates-edit {
-  display: flex;
-  gap: 4px;
+.gantt-dates.live {
+  color: var(--accent);
+  font-weight: 600;
 }
 
-.gantt-dates-edit input {
-  font-size: 11px;
-  padding: 1px 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  background: var(--bg);
-  outline: none;
-}
+.gantt-dates-wrap { position: relative; }
 
 .gantt-remove {
   opacity: 0;
   font-size: 15px;
 }
 
-.gantt-row:hover .gantt-remove { opacity: 1; }
+.gantt-row:hover .gantt-remove,
+.gantt-row:focus-within .gantt-remove { opacity: 1; }
 
 .gantt-track {
   position: relative;
+  overflow: hidden;
   background-image: repeating-linear-gradient(
     to right,
     var(--border) 0 1px,
@@ -1656,88 +1684,31 @@ body.marquee-active .block-text { cursor: crosshair; }
   position: absolute;
   bottom: 3px;
   transform: translateX(5px);
-  font-size: 10.5px;
-  color: var(--faint);
+  font-size: 11px;
+  color: var(--muted);
   white-space: nowrap;
 }
 
 .gantt-bar {
   position: absolute;
   top: 50%;
-  transform: translateY(-50%);
   height: 16px;
   min-width: 6px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 72%, var(--surface));
-}
-
-.gantt-today {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  border-left: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-.gantt-add {
-  margin: 10px 0 0;
-  padding-left: 0;
-}
-
-/* ————— gantt polish: motion + per-row color ————— */
-@keyframes gantt-row-in {
-  from { opacity: 0; transform: translateY(5px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes gantt-bar-in {
-  from { opacity: 0; transform: translateY(-50%) scaleX(0.2); }
-  to { opacity: 1; transform: translateY(-50%) scaleX(1); }
-}
-
-@keyframes pop-in {
-  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-@keyframes today-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
-.gantt-row:not(.gantt-head) {
-  animation: gantt-row-in 0.3s ease backwards;
-  transition: background 0.15s ease;
-}
-
-.gantt-row:not(.gantt-head):hover {
-  background: color-mix(in srgb, var(--row-a, var(--accent)) 5%, transparent);
-}
-
-.gantt-swatch {
-  width: 8px;
-  height: 8px;
-  flex-shrink: 0;
-  border-radius: 3px;
-  background: linear-gradient(135deg, var(--row-a), var(--row-b));
-}
-
-.gantt-track { overflow: hidden; }
-
-.gantt-bar {
   background: linear-gradient(90deg, var(--row-a, var(--accent)), var(--row-b, var(--accent)));
   box-shadow: 0 1px 5px color-mix(in srgb, var(--row-b, var(--accent)) 35%, transparent);
+  transform: translateY(-50%);
   transform-origin: left center;
   cursor: grab;
   touch-action: none;
   animation: gantt-bar-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
-  transition: left 0.25s ease, width 0.25s ease, filter 0.15s ease;
+  transition: filter 0.15s ease;
 }
 
 .gantt-bar:hover { filter: brightness(1.1); }
 
 .gantt-bar.dragging {
   cursor: grabbing;
-  transition: filter 0.15s ease;
   filter: brightness(1.14);
   box-shadow: 0 3px 12px color-mix(in srgb, var(--row-b, var(--accent)) 45%, transparent);
 }
@@ -1770,14 +1741,54 @@ body.marquee-active .block-text { cursor: crosshair; }
 .gantt-bar:hover .gantt-handle::after,
 .gantt-bar.dragging .gantt-handle::after { opacity: 1; }
 
-.gantt-dates.live {
-  color: var(--accent);
-  font-weight: 600;
+.gantt-today {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-.gantt-dates-wrap { position: relative; }
+/* The line starts in the header with a solid head, so "now" reads without motion. */
+.gantt-today.head::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 
-.gantt-today { animation: today-pulse 3s ease-in-out infinite; }
+.gantt-empty {
+  margin: 0;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.gantt .gantt-add {
+  margin: 10px 0 0 -11px;
+  color: var(--muted);
+}
+
+.gantt .gantt-add:hover { color: var(--text); }
+
+@keyframes gantt-row-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes gantt-bar-in {
+  from { opacity: 0; transform: translateY(-50%) scaleX(0.2); }
+  to { opacity: 1; transform: translateY(-50%) scaleX(1); }
+}
+
+@keyframes pop-in {
+  from { opacity: 0; transform: translateY(-4px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 
 .date-pop {
   position: absolute;
@@ -1805,7 +1816,7 @@ body.marquee-active .block-text { cursor: crosshair; }
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: var(--faint);
+  color: var(--muted);
 }
 
 .date-pop input {
@@ -1819,6 +1830,7 @@ body.marquee-active .block-text { cursor: crosshair; }
 }
 
 .date-pop input:focus { border-color: var(--accent); }
+.date-pop input:focus-visible { box-shadow: 0 0 0 3px var(--accent-soft); }
 
 .date-pop-foot {
   display: flex;
@@ -1833,12 +1845,31 @@ body.marquee-active .block-text { cursor: crosshair; }
   font-variant-numeric: tabular-nums;
 }
 
+/* Phones: each task stacks its name row over its own track. */
+@media (max-width: 760px) {
+  .gantt { padding: 8px 12px 14px; }
+  .gantt-row { grid-template-columns: 1fr; }
+  .gantt-head .gantt-side { display: none; }
+  .gantt-side { padding: 8px 0 0; }
+  .gantt-track { height: 30px; }
+  .gantt-track.head { height: 22px; }
+  /* Week labels collide at this width; keep every other one. */
+  .gantt-week:nth-child(even) { display: none; }
+  .gantt-handle { width: 16px; }
+  .gantt-handle.left { left: -6px; }
+  .gantt-handle.right { right: -6px; }
+}
+
+/* No hover on touch: the controls hover would reveal stay visible. */
+@media (hover: none) {
+  .gantt-remove,
+  .gantt-handle::after { opacity: 1; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .gantt-row:not(.gantt-head),
   .gantt-bar,
-  .gantt-today,
   .date-pop { animation: none; }
-  .gantt-bar { transition: none; }
 }
 
 /* ————— gantt notes ————— */
