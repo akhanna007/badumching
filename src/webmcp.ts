@@ -1,0 +1,741 @@
+import type { Block, BlockType, DayKey, List, Theme } from './types'
+import { DAY_KEYS } from './types'
+import { useStore, type BlockRef, type Loc } from './store'
+import { ACCENTS } from './components/Sidebar'
+import { toISODate } from './week'
+
+/**
+ * WebMCP tools: the planner's actions exposed to browser agents through document.modelContext.
+ * A progressive enhancement — nothing here changes how the app works without it.
+ *
+ * Items are addressed by their text (or the short id that get_items shows), places by the day
+ * name or page name a person would use, so an agent can pass what the user said straight through.
+ */
+
+const DAY_LABEL: Record<DayKey, string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  weekend: 'Weekend',
+  notes: 'Notes',
+}
+
+const DAY_BY_NAME: Record<string, DayKey> = {
+  monday: 'mon', mon: 'mon',
+  tuesday: 'tue', tue: 'tue', tues: 'tue',
+  wednesday: 'wed', wed: 'wed',
+  thursday: 'thu', thu: 'thu', thur: 'thu', thurs: 'thu',
+  friday: 'fri', fri: 'fri',
+  weekend: 'weekend', saturday: 'weekend', sat: 'weekend', sunday: 'weekend', sun: 'weekend',
+  notes: 'notes', note: 'notes',
+}
+
+const BLOCK_TYPE: Record<string, BlockType> = {
+  todo: 'todo', 'to-do': 'todo', task: 'todo',
+  bullet: 'bullet',
+  heading: 'h2', h2: 'h2',
+  title: 'h1', h1: 'h1',
+  text: 'text', paragraph: 'text',
+}
+
+const MAX_OUTPUT = 1400
+
+/** A tool problem the agent can act on: the message says what to do instead. */
+class ToolError extends Error {}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** Block text is stored as HTML; agents get plain text. */
+function plain(html: string): string {
+  const el = document.createElement('div')
+  el.innerHTML = html
+  return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+
+const shortId = (id: string) => id.slice(0, 6)
+
+function dayKeyForToday(): DayKey {
+  const dow = new Date().getDay()
+  return dow === 0 || dow === 6 ? 'weekend' : DAY_KEYS[dow - 1]
+}
+
+interface Place {
+  label: string
+  loc?: Loc
+  list?: List
+  /** Boards named without a column: every column, so lookups cover the whole board. */
+  searchLocs?: { loc: Loc; label: string }[]
+}
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/
+const isIsoDate = (v: string) => ISO.test(v) && !isNaN(Date.parse(v))
+
+function placeNames(): string {
+  const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Weekend', 'Notes', 'today']
+  const pages = useStore.getState().data.lists.map((l) => l.name)
+  return `days: ${days.join(', ')}; pages: ${pages.join(', ') || '(none)'}`
+}
+
+/** Turn what the user said ("Tuesday", "today", "Icebox") into a place items live. */
+function resolvePlace(where: string, column?: string, date?: string): Place {
+  const q = where.trim().toLowerCase()
+  if (!q) throw new ToolError(`Say where: ${placeNames()}.`)
+  const { data, addJournalEntry, updateEntryDate } = useStore.getState()
+
+  const dayKey = q === 'today' ? dayKeyForToday() : q === 'tomorrow' ? nextDay(dayKeyForToday()) : DAY_BY_NAME[q]
+  if (dayKey) return { label: DAY_LABEL[dayKey], loc: { kind: 'day', day: dayKey } }
+
+  const exact = data.lists.filter((l) => l.name.toLowerCase() === q)
+  const partial = exact.length ? exact : data.lists.filter((l) => l.name.toLowerCase().includes(q))
+  if (partial.length > 1) throw new ToolError(`Several pages match "${where}": ${partial.map((l) => l.name).join(', ')}. Use the full name.`)
+  const list = partial[0]
+  if (!list) throw new ToolError(`No day or page called "${where}". Choose from ${placeNames()}.`)
+
+  const kind = list.kind ?? 'doc'
+  if (kind === 'gantt') return { label: list.name, list }
+  if (kind === 'board') {
+    const cols = list.columns ?? []
+    const col = column
+      ? cols.find((c) => c.name.toLowerCase() === column.trim().toLowerCase()) ??
+        cols.find((c) => c.name.toLowerCase().includes(column.trim().toLowerCase()))
+      : cols[0]
+    if (!col) throw new ToolError(`Board "${list.name}" has no column "${column}". Columns: ${cols.map((c) => c.name).join(', ')}.`)
+    const colLoc = (c: { id: string; name: string }): Loc => ({ kind: 'column', listId: list.id, columnId: c.id })
+    return {
+      label: `${list.name} › ${col.name}`,
+      loc: colLoc(col),
+      list,
+      searchLocs: column ? undefined : cols.map((c) => ({ loc: colLoc(c), label: `${list.name} › ${c.name}` })),
+    }
+  }
+  if (kind === 'journal') {
+    const day = date?.trim() || toISODate(new Date())
+    if (!isIsoDate(day)) throw new ToolError('date must be written as YYYY-MM-DD.')
+    let entry = (list.entries ?? []).find((e) => e.date === day)
+    if (!entry) {
+      addJournalEntry(list.id)
+      entry = useStore.getState().data.lists.find((l) => l.id === list.id)?.entries?.[0]
+      if (entry && entry.date !== day) updateEntryDate(list.id, entry.id, day)
+    }
+    if (!entry) throw new ToolError(`Couldn't open the ${day} entry in "${list.name}".`)
+    const when = day === toISODate(new Date()) ? "today's entry" : day
+    return { label: `${list.name} (${when})`, loc: { kind: 'entry', listId: list.id, entryId: entry.id }, list }
+  }
+  return { label: list.name, loc: { kind: 'list', listId: list.id }, list }
+}
+
+function nextDay(key: DayKey): DayKey {
+  const order: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend']
+  const i = order.indexOf(key)
+  return order[Math.min(i + 1, order.length - 1)]
+}
+
+function blocksAt(loc: Loc): Block[] {
+  const { data } = useStore.getState()
+  if (loc.kind === 'day') return data.week.days[loc.day]
+  const list = data.lists.find((l) => l.id === loc.listId)
+  if (!list) return []
+  if (loc.kind === 'entry') return list.entries?.find((e) => e.id === loc.entryId)?.blocks ?? []
+  if (loc.kind === 'template') return list.template ?? []
+  if (loc.kind === 'column') return list.columns?.find((c) => c.id === loc.columnId)?.blocks ?? []
+  return list.items
+}
+
+interface Found {
+  ref: BlockRef
+  block: Block
+  where: string
+}
+
+function walk(blocks: Block[], loc: Loc, where: string, parentId: string | undefined, out: Found[]) {
+  for (const b of blocks) {
+    out.push({ ref: { id: b.id, loc, parentId }, block: b, where })
+    if (b.children?.length) walk(b.children, loc, where, b.id, out)
+  }
+}
+
+/** Every item in the week, or in one place. */
+function allItems(place?: Place): Found[] {
+  const out: Found[] = []
+  if (place?.searchLocs) {
+    for (const { loc, label } of place.searchLocs) walk(blocksAt(loc), loc, label, undefined, out)
+    return out
+  }
+  if (place?.loc) {
+    walk(blocksAt(place.loc), place.loc, place.label, undefined, out)
+    return out
+  }
+  for (const day of DAY_KEYS) {
+    const loc: Loc = { kind: 'day', day }
+    walk(blocksAt(loc), loc, DAY_LABEL[day], undefined, out)
+  }
+  return out
+}
+
+/** Find one item by text (or short id); ambiguity and misses come back as instructions. */
+function findItem(item: string, where?: string): Found {
+  const q = item.trim()
+  if (!q) throw new ToolError('Say which item, by its text or the id from get_items.')
+  const place = where ? resolvePlace(where) : undefined
+  const pool = allItems(place)
+  const lower = q.toLowerCase()
+  const byId = pool.filter((f) => f.block.id === q || f.block.id.startsWith(lower))
+  const exact = pool.filter((f) => plain(f.block.text).toLowerCase() === lower)
+  const partial = pool.filter((f) => plain(f.block.text).toLowerCase().includes(lower))
+  const hits = byId.length ? byId : exact.length ? exact : partial
+  if (hits.length === 1) return hits[0]
+  if (hits.length > 1) {
+    const list = hits.slice(0, 6).map((f) => `"${plain(f.block.text)}" (${f.where}, id ${shortId(f.block.id)})`).join('; ')
+    throw new ToolError(`"${q}" matches ${hits.length} items: ${list}. Use more of the text, the id, or say where it is.`)
+  }
+  const scope = place ? `on ${place.label}` : 'this week'
+  const sample = pool.slice(0, 8).map((f) => `"${plain(f.block.text)}"`).join(', ')
+  throw new ToolError(`No item matching "${q}" ${scope}. ${pool.length ? `Items there: ${sample}${pool.length > 8 ? ', …' : ''}.` : 'It is empty.'}${place ? '' : ' Pages are searched only when you name one with "where".'}`)
+}
+
+/** A page by name, optionally of one kind; misses list what exists. */
+function pageByName(name: string, kind?: List['kind']): List {
+  const q = name.trim().toLowerCase()
+  const { data } = useStore.getState()
+  const pool = kind ? data.lists.filter((l) => (l.kind ?? 'doc') === kind) : data.lists
+  if (!q) {
+    if (pool.length === 1) return pool[0]
+    throw new ToolError(pool.length ? `Which page? ${pool.map((l) => l.name).join(', ')}.` : `There is no ${kind ?? ''} page yet. Use create_page first.`)
+  }
+  const list = pool.find((l) => l.name.toLowerCase() === q) ?? pool.find((l) => l.name.toLowerCase().includes(q))
+  if (!list) throw new ToolError(pool.length ? `No ${kind ?? ''} page called "${name}". Pages: ${pool.map((l) => l.name).join(', ')}.` : `There is no ${kind ?? ''} page yet. Use create_page first.`)
+  return list
+}
+
+function findTask(query: string, page?: string) {
+  const list = pageByName(page ?? '', 'gantt')
+  const q = query.trim().toLowerCase()
+  if (!q) throw new ToolError('Say which task, by its name or the id from get_items.')
+  const tasks = list.tasks ?? []
+  const byId = tasks.filter((t) => t.id.startsWith(q))
+  const exact = tasks.filter((t) => t.name.toLowerCase() === q)
+  const hits = byId.length ? byId : exact.length ? exact : tasks.filter((t) => t.name.toLowerCase().includes(q))
+  if (hits.length === 1) return { list, task: hits[0] }
+  if (hits.length > 1) throw new ToolError(`"${query}" matches ${hits.length} tasks: ${hits.map((t) => `"${t.name}" (id ${shortId(t.id)})`).join(', ')}. Use the id.`)
+  throw new ToolError(`No task matching "${query}" on ${list.name}. Tasks: ${tasks.map((t) => `"${t.name}"`).join(', ') || '(none)'}.`)
+}
+
+function describe(b: Block): string {
+  const t = plain(b.text) || '(empty)'
+  const mark = b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'h1' || b.type === 'h2' ? '#' : '–'
+  return `${mark} ${t}`
+}
+
+function clip(s: string): string {
+  return s.length <= MAX_OUTPUT ? s : s.slice(0, MAX_OUTPUT - 12).replace(/\s+\S*$/, '') + ' … (more)'
+}
+
+function listPlace(place: Place): string {
+  const list = place.list
+  if (list && (list.kind ?? 'doc') === 'gantt') {
+    const tasks = list.tasks ?? []
+    return tasks.length
+      ? `${list.name} tasks:\n` + tasks.map((t) => `- ${t.name}: ${t.start} → ${t.end} (id ${shortId(t.id)})`).join('\n')
+      : `${list.name} has no tasks yet.`
+  }
+  if (list && list.kind === 'board' && place.searchLocs) {
+    return `${list.name} board:\n` + (list.columns ?? []).map((c) => `${c.name}: ${c.blocks.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ') || '(empty)'}`).join('\n')
+  }
+  if (list && list.kind === 'journal') {
+    const entries = (list.entries ?? []).slice(0, 5)
+    return `${list.name}, newest entries:\n` + entries.map((e) => `${e.date}: ${e.blocks.map(describe).join(' · ') || '(empty)'}`).join('\n')
+  }
+  const items = allItems(place)
+  return items.length
+    ? `${place.label}:\n` + items.map((f) => `${f.ref.parentId ? '  ' : ''}${describe(f.block)} (id ${shortId(f.block.id)})`).join('\n')
+    : `${place.label} is empty.`
+}
+
+function listWeek(): string {
+  const { data } = useStore.getState()
+  const lines = [`Week of ${data.week.start}:`]
+  for (const day of DAY_KEYS) {
+    const items = data.week.days[day]
+    lines.push(`${DAY_LABEL[day]}: ${items.length ? items.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ') : '—'}`)
+  }
+  return lines.join('\n')
+}
+
+/**
+ * Run a tool body, turning any failure into a message the agent can act on. Chrome hands the
+ * agent whatever the tool returns, serialised, so results are plain strings; a failure reads
+ * "Not done: …" followed by what to do instead.
+ */
+function guarded(run: (input: Record<string, unknown>) => string | Promise<string>) {
+  return async (input: Record<string, unknown>): Promise<string> => {
+    try {
+      return clip(await run(input ?? {}))
+    } catch (e) {
+      const why = e instanceof ToolError ? e.message : `something went wrong (${e instanceof Error ? e.message : String(e)}). Check the page and try again.`
+      return clip(`Not done: ${why}`)
+    }
+  }
+}
+
+const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v))
+
+const TOOLS: ModelContextTool[] = [
+  {
+    name: 'get_items',
+    title: 'Read the planner',
+    description:
+      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal or Gantt. Each item comes back with its done state and a short id you can pass to the other tools.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        where: { type: 'string', description: 'A day (Monday…Friday, Weekend, Notes, today) or a page name. Leave out for the whole week.' },
+        date: { type: 'string', description: 'Journal pages only: one entry, as YYYY-MM-DD. Otherwise the newest entries are shown.' },
+      },
+    },
+    annotations: { readOnlyHint: true },
+    execute: guarded(({ where, date }) => {
+      const w = str(where).trim()
+      if (!w || /^(this )?week$/i.test(w)) return listWeek()
+      const d = str(date).trim()
+      const place = resolvePlace(w, undefined, d || undefined)
+      if (d && place.loc?.kind === 'entry') {
+        const items = allItems(place)
+        return items.length ? `${place.label}:\n` + items.map((f) => `${describe(f.block)} (id ${shortId(f.block.id)})`).join('\n') : `${place.label} is empty.`
+      }
+      return listPlace(place)
+    }),
+  },
+  {
+    name: 'add_item',
+    title: 'Add an item',
+    description:
+      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a heading, or plain text. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The item, as the user phrased it.' },
+        where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name.' },
+        type: { type: 'string', enum: ['todo', 'bullet', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
+        column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
+        date: { type: 'string', description: 'Journal pages only: which entry, as YYYY-MM-DD. Defaults to today; created if missing.' },
+      },
+      required: ['text', 'where'],
+    },
+    execute: guarded(({ text, where, type, column, date }) => {
+      const t = str(text).trim()
+      if (!t) throw new ToolError('Give the item some text.')
+      const kind = BLOCK_TYPE[str(type).trim().toLowerCase() || 'todo']
+      if (!kind) throw new ToolError('type must be one of todo, bullet, heading, text.')
+      const place = resolvePlace(str(where), str(column) || undefined, str(date) || undefined)
+      if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
+      useStore.getState().addBlock(place.loc, esc(t), kind)
+      const added = blocksAt(place.loc).at(-1)
+      return `Added "${t}" to ${place.label}${added ? ` (id ${shortId(added.id)})` : ''}.`
+    }),
+  },
+  {
+    name: 'complete_item',
+    title: 'Check off an item',
+    description:
+      'Mark a to-do done, or not done. Find it by its text (part of it is fine) or by the id from get_items; name the day or page when the same text appears in several places.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'The to-do, by text or id.' },
+        where: { type: 'string', description: 'Day or page to look in. Optional.' },
+        done: { type: 'boolean', description: 'true to check it off (default), false to reopen it.' },
+      },
+      required: ['item'],
+    },
+    execute: guarded(({ item, where, done }) => {
+      const f = findItem(str(item), str(where) || undefined)
+      if (f.block.type !== 'todo') throw new ToolError(`"${plain(f.block.text)}" is a ${f.block.type}, not a to-do. Use edit_item to turn it into one first.`)
+      const value = done === undefined ? true : Boolean(done)
+      useStore.getState().updateBlock(f.ref.loc, f.ref.id, { done: value }, f.ref.parentId)
+      return `${value ? 'Checked off' : 'Reopened'} "${plain(f.block.text)}" on ${f.where}.`
+    }),
+  },
+  {
+    name: 'edit_item',
+    title: 'Edit an item',
+    description:
+      'Change an item\'s text, or turn it into another kind of item (todo, bullet, heading, text). Find it by text or id, naming the day or page if needed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'The item to change, by text or id.' },
+        where: { type: 'string', description: 'Day or page to look in. Optional.' },
+        text: { type: 'string', description: 'New text for the item.' },
+        type: { type: 'string', enum: ['todo', 'bullet', 'heading', 'text'], description: 'New kind of item.' },
+      },
+      required: ['item'],
+    },
+    execute: guarded(({ item, where, text, type }) => {
+      const f = findItem(str(item), str(where) || undefined)
+      const newText = str(text).trim()
+      const newType = str(type).trim().toLowerCase()
+      if (!newText && !newType) throw new ToolError('Give new text, a new type, or both.')
+      const store = useStore.getState()
+      const changes: string[] = []
+      if (newText) {
+        store.updateBlock(f.ref.loc, f.ref.id, { text: esc(newText) }, f.ref.parentId)
+        changes.push(`text is now "${newText}"`)
+      }
+      if (newType) {
+        const kind = BLOCK_TYPE[newType]
+        if (!kind) throw new ToolError('type must be one of todo, bullet, heading, text.')
+        store.convertBlock(f.ref.loc, f.ref.id, kind, f.ref.parentId)
+        changes.push(`it is now a ${newType}`)
+      }
+      return `Updated "${plain(f.block.text)}" on ${f.where}: ${changes.join('; ')}.`
+    }),
+  },
+  {
+    name: 'move_item',
+    title: 'Move an item',
+    description:
+      'Move an item to another day of this week or to a page (it lands at the end). Find it by text or id, naming where it is now if the text is not unique.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'The item to move, by text or id.' },
+        to: { type: 'string', description: 'Destination day (Monday…Friday, Weekend, Notes, today, tomorrow) or page.' },
+        from: { type: 'string', description: 'Where the item is now. Optional.' },
+        column: { type: 'string', description: 'Board destinations only: the column to move it to.' },
+      },
+      required: ['item', 'to'],
+    },
+    execute: guarded(({ item, to, from, column }) => {
+      const f = findItem(str(item), str(from) || undefined)
+      const dest = resolvePlace(str(to), str(column) || undefined)
+      if (!dest.loc) throw new ToolError(`"${dest.label}" is a timeline and holds tasks, not items.`)
+      useStore.getState().moveMany([f.ref], dest.loc)
+      return `Moved "${plain(f.block.text)}" from ${f.where} to ${dest.label}.`
+    }),
+  },
+  {
+    name: 'delete_item',
+    title: 'Delete an item',
+    description:
+      'Remove an item from the planner for good. Find it by text or id, naming the day or page when needed. Prefer complete_item when the user just finished something.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'The item to delete, by text or id.' },
+        where: { type: 'string', description: 'Day or page to look in. Optional.' },
+      },
+      required: ['item'],
+    },
+    annotations: { consequentialHint: true },
+    execute: guarded(({ item, where }) => {
+      const f = findItem(str(item), str(where) || undefined)
+      useStore.getState().deleteBlock(f.ref.loc, f.ref.id, f.ref.parentId)
+      return `Deleted "${plain(f.block.text)}" from ${f.where}.`
+    }),
+  },
+  {
+    name: 'add_task',
+    title: 'Add a timeline task',
+    description:
+      'Add a task with a start and end date to a Gantt timeline page. Dates are written as YYYY-MM-DD; the end date is inclusive.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'What the task is.' },
+        start: { type: 'string', description: 'First day, as YYYY-MM-DD.' },
+        end: { type: 'string', description: 'Last day, as YYYY-MM-DD. Defaults to a week after start.' },
+        page: { type: 'string', description: 'The Gantt page. Optional when there is only one.' },
+      },
+      required: ['name', 'start'],
+    },
+    execute: guarded(({ name, start, end, page }) => {
+      const n = str(name).trim()
+      if (!n) throw new ToolError('Give the task a name.')
+      const iso = /^\d{4}-\d{2}-\d{2}$/
+      const s = str(start).trim()
+      if (!iso.test(s) || isNaN(Date.parse(s))) throw new ToolError('start must be a date written as YYYY-MM-DD.')
+      let e = str(end).trim()
+      if (!e) {
+        // Parse as a local date; a bare YYYY-MM-DD would be read as UTC and can slip a day.
+        const d = new Date(s + 'T00:00:00')
+        d.setDate(d.getDate() + 7)
+        e = toISODate(d)
+      } else if (!iso.test(e) || isNaN(Date.parse(e))) throw new ToolError('end must be a date written as YYYY-MM-DD.')
+      if (e < s) throw new ToolError('end must not be before start.')
+      const { data, addTask, updateTask } = useStore.getState()
+      const gantts = data.lists.filter((l) => l.kind === 'gantt')
+      const p = str(page).trim().toLowerCase()
+      const list = p ? gantts.find((l) => l.name.toLowerCase() === p) ?? gantts.find((l) => l.name.toLowerCase().includes(p)) : gantts.length === 1 ? gantts[0] : undefined
+      if (!list) throw new ToolError(gantts.length ? `Which timeline? ${gantts.map((l) => l.name).join(', ')}.` : 'There is no Gantt page yet. Create one from New page first.')
+      addTask(list.id)
+      const created = useStore.getState().data.lists.find((l) => l.id === list.id)?.tasks?.at(-1)
+      if (!created) throw new ToolError('The task could not be created.')
+      updateTask(list.id, created.id, { name: n, start: s, end: e })
+      return `Added task "${n}" to ${list.name}, ${s} → ${e}.`
+    }),
+  },
+  {
+    name: 'set_appearance',
+    title: 'Change appearance',
+    description:
+      'Change how the planner looks: light, auto or dark theme; the accent colour (iris, teal, green, amber, rose, graphite, or any hex colour); and sans or serif body text. Set one or several at once.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        theme: { type: 'string', enum: ['light', 'auto', 'dark'], description: 'Colour theme.' },
+        accent: { type: 'string', description: 'Accent colour: a preset name (iris, teal, green, amber, rose, graphite) or a hex colour like #5b979f.' },
+        body_font: { type: 'string', enum: ['sans', 'serif'], description: 'Body text face.' },
+      },
+    },
+    execute: guarded(({ theme, accent, body_font }) => {
+      const store = useStore.getState()
+      const changes: string[] = []
+      const t = str(theme).trim().toLowerCase()
+      if (t) {
+        const map: Record<string, Theme> = { light: 'light', auto: 'system', system: 'system', dark: 'dark' }
+        if (!map[t]) throw new ToolError('theme must be light, auto, or dark.')
+        store.setTheme(map[t])
+        changes.push(`theme ${t}`)
+      }
+      const a = str(accent).trim().toLowerCase()
+      if (a) {
+        const preset = ACCENTS.find((p) => p.id === a)
+        if (preset) store.setAccent(preset.id)
+        else if (/^#[0-9a-f]{6}$/.test(a)) store.setAccent(a)
+        else throw new ToolError(`accent must be one of ${ACCENTS.map((p) => p.id).join(', ')}, or a hex colour like #5b979f.`)
+        changes.push(`accent ${a}`)
+      }
+      const b = str(body_font).trim().toLowerCase()
+      if (b) {
+        if (b !== 'sans' && b !== 'serif') throw new ToolError('body_font must be sans or serif.')
+        store.setBody(b)
+        changes.push(`${b} body text`)
+      }
+      if (!changes.length) throw new ToolError('Say what to change: theme, accent, or body_font.')
+      return `Appearance updated: ${changes.join(', ')}.`
+    }),
+  },
+  {
+    name: 'open_view',
+    title: 'Show a view',
+    description: 'Bring this week or a page (Icebox, Board, Gratitude Journal, Gantt, …) onto the screen so the user can see it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        view: { type: 'string', description: '"this week" or a page name.' },
+      },
+      required: ['view'],
+    },
+    execute: guarded(({ view }) => {
+      const v = str(view).trim()
+      const store = useStore.getState()
+      if (!v || /^(this )?week$/i.test(v) || DAY_BY_NAME[v.toLowerCase()]) {
+        store.setView({ name: 'week' })
+        return 'Showing this week.'
+      }
+      const place = resolvePlace(v)
+      if (!place.list) {
+        store.setView({ name: 'week' })
+        return `Showing this week (${place.label}).`
+      }
+      store.setView({ name: 'list', listId: place.list.id })
+      return `Showing ${place.list.name}.`
+    }),
+  },
+  {
+    name: 'set_card_field',
+    title: 'Set a board card field',
+    description:
+      "Fill in a field on a board card: its assignee, due date (YYYY-MM-DD), description, or tags (comma-separated; new tag names are created). Field names are the board's own, such as Assignee, Due, Tags, Description.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'The card, by text or id.' },
+        board: { type: 'string', description: 'The board page. Optional when there is only one.' },
+        field: { type: 'string', description: 'Field name, e.g. Assignee, Due, Tags, Description.' },
+        value: { type: 'string', description: 'The value; empty clears it. Tags as a comma-separated list.' },
+      },
+      required: ['item', 'field', 'value'],
+    },
+    execute: guarded(({ item, board, field, value }) => {
+      const list = pageByName(str(board), 'board')
+      const f = findItem(str(item), list.name)
+      const fname = str(field).trim().toLowerCase()
+      const def = (list.cardFields ?? []).find((c) => c.name.toLowerCase() === fname) ?? (list.cardFields ?? []).find((c) => c.name.toLowerCase().includes(fname))
+      if (!def) throw new ToolError(`"${list.name}" has no field "${field}". Fields: ${(list.cardFields ?? []).map((c) => c.name).join(', ')}.`)
+      const store = useStore.getState()
+      let stored = str(value).trim()
+      let shown = stored
+      if (stored && def.type === 'date' && !isIsoDate(stored)) throw new ToolError(`${def.name} needs a date written as YYYY-MM-DD.`)
+      if (def.type === 'tags') {
+        const names = stored.split(',').map((n) => n.trim()).filter(Boolean)
+        const ids = names.map((n) => {
+          const existing = (useStore.getState().data.lists.find((l) => l.id === list.id)?.tags ?? []).find((t) => t.name.toLowerCase() === n.toLowerCase())
+          return existing ? existing.id : store.addBoardTag(list.id, n)
+        })
+        stored = ids.join(',')
+        shown = names.join(', ')
+      }
+      store.updateBlock(f.ref.loc, f.ref.id, { fields: { ...(f.block.fields ?? {}), [def.id]: stored } }, f.ref.parentId)
+      return stored ? `Set ${def.name} of "${plain(f.block.text)}" to ${shown}.` : `Cleared ${def.name} on "${plain(f.block.text)}".`
+    }),
+  },
+  {
+    name: 'add_column',
+    title: 'Add a board column',
+    description: 'Add a new column to a board page, after the existing ones.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'The column name.' },
+        board: { type: 'string', description: 'The board page. Optional when there is only one.' },
+      },
+      required: ['name'],
+    },
+    execute: guarded(({ name, board }) => {
+      const n = str(name).trim()
+      if (!n) throw new ToolError('Give the column a name.')
+      const list = pageByName(str(board), 'board')
+      if ((list.columns ?? []).some((c) => c.name.toLowerCase() === n.toLowerCase())) throw new ToolError(`"${list.name}" already has a column called "${n}".`)
+      useStore.getState().addColumn(list.id, n)
+      return `Added column "${n}" to ${list.name}.`
+    }),
+  },
+  {
+    name: 'add_journal_entry',
+    title: 'Start a journal entry',
+    description:
+      "Start a new entry in a journal page, seeded from the page's template, dated today or a given day. Use add_item with the journal's name to write into it afterwards.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', description: 'The journal page. Optional when there is only one.' },
+        date: { type: 'string', description: 'Entry date as YYYY-MM-DD. Defaults to today.' },
+      },
+    },
+    execute: guarded(({ page, date }) => {
+      const list = pageByName(str(page), 'journal')
+      const d = str(date).trim() || toISODate(new Date())
+      if (!isIsoDate(d)) throw new ToolError('date must be written as YYYY-MM-DD.')
+      if ((list.entries ?? []).some((e) => e.date === d)) return `${list.name} already has an entry for ${d}; add_item writes into it.`
+      resolvePlace(list.name, undefined, d)
+      return `Started the ${d} entry in ${list.name}.`
+    }),
+  },
+  {
+    name: 'edit_task',
+    title: 'Edit a timeline task',
+    description: 'Rename or reschedule a task on a Gantt timeline page. Dates are written as YYYY-MM-DD.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'The task, by name or id from get_items.' },
+        page: { type: 'string', description: 'The Gantt page. Optional when there is only one.' },
+        name: { type: 'string', description: 'New name.' },
+        start: { type: 'string', description: 'New first day, YYYY-MM-DD.' },
+        end: { type: 'string', description: 'New last day, YYYY-MM-DD.' },
+      },
+      required: ['task'],
+    },
+    execute: guarded(({ task, page, name, start, end }) => {
+      const { list, task: t } = findTask(str(task), str(page) || undefined)
+      const patch: { name?: string; start?: string; end?: string } = {}
+      const n = str(name).trim()
+      const s0 = str(start).trim()
+      const e0 = str(end).trim()
+      if (n) patch.name = n
+      if (s0) {
+        if (!isIsoDate(s0)) throw new ToolError('start must be a date written as YYYY-MM-DD.')
+        patch.start = s0
+      }
+      if (e0) {
+        if (!isIsoDate(e0)) throw new ToolError('end must be a date written as YYYY-MM-DD.')
+        patch.end = e0
+      }
+      if (!Object.keys(patch).length) throw new ToolError('Give a new name, start, or end.')
+      if ((patch.end ?? t.end) < (patch.start ?? t.start)) throw new ToolError('end must not be before start.')
+      useStore.getState().updateTask(list.id, t.id, patch)
+      return `Updated "${t.name}" on ${list.name}: ${patch.name ?? t.name}, ${patch.start ?? t.start} → ${patch.end ?? t.end}.`
+    }),
+  },
+  {
+    name: 'delete_task',
+    title: 'Delete a timeline task',
+    description: 'Remove a task from a Gantt timeline page for good.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'The task, by name or id.' },
+        page: { type: 'string', description: 'The Gantt page. Optional when there is only one.' },
+      },
+      required: ['task'],
+    },
+    annotations: { consequentialHint: true },
+    execute: guarded(({ task, page }) => {
+      const { list, task: t } = findTask(str(task), str(page) || undefined)
+      useStore.getState().deleteTask(list.id, t.id)
+      return `Deleted task "${t.name}" from ${list.name}.`
+    }),
+  },
+  {
+    name: 'create_page',
+    title: 'Create a page',
+    description:
+      'Create a new page in the sidebar and show it: a doc (a simple list), a kanban board, a journal with dated entries, or a Gantt timeline. New pages come with starter content to edit.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'The page name.' },
+        kind: { type: 'string', enum: ['doc', 'board', 'journal', 'gantt'], description: 'What kind of page. Defaults to doc.' },
+      },
+      required: ['name'],
+    },
+    execute: guarded(({ name, kind }) => {
+      const n = str(name).trim()
+      if (!n) throw new ToolError('Give the page a name.')
+      const k = (str(kind).trim().toLowerCase() || 'doc') as List['kind']
+      if (!['doc', 'board', 'journal', 'gantt'].includes(k as string)) throw new ToolError('kind must be doc, board, journal, or gantt.')
+      const { data, addList } = useStore.getState()
+      if (data.lists.some((l) => l.name.toLowerCase() === n.toLowerCase())) throw new ToolError(`A page called "${n}" already exists.`)
+      addList(n, k)
+      return `Created the ${k} page "${n}" and opened it.`
+    }),
+  },
+  {
+    name: 'delete_page',
+    title: 'Delete a page',
+    description: 'Delete a page from the sidebar for good, with everything on it. Ask the user before using this.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', description: 'The page name, exactly.' },
+      },
+      required: ['page'],
+    },
+    annotations: { consequentialHint: true },
+    execute: guarded(({ page }) => {
+      const n = str(page).trim().toLowerCase()
+      const { data, deleteList, setView } = useStore.getState()
+      const list = data.lists.find((l) => l.name.toLowerCase() === n)
+      if (!list) throw new ToolError(`No page called "${page}" (the name must match exactly). Pages: ${data.lists.map((l) => l.name).join(', ')}.`)
+      deleteList(list.id)
+      setView({ name: 'week' })
+      return `Deleted the page "${list.name}".`
+    }),
+  },
+]
+
+/** Register the planner's tools once, if the browser offers WebMCP. Safe to call in any browser. */
+export function startWebMcp(): void {
+  const mc = document.modelContext
+  if (!mc || typeof mc.registerTool !== 'function') return
+  for (const tool of TOOLS) {
+    try {
+      void mc.registerTool(tool)
+    } catch (e) {
+      console.warn(`WebMCP: could not register ${tool.name}`, e)
+    }
+  }
+}
