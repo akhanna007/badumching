@@ -72,8 +72,14 @@ function Diamond({ cx, cy, s }: { cx: number; cy: number; s: number }) {
  */
 function BrandMark({ height = 40 }: { height?: number }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '')
-  const maskId = 'mark-' + uid
-  const sheenId = 'sheen-' + uid
+  const id = (name: string) => `${name}-${uid}`
+  const diamonds = (
+    <>
+      <Diamond cx={5} cy={22} s={6} />
+      <Diamond cx={17} cy={18.5} s={9} />
+      <Diamond cx={36.5} cy={12.5} s={17} />
+    </>
+  )
   return (
     <svg
       className="brand-mark"
@@ -84,22 +90,22 @@ function BrandMark({ height = 40 }: { height?: number }) {
       aria-label="badumching"
     >
       <defs>
-        {/* A quiet sheen that runs up the rise: full accent at the first beat, lifting toward the crash. */}
-        <linearGradient id={sheenId} x1="0" y1="27" x2="50" y2="0" gradientUnits="userSpaceOnUse">
-          <stop offset="0" style={{ stopColor: 'var(--accent)' }} />
-          <stop offset="1" style={{ stopColor: 'color-mix(in srgb, var(--accent) 76%, #fff)' }} />
-        </linearGradient>
-        {/* The three diamonds punch the mark out of the gradient; the burst is cut from the crash. */}
-        <mask id={maskId}>
-          <g fill="#fff">
-            <Diamond cx={5} cy={22} s={6} />
-            <Diamond cx={17} cy={18.5} s={9} />
-            <Diamond cx={36.5} cy={12.5} s={17} />
-          </g>
+        {/*
+          One soft wash, the way the today card is lit: darkest at the left where the first
+          beat sits, easing to the plain accent by the crash and a touch lighter at its far tip.
+        */}
+        <radialGradient id={id('wash')} cx="0" cy="27" r="54" gradientUnits="userSpaceOnUse">
+          <stop offset="0" style={{ stopColor: 'color-mix(in srgb, var(--accent) 76%, #000)' }} />
+          <stop offset="0.7" style={{ stopColor: 'var(--accent)' }} />
+          <stop offset="1" style={{ stopColor: 'color-mix(in srgb, var(--accent) 92%, #fff)' }} />
+        </radialGradient>
+        {/* The three diamonds, with the burst cut from the crash, clip the wash. */}
+        <mask id={id('mark')}>
+          <g fill="#fff">{diamonds}</g>
           <path d={STAR} fill="#000" />
         </mask>
       </defs>
-      <rect width="50" height="27" fill={`url(#${sheenId})`} mask={`url(#${maskId})`} />
+      <rect width="50" height="27" fill={`url(#${id('wash')})`} mask={`url(#${id('mark')})`} />
     </svg>
   )
 }
@@ -116,6 +122,7 @@ type IconName =
   | 'archive'
   | 'sync'
   | 'cloud'
+  | 'gear'
   | 'chevron'
 
 /** 16px stroke icons for the nav; all share one line weight so they read as a set. */
@@ -205,6 +212,14 @@ function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: st
       return (
         <svg {...shared}>
           <path d="M5 13h6.5a3 3 0 0 0 .3-6A4.3 4.3 0 0 0 3.6 8.6 2.3 2.3 0 0 0 5 13z" />
+        </svg>
+      )
+    case 'gear':
+      return (
+        <svg {...shared}>
+          <circle cx="8" cy="8" r="2.2" />
+          <path d="M8 1.6v2.1M8 12.3v2.1M1.6 8h2.1M12.3 8h2.1M3.5 3.5l1.5 1.5M11 11l1.5 1.5M12.5 3.5 11 5M5 11l-1.5 1.5" />
+          <circle cx="8" cy="8" r="4.6" />
         </svg>
       )
     case 'chevron':
@@ -489,6 +504,41 @@ export function Sidebar() {
   const customAccent = isHexColor(settings.accent)
   const sync = useSync()
   const [syncOpen, setSyncOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsClosing, setSettingsClosing] = useState(false)
+
+  // The drawer rises from the gear; closing plays the exit animation, then unmounts.
+  const closeSettings = () => {
+    if (!settingsOpen || settingsClosing) return
+    setSettingsClosing(true)
+    setTimeout(() => {
+      setSettingsOpen(false)
+      setSettingsClosing(false)
+    }, 240)
+  }
+  const toggleSettings = () => {
+    if (settingsOpen) closeSettings()
+    else {
+      setSettingsClosing(false)
+      setSettingsOpen(true)
+    }
+  }
+
+  useEffect(() => {
+    if (!settingsOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.settings-drawer, .settings-btn, .modal-overlay')) closeSettings()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeSettings()
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  })
 
   return (
     <aside className={'sidebar' + (menuOpen ? ' open' : '')}>
@@ -568,22 +618,19 @@ export function Sidebar() {
       </nav>
 
       <footer className="sidebar-foot">
-        <button className="nav-item quiet cal-link" onClick={() => setCalOpen(true)}>
-          <Icon name="sync" />
-          <span className="nav-text">Calendar sync</span>
-          <span className="cal-provider">
-            <span className={'cal-dot' + (calendar ? ' on' : '')} />
-            {calendar ? (calendar.provider === 'google' ? 'Google' : 'Outlook') : 'Off'}
-          </span>
+        <button
+          className={'nav-item quiet settings-btn' + (settingsOpen && !settingsClosing ? ' open' : '')}
+          aria-expanded={settingsOpen}
+          onClick={toggleSettings}
+        >
+          <Icon name="gear" />
+          <span className="nav-text">Settings</span>
         </button>
-        <button className="nav-item quiet cal-link" onClick={() => setSyncOpen(true)}>
-          <Icon name="cloud" />
-          <span className="nav-text">Sync</span>
-          <span className="cal-provider">
-            <span className={'cal-dot' + SYNC_DOT[sync.status]} />
-            {SYNC_LABEL[sync.status]}
-          </span>
-        </button>
+      </footer>
+      {settingsOpen && (
+        <div className={'settings-drawer' + (settingsClosing ? ' closing' : '')} role="dialog" aria-label="Settings">
+          <div className="settings-group">
+            <div className="panel-title">Appearance</div>
         <div className="swatches" role="group" aria-label="Accent color">
           {ACCENTS.map((a) => (
             <button
@@ -630,7 +677,28 @@ export function Sidebar() {
             </button>
           ))}
         </div>
-      </footer>
+          </div>
+          <div className="settings-group">
+            <div className="panel-title">Connections</div>
+        <button className="nav-item quiet cal-link" onClick={() => setCalOpen(true)}>
+          <Icon name="sync" />
+          <span className="nav-text">Calendar sync</span>
+          <span className="cal-provider">
+            <span className={'cal-dot' + (calendar ? ' on' : '')} />
+            {calendar ? (calendar.provider === 'google' ? 'Google' : 'Outlook') : 'Off'}
+          </span>
+        </button>
+        <button className="nav-item quiet cal-link" onClick={() => setSyncOpen(true)}>
+          <Icon name="cloud" />
+          <span className="nav-text">Sync</span>
+          <span className="cal-provider">
+            <span className={'cal-dot' + SYNC_DOT[sync.status]} />
+            {SYNC_LABEL[sync.status]}
+          </span>
+        </button>
+          </div>
+        </div>
+      )}
       </div>
       </div>
       {calOpen && <CalendarSettings onClose={() => setCalOpen(false)} />}
