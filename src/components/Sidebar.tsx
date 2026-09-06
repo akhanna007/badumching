@@ -401,7 +401,8 @@ function NewPage() {
 
   const openPanel = () => {
     const r = btnRef.current!.getBoundingClientRect()
-    setTop(Math.max(12, Math.min(r.top - 8, window.innerHeight - 430)))
+    // Keeps the whole panel on screen; it is about 462px tall with the name field at the bottom.
+    setTop(Math.max(12, Math.min(r.top - 8, window.innerHeight - 480)))
     setKind('doc')
     setName('')
     setClosing(false)
@@ -460,14 +461,6 @@ function NewPage() {
         createPortal(
           <div className={'new-page-panel' + (closing ? ' closing' : '')} style={{ top }}>
             <div className="panel-title">New page</div>
-            <input
-              className="text-field"
-              autoFocus
-              placeholder="Name it…"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && create()}
-            />
             <div className="panel-kinds">
               {PANEL_KINDS.map((k) => (
                 <button
@@ -481,6 +474,18 @@ function NewPage() {
                 </button>
               ))}
             </div>
+            {/* The template is picked first; the name closes it out, and typing works straight away. */}
+            <label className="panel-name">
+              <span className="panel-name-hint">…let's give it a name</span>
+              <input
+                className="text-field panel-name-input"
+                autoFocus
+                placeholder={kind === 'folder' ? 'Folder name' : 'Page name'}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && create()}
+              />
+            </label>
             <div className="panel-foot">
               <button className="ghost-btn" onClick={close}>
                 Cancel

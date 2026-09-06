@@ -99,9 +99,13 @@ interface Props {
   parentId?: string
   /** Extra content rendered inside the block, under the text row (e.g. board card fields). */
   footer?: ReactNode
+  /** Leave nested blocks out of this rendering; something else (an idea's modal) shows them. */
+  hideChildren?: boolean
+  /** Pick the block up from anywhere on its row except the text, not only the handle. */
+  grabAnywhere?: boolean
 }
 
-export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
+export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren, grabAnywhere }: Props) {
   const insertAfter = useStore((s) => s.insertAfter)
   const updateBlock = useStore((s) => s.updateBlock)
   const indentBlock = useStore((s) => s.indentBlock)
@@ -248,7 +252,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
       return
     }
 
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // ⌘↩ / Ctrl+Enter is left for the page (a social page opens the idea with it).
+    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       const nextType: BlockType = block.type === 'h1' || block.type === 'h2' ? 'text' : block.type
       insertAfter(loc, block.id, nextType, parentId)
@@ -288,6 +293,13 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
         }
       }}
       onDragEnd={() => setDraggable(false)}
+      onMouseDown={(e) => {
+        if (!grabAnywhere || readOnly || parentId) return
+        // The text keeps its caret and selection drags; everything else on the row lifts the block.
+        if ((e.target as HTMLElement).closest('.block-text, button, input, [contenteditable="true"], .tag-pop')) return
+        setDraggable(true)
+      }}
+      onMouseUp={() => grabAnywhere && setDraggable(false)}
     >
       <div
         className={'block-row' + (isSelected ? ' selected' : '')}
@@ -449,9 +461,10 @@ export function BlockItem({ block, siblings, loc, parentId, footer }: Props) {
         )}
       </div>
       {footer}
-      {(block.type === 'toggle'
-        ? !block.collapsed && (loc !== undefined || children.length > 0)
-        : children.length > 0) && (
+      {!hideChildren &&
+        (block.type === 'toggle'
+          ? !block.collapsed && (loc !== undefined || children.length > 0)
+          : children.length > 0) && (
         <div className={block.type === 'toggle' ? 'toggle-children' : 'nest-children'}>
           <ul className="todos">
             {children.map((c) => (
