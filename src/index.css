@@ -2360,3 +2360,65 @@ input[type='date'].cf-input { color-scheme: inherit; }
 .us-error { color: #e5484d; }
 
 .unsplash-modal .text-field { margin-bottom: 2px; }
+
+/* ————— undo toast ————— */
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  z-index: 62;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 6px 6px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-lift), 0 12px 32px rgb(0 0 0 / 18%);
+  font-size: 12.5px;
+  animation: toast-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.toast-text {
+  margin-right: 6px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.toast-undo {
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.toast-undo:hover { background: var(--accent-soft); }
+
+.toast-close {
+  width: 26px;
+  padding: 5px 0;
+  border-radius: 7px;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.toast-close:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.toast-undo:focus-visible,
+.toast-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: none; }
+}

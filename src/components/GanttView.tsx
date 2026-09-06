@@ -226,8 +226,8 @@ export function GanttBody({ list }: { list: List }) {
 
   // Tasks saved before colors were stored get one each, so bars stop changing color when a row is deleted.
   useEffect(() => {
-    if (tasks.some((t) => t.hue == null)) ensureTaskHues(list.id)
-  }, [list.id, tasks, ensureTaskHues])
+    if (list.tasks?.some((t) => t.hue == null)) ensureTaskHues(list.id)
+  }, [list.id, list.tasks, ensureTaskHues])
 
   // After adding, drop the caret into the new row's name so it can be typed over straight away.
   useEffect(() => {

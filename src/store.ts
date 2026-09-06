@@ -357,12 +357,47 @@ interface Store {
   setCalendarStatus(status: string | null): void
   /** Swap in a whole document from the sync backend; keeps its own updatedAt. */
   replaceData(data: AppData): void
+  /** Step the document back to before the last change, or forward again. False when there is nothing to do. */
+  undo(): boolean
+  redo(): boolean
+  /** True while the latest change was typing or dragging, so a focused field's own undo should win. */
+  lastChangeWasTyping(): boolean
+  /** A short bottom-center message, usually offering Undo after a deletion. */
+  notice: { id: number; text: string } | null
+  notify(text: string): void
+  dismissNotice(): void
 }
 
 export const useStore = create<Store>((set, get) => {
-  const update = (fn: (d: AppData) => AppData) => {
-    const data = { ...fn(get().data), updatedAt: Date.now() }
+  // Undo history keeps whole-document snapshots. Updates share every unchanged subtree, so each is cheap.
+  const HISTORY = 50
+  /** Keyed changes (typing, dragging a cover) within this window fold into one undo step. */
+  const COALESCE_MS = 3000
+  const past: AppData[] = []
+  const future: AppData[] = []
+  let lastKey: string | null = null
+  let lastAt = 0
+
+  const update = (fn: (d: AppData) => AppData, key?: string) => {
+    const before = get().data
+    const data = { ...fn(before), updatedAt: Date.now() }
+    const folds = key != null && key === lastKey && data.updatedAt - lastAt < COALESCE_MS
+    if (!folds) {
+      past.push(before)
+      if (past.length > HISTORY) past.shift()
+    }
+    lastKey = key ?? null
+    lastAt = data.updatedAt
+    future.length = 0
     set({ data })
+    void storage.save(data)
+  }
+
+  /** Land on a snapshot as a fresh change, so sync sees it as the newest document. */
+  const restore = (snapshot: AppData) => {
+    const data = { ...snapshot, updatedAt: Date.now() }
+    lastKey = null
+    set({ data, notice: null })
     void storage.save(data)
   }
 
@@ -372,9 +407,33 @@ export const useStore = create<Store>((set, get) => {
   return {
     data: defaultData(),
     replaceData: (data) => {
+      // A document from elsewhere is not something to step back across.
+      past.length = 0
+      future.length = 0
+      lastKey = null
       set({ data })
       void storage.save(data)
     },
+
+    undo: () => {
+      const snapshot = past.pop()
+      if (!snapshot) return false
+      future.push(get().data)
+      restore(snapshot)
+      return true
+    },
+    redo: () => {
+      const snapshot = future.pop()
+      if (!snapshot) return false
+      past.push(get().data)
+      restore(snapshot)
+      return true
+    },
+    lastChangeWasTyping: () => lastKey != null,
+
+    notice: null,
+    notify: (text) => set({ notice: { id: Date.now(), text } }),
+    dismissNotice: () => set({ notice: null }),
     view: { name: 'week' },
     focusId: null,
     selected: [],
@@ -396,27 +455,40 @@ export const useStore = create<Store>((set, get) => {
     },
 
     updateBlock: (loc, id, patch, parentId) => {
-      editBlocks(loc, parentId, (blocks) =>
-        blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+      // Keystrokes into the same block fold into one undo step; checking off or collapsing stays discrete.
+      const key = patch.text !== undefined ? `text:${id}` : patch.fields !== undefined ? `fields:${id}` : undefined
+      update(
+        (d) =>
+          withBlocks(
+            d,
+            loc,
+            inContainer(getBlocks(d, loc), parentId, (blocks) =>
+              blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+            ),
+          ),
+        key,
       )
       // A recurring to-do's text is shared by every instance this week.
       if (patch.text === undefined || loc.kind !== 'day' || parentId) return
       const routineId = get().data.week.days[loc.day].find((b) => b.id === id)?.routineId
       if (!routineId) return
       const text = patch.text
-      update((d) => ({
-        ...d,
-        routines: d.routines.map((r) => (r.id === routineId ? { ...r, text } : r)),
-        week: {
-          ...d.week,
-          days: Object.fromEntries(
-            DAY_KEYS.map((k) => [
-              k,
-              d.week.days[k].map((b) => (b.routineId === routineId ? { ...b, text } : b)),
-            ]),
-          ) as Week['days'],
-        },
-      }))
+      update(
+        (d) => ({
+          ...d,
+          routines: d.routines.map((r) => (r.id === routineId ? { ...r, text } : r)),
+          week: {
+            ...d.week,
+            days: Object.fromEntries(
+              DAY_KEYS.map((k) => [
+                k,
+                d.week.days[k].map((b) => (b.routineId === routineId ? { ...b, text } : b)),
+              ]),
+            ) as Week['days'],
+          },
+        }),
+        `text:${id}`,
+      )
     },
 
     setRepeat: (loc, id, on) => {
@@ -515,12 +587,14 @@ export const useStore = create<Store>((set, get) => {
         ),
       ),
 
-    deleteMany: (refs) =>
+    deleteMany: (refs) => {
       update((d) =>
         editRefs(d, refs, (blocks, ids) =>
           blocks.flatMap((b) => (ids.has(b.id) ? b.children ?? [] : [b])),
         ),
-      ),
+      )
+      get().notify(refs.length === 1 ? 'Deleted 1 item' : `Deleted ${refs.length} items`)
+    },
 
     moveMany: (refs, to) =>
       update((d) => {
@@ -532,10 +606,14 @@ export const useStore = create<Store>((set, get) => {
         return withBlocks(removed, to, [...getBlocks(removed, to), ...moved])
       }),
 
-    deleteBlock: (loc, id, parentId) =>
+    deleteBlock: (loc, id, parentId) => {
+      const gone = inContainer(getBlocks(get().data, loc), parentId, (blocks) => blocks).find((b) => b.id === id)
       editBlocks(loc, parentId, (blocks) =>
         blocks.flatMap((b) => (b.id === id ? b.children ?? [] : [b])),
-      ),
+      )
+      // Backspacing away an empty line is editing, not losing anything; only offer Undo for real content.
+      if (gone && (gone.text.trim() || gone.children?.length)) get().notify('Deleted 1 item')
+    },
 
     indentBlock: (loc, id, parentId) =>
       editBlocks(loc, parentId, (blocks) => {
@@ -581,14 +659,17 @@ export const useStore = create<Store>((set, get) => {
       update((d) => ({
         ...d,
         folders: d.folders.map((f) => (f.id === id ? { ...f, name } : f)),
-      })),
+      }), `rename:${id}`),
 
-    deleteFolder: (id) =>
+    deleteFolder: (id) => {
+      const name = get().data.folders.find((f) => f.id === id)?.name
       update((d) => ({
         ...d,
         folders: d.folders.filter((f) => f.id !== id),
         lists: d.lists.map((l) => (l.folderId === id ? { ...l, folderId: undefined } : l)),
-      })),
+      }))
+      get().notify(name ? `Deleted folder “${name}”` : 'Deleted folder')
+    },
 
     movePageToFolder: (listId, folderId) =>
       update((d) => ({
@@ -621,7 +702,7 @@ export const useStore = create<Store>((set, get) => {
             ? { ...l, columns: (l.columns ?? []).map((c) => (c.id === columnId ? { ...c, name } : c)) }
             : l,
         ),
-      })),
+      }), `rename:${columnId}`),
 
     addBoardTag: (listId, name) => {
       const id = uid()
@@ -650,7 +731,7 @@ export const useStore = create<Store>((set, get) => {
             ? { ...l, tags: (l.tags ?? []).map((t) => (t.id === tagId ? { ...t, name } : t)) }
             : l,
         ),
-      })),
+      }), `rename:${tagId}`),
 
     setTagColor: (listId, tagId, color) =>
       update((d) => ({
@@ -695,7 +776,7 @@ export const useStore = create<Store>((set, get) => {
             ? { ...l, cardFields: (l.cardFields ?? []).map((f) => (f.id === fieldId ? { ...f, name } : f)) }
             : l,
         ),
-      })),
+      }), `rename:${fieldId}`),
 
     deleteCardField: (listId, fieldId) =>
       update((d) => ({
@@ -707,13 +788,18 @@ export const useStore = create<Store>((set, get) => {
         ),
       })),
 
-    deleteColumn: (listId, columnId) =>
+    deleteColumn: (listId, columnId) => {
+      const name = get()
+        .data.lists.find((l) => l.id === listId)
+        ?.columns?.find((c) => c.id === columnId)?.name
       update((d) => ({
         ...d,
         lists: d.lists.map((l) =>
           l.id === listId ? { ...l, columns: (l.columns ?? []).filter((c) => c.id !== columnId) } : l,
         ),
-      })),
+      }))
+      get().notify(name ? `Deleted column “${name}”` : 'Deleted column')
+    },
 
     addTask: (listId) => {
       const start = new Date()
@@ -760,15 +846,20 @@ export const useStore = create<Store>((set, get) => {
             }),
           }
         }),
-      })),
+      }), patch.name !== undefined ? `task-name:${taskId}` : undefined),
 
-    deleteTask: (listId, taskId) =>
+    deleteTask: (listId, taskId) => {
+      const name = get()
+        .data.lists.find((l) => l.id === listId)
+        ?.tasks?.find((t) => t.id === taskId)?.name
       update((d) => ({
         ...d,
         lists: d.lists.map((l) =>
           l.id === listId ? { ...l, tasks: (l.tasks ?? []).filter((t) => t.id !== taskId) } : l,
         ),
-      })),
+      }))
+      get().notify(name ? `Deleted “${name}”` : 'Deleted task')
+    },
 
     ensureTaskHues: (listId) =>
       update((d) => ({
@@ -781,7 +872,7 @@ export const useStore = create<Store>((set, get) => {
         }),
       })),
 
-    setPageCover: (listId, cover, coverCredit) =>
+    setPageCover: (listId, cover, coverCredit) => {
       update((d) => ({
         ...d,
         lists: d.lists.map((l) =>
@@ -789,13 +880,18 @@ export const useStore = create<Store>((set, get) => {
             ? { ...l, cover, coverCredit: cover ? coverCredit : undefined, coverPos: cover ? 50 : undefined }
             : l,
         ),
-      })),
+      }))
+      if (!cover) get().notify('Removed cover')
+    },
 
     setPageCoverPos: (listId, coverPos) =>
-      update((d) => ({
-        ...d,
-        lists: d.lists.map((l) => (l.id === listId ? { ...l, coverPos } : l)),
-      })),
+      update(
+        (d) => ({
+          ...d,
+          lists: d.lists.map((l) => (l.id === listId ? { ...l, coverPos } : l)),
+        }),
+        `cover-pos:${listId}`,
+      ),
 
     addJournalEntry: (listId) => {
       const cloneBlocks = (blocks: Block[]): Block[] =>
@@ -821,23 +917,27 @@ export const useStore = create<Store>((set, get) => {
         ),
       })),
 
-    deleteEntry: (listId, entryId) =>
+    deleteEntry: (listId, entryId) => {
       update((d) => ({
         ...d,
         lists: d.lists.map((l) =>
           l.id === listId ? { ...l, entries: (l.entries ?? []).filter((e) => e.id !== entryId) } : l,
         ),
-      })),
-
-    renameList: (id, name) =>
-      update((d) => ({ ...d, lists: d.lists.map((l) => (l.id === id ? { ...l, name } : l)) })),
-
-    deleteList: (id) => {
-      update((d) => ({ ...d, lists: d.lists.filter((l) => l.id !== id) }))
-      set({ view: { name: 'week' } })
+      }))
+      get().notify('Deleted entry')
     },
 
-    setAccent: (accent) => update((d) => ({ ...d, settings: { ...d.settings, accent } })),
+    renameList: (id, name) =>
+      update((d) => ({ ...d, lists: d.lists.map((l) => (l.id === id ? { ...l, name } : l)) }), `rename:${id}`),
+
+    deleteList: (id) => {
+      const name = get().data.lists.find((l) => l.id === id)?.name
+      update((d) => ({ ...d, lists: d.lists.filter((l) => l.id !== id) }))
+      set({ view: { name: 'week' } })
+      get().notify(name ? `Deleted “${name}”` : 'Deleted page')
+    },
+
+    setAccent: (accent) => update((d) => ({ ...d, settings: { ...d.settings, accent } }), 'accent'),
 
     setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
     setBody: (body) => update((d) => ({ ...d, settings: { ...d.settings, body } })),
@@ -857,7 +957,7 @@ export const useStore = create<Store>((set, get) => {
       update((d) => ({ ...d, settings: { ...d.settings, unsplashKey } })),
 
     setCoverPos: (coverPos) =>
-      update((d) => ({ ...d, settings: { ...d.settings, coverPos } })),
+      update((d) => ({ ...d, settings: { ...d.settings, coverPos } }), 'cover-pos'),
 
     setCoverHidden: (coverHidden) =>
       update((d) => ({ ...d, settings: { ...d.settings, coverHidden } })),

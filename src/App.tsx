@@ -8,6 +8,7 @@ import { FormatToolbar } from './components/FormatToolbar'
 import { SelectionBar } from './components/SelectionBar'
 import { Marquee } from './components/Marquee'
 import { WebMcpTools } from './components/WebMcpTools'
+import { Toast } from './components/Toast'
 import { importWeekMeetings } from './calendar'
 import { ACCENTS, isHexColor } from './components/Sidebar'
 
@@ -22,15 +23,34 @@ function faviconFor(color: string): string {
   return 'data:image/svg+xml,' + encodeURIComponent(svg)
 }
 
+/** A focused element whose own undo stack should handle ⌘Z: text fields and editable blocks. */
+function isTypingTarget(el: Element | null): boolean {
+  if (!el) return false
+  const h = el as HTMLElement
+  if (h.isContentEditable || h.tagName === 'TEXTAREA') return true
+  if (h.tagName !== 'INPUT') return false
+  return !/^(checkbox|radio|button|submit|range|color)$/.test((h as HTMLInputElement).type)
+}
+
 export default function App() {
   const view = useStore((s) => s.view)
   const settings = useStore((s) => s.data.settings)
   const clearSelection = useStore((s) => s.clearSelection)
+  const undo = useStore((s) => s.undo)
+  const redo = useStore((s) => s.redo)
+  const lastChangeWasTyping = useStore((s) => s.lastChangeWasTyping)
 
   // Multi-block selection clears on Escape or any click away from the handles/menus.
+  // ⌘Z / ⇧⌘Z step the document back and forward; while typing, the field's own undo takes precedence.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') clearSelection()
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (isTypingTarget(document.activeElement) && lastChangeWasTyping()) return
+        e.preventDefault()
+        if (e.shiftKey) redo()
+        else undo()
+      }
     }
     const onDown = (e: MouseEvent) => {
       if (e.shiftKey || e.metaKey || e.ctrlKey) return
@@ -43,7 +63,7 @@ export default function App() {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('mousedown', onDown)
     }
-  }, [clearSelection])
+  }, [clearSelection, undo, redo, lastChangeWasTyping])
 
   // New week (or first run after connecting): try a silent meeting import.
   // If it needs a sign-in click, WeekView shows the button instead.
@@ -78,6 +98,7 @@ export default function App() {
       <FormatToolbar />
       <SelectionBar />
       <Marquee />
+      <Toast />
       <WebMcpTools />
     </div>
   )
