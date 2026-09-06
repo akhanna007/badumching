@@ -7,6 +7,7 @@ import { ArchiveView } from './components/ArchiveView'
 import { FormatToolbar } from './components/FormatToolbar'
 import { SelectionBar } from './components/SelectionBar'
 import { Marquee } from './components/Marquee'
+import { WebMcpTools } from './components/WebMcpTools'
 import { importWeekMeetings } from './calendar'
 import { ACCENTS, isHexColor } from './components/Sidebar'
 
@@ -77,6 +78,7 @@ export default function App() {
       <FormatToolbar />
       <SelectionBar />
       <Marquee />
+      <WebMcpTools />
     </div>
   )
 }

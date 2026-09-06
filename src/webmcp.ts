@@ -8,9 +8,23 @@ import { toISODate } from './week'
  * WebMCP tools: the planner's actions exposed to browser agents through document.modelContext.
  * A progressive enhancement — nothing here changes how the app works without it.
  *
+ * These are the definitions; `WebMcpTools` registers each one with the `use-webmcp-tool` hook,
+ * which handles the browser lifecycle and turns thrown errors into `isError` results.
+ *
  * Items are addressed by their text (or the short id that get_items shows), places by the day
  * name or page name a person would use, so an agent can pass what the user said straight through.
  */
+
+type Args = Record<string, unknown>
+
+export interface ToolSpec {
+  name: string
+  description: string
+  inputSchema: object
+  annotations?: { readOnlyHint?: boolean; untrustedContentHint?: boolean; consequentialHint?: boolean }
+  /** Returns a short, agent-readable summary; throws a ToolError with what to do instead. */
+  execute: (args: Args) => string | Promise<string>
+}
 
 const DAY_LABEL: Record<DayKey, string> = {
   mon: 'Monday',
@@ -43,7 +57,7 @@ const BLOCK_TYPE: Record<string, BlockType> = {
 const MAX_OUTPUT = 1400
 
 /** A tool problem the agent can act on: the message says what to do instead. */
-class ToolError extends Error {}
+export class ToolError extends Error {}
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -228,7 +242,8 @@ function describe(b: Block): string {
   return `${mark} ${t}`
 }
 
-function clip(s: string): string {
+/** Keep any output inside the size agents handle comfortably. */
+export function clipOutput(s: string): string {
   return s.length <= MAX_OUTPUT ? s : s.slice(0, MAX_OUTPUT - 12).replace(/\s+\S*$/, '') + ' … (more)'
 }
 
@@ -263,28 +278,11 @@ function listWeek(): string {
   return lines.join('\n')
 }
 
-/**
- * Run a tool body, turning any failure into a message the agent can act on. Chrome hands the
- * agent whatever the tool returns, serialised, so results are plain strings; a failure reads
- * "Not done: …" followed by what to do instead.
- */
-function guarded(run: (input: Record<string, unknown>) => string | Promise<string>) {
-  return async (input: Record<string, unknown>): Promise<string> => {
-    try {
-      return clip(await run(input ?? {}))
-    } catch (e) {
-      const why = e instanceof ToolError ? e.message : `something went wrong (${e instanceof Error ? e.message : String(e)}). Check the page and try again.`
-      return clip(`Not done: ${why}`)
-    }
-  }
-}
-
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
-const TOOLS: ModelContextTool[] = [
+export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'get_items',
-    title: 'Read the planner',
     description:
       'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal or Gantt. Each item comes back with its done state and a short id you can pass to the other tools.',
     inputSchema: {
@@ -295,7 +293,7 @@ const TOOLS: ModelContextTool[] = [
       },
     },
     annotations: { readOnlyHint: true },
-    execute: guarded(({ where, date }) => {
+    execute: ({ where, date }) => {
       const w = str(where).trim()
       if (!w || /^(this )?week$/i.test(w)) return listWeek()
       const d = str(date).trim()
@@ -305,11 +303,10 @@ const TOOLS: ModelContextTool[] = [
         return items.length ? `${place.label}:\n` + items.map((f) => `${describe(f.block)} (id ${shortId(f.block.id)})`).join('\n') : `${place.label} is empty.`
       }
       return listPlace(place)
-    }),
+    },
   },
   {
     name: 'add_item',
-    title: 'Add an item',
     description:
       'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a heading, or plain text. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry.',
     inputSchema: {
@@ -323,7 +320,7 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['text', 'where'],
     },
-    execute: guarded(({ text, where, type, column, date }) => {
+    execute: ({ text, where, type, column, date }) => {
       const t = str(text).trim()
       if (!t) throw new ToolError('Give the item some text.')
       const kind = BLOCK_TYPE[str(type).trim().toLowerCase() || 'todo']
@@ -333,11 +330,10 @@ const TOOLS: ModelContextTool[] = [
       useStore.getState().addBlock(place.loc, esc(t), kind)
       const added = blocksAt(place.loc).at(-1)
       return `Added "${t}" to ${place.label}${added ? ` (id ${shortId(added.id)})` : ''}.`
-    }),
+    },
   },
   {
     name: 'complete_item',
-    title: 'Check off an item',
     description:
       'Mark a to-do done, or not done. Find it by its text (part of it is fine) or by the id from get_items; name the day or page when the same text appears in several places.',
     inputSchema: {
@@ -349,17 +345,16 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['item'],
     },
-    execute: guarded(({ item, where, done }) => {
+    execute: ({ item, where, done }) => {
       const f = findItem(str(item), str(where) || undefined)
       if (f.block.type !== 'todo') throw new ToolError(`"${plain(f.block.text)}" is a ${f.block.type}, not a to-do. Use edit_item to turn it into one first.`)
       const value = done === undefined ? true : Boolean(done)
       useStore.getState().updateBlock(f.ref.loc, f.ref.id, { done: value }, f.ref.parentId)
       return `${value ? 'Checked off' : 'Reopened'} "${plain(f.block.text)}" on ${f.where}.`
-    }),
+    },
   },
   {
     name: 'edit_item',
-    title: 'Edit an item',
     description:
       'Change an item\'s text, or turn it into another kind of item (todo, bullet, heading, text). Find it by text or id, naming the day or page if needed.',
     inputSchema: {
@@ -372,7 +367,7 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['item'],
     },
-    execute: guarded(({ item, where, text, type }) => {
+    execute: ({ item, where, text, type }) => {
       const f = findItem(str(item), str(where) || undefined)
       const newText = str(text).trim()
       const newType = str(type).trim().toLowerCase()
@@ -390,11 +385,10 @@ const TOOLS: ModelContextTool[] = [
         changes.push(`it is now a ${newType}`)
       }
       return `Updated "${plain(f.block.text)}" on ${f.where}: ${changes.join('; ')}.`
-    }),
+    },
   },
   {
     name: 'move_item',
-    title: 'Move an item',
     description:
       'Move an item to another day of this week or to a page (it lands at the end). Find it by text or id, naming where it is now if the text is not unique.',
     inputSchema: {
@@ -407,17 +401,16 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['item', 'to'],
     },
-    execute: guarded(({ item, to, from, column }) => {
+    execute: ({ item, to, from, column }) => {
       const f = findItem(str(item), str(from) || undefined)
       const dest = resolvePlace(str(to), str(column) || undefined)
       if (!dest.loc) throw new ToolError(`"${dest.label}" is a timeline and holds tasks, not items.`)
       useStore.getState().moveMany([f.ref], dest.loc)
       return `Moved "${plain(f.block.text)}" from ${f.where} to ${dest.label}.`
-    }),
+    },
   },
   {
     name: 'delete_item',
-    title: 'Delete an item',
     description:
       'Remove an item from the planner for good. Find it by text or id, naming the day or page when needed. Prefer complete_item when the user just finished something.',
     inputSchema: {
@@ -429,15 +422,14 @@ const TOOLS: ModelContextTool[] = [
       required: ['item'],
     },
     annotations: { consequentialHint: true },
-    execute: guarded(({ item, where }) => {
+    execute: ({ item, where }) => {
       const f = findItem(str(item), str(where) || undefined)
       useStore.getState().deleteBlock(f.ref.loc, f.ref.id, f.ref.parentId)
       return `Deleted "${plain(f.block.text)}" from ${f.where}.`
-    }),
+    },
   },
   {
     name: 'add_task',
-    title: 'Add a timeline task',
     description:
       'Add a task with a start and end date to a Gantt timeline page. Dates are written as YYYY-MM-DD; the end date is inclusive.',
     inputSchema: {
@@ -450,7 +442,7 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['name', 'start'],
     },
-    execute: guarded(({ name, start, end, page }) => {
+    execute: ({ name, start, end, page }) => {
       const n = str(name).trim()
       if (!n) throw new ToolError('Give the task a name.')
       const iso = /^\d{4}-\d{2}-\d{2}$/
@@ -474,11 +466,10 @@ const TOOLS: ModelContextTool[] = [
       if (!created) throw new ToolError('The task could not be created.')
       updateTask(list.id, created.id, { name: n, start: s, end: e })
       return `Added task "${n}" to ${list.name}, ${s} → ${e}.`
-    }),
+    },
   },
   {
     name: 'set_appearance',
-    title: 'Change appearance',
     description:
       'Change how the planner looks: light, auto or dark theme; the accent colour (iris, teal, green, amber, rose, graphite, or any hex colour); and sans or serif body text. Set one or several at once.',
     inputSchema: {
@@ -489,7 +480,7 @@ const TOOLS: ModelContextTool[] = [
         body_font: { type: 'string', enum: ['sans', 'serif'], description: 'Body text face.' },
       },
     },
-    execute: guarded(({ theme, accent, body_font }) => {
+    execute: ({ theme, accent, body_font }) => {
       const store = useStore.getState()
       const changes: string[] = []
       const t = str(theme).trim().toLowerCase()
@@ -515,11 +506,10 @@ const TOOLS: ModelContextTool[] = [
       }
       if (!changes.length) throw new ToolError('Say what to change: theme, accent, or body_font.')
       return `Appearance updated: ${changes.join(', ')}.`
-    }),
+    },
   },
   {
     name: 'open_view',
-    title: 'Show a view',
     description: 'Bring this week or a page (Icebox, Board, Gratitude Journal, Gantt, …) onto the screen so the user can see it.',
     inputSchema: {
       type: 'object',
@@ -528,7 +518,7 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['view'],
     },
-    execute: guarded(({ view }) => {
+    execute: ({ view }) => {
       const v = str(view).trim()
       const store = useStore.getState()
       if (!v || /^(this )?week$/i.test(v) || DAY_BY_NAME[v.toLowerCase()]) {
@@ -542,11 +532,10 @@ const TOOLS: ModelContextTool[] = [
       }
       store.setView({ name: 'list', listId: place.list.id })
       return `Showing ${place.list.name}.`
-    }),
+    },
   },
   {
     name: 'set_card_field',
-    title: 'Set a board card field',
     description:
       "Fill in a field on a board card: its assignee, due date (YYYY-MM-DD), description, or tags (comma-separated; new tag names are created). Field names are the board's own, such as Assignee, Due, Tags, Description.",
     inputSchema: {
@@ -559,7 +548,7 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['item', 'field', 'value'],
     },
-    execute: guarded(({ item, board, field, value }) => {
+    execute: ({ item, board, field, value }) => {
       const list = pageByName(str(board), 'board')
       const f = findItem(str(item), list.name)
       const fname = str(field).trim().toLowerCase()
@@ -580,11 +569,10 @@ const TOOLS: ModelContextTool[] = [
       }
       store.updateBlock(f.ref.loc, f.ref.id, { fields: { ...(f.block.fields ?? {}), [def.id]: stored } }, f.ref.parentId)
       return stored ? `Set ${def.name} of "${plain(f.block.text)}" to ${shown}.` : `Cleared ${def.name} on "${plain(f.block.text)}".`
-    }),
+    },
   },
   {
     name: 'add_column',
-    title: 'Add a board column',
     description: 'Add a new column to a board page, after the existing ones.',
     inputSchema: {
       type: 'object',
@@ -594,18 +582,17 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['name'],
     },
-    execute: guarded(({ name, board }) => {
+    execute: ({ name, board }) => {
       const n = str(name).trim()
       if (!n) throw new ToolError('Give the column a name.')
       const list = pageByName(str(board), 'board')
       if ((list.columns ?? []).some((c) => c.name.toLowerCase() === n.toLowerCase())) throw new ToolError(`"${list.name}" already has a column called "${n}".`)
       useStore.getState().addColumn(list.id, n)
       return `Added column "${n}" to ${list.name}.`
-    }),
+    },
   },
   {
     name: 'add_journal_entry',
-    title: 'Start a journal entry',
     description:
       "Start a new entry in a journal page, seeded from the page's template, dated today or a given day. Use add_item with the journal's name to write into it afterwards.",
     inputSchema: {
@@ -615,18 +602,17 @@ const TOOLS: ModelContextTool[] = [
         date: { type: 'string', description: 'Entry date as YYYY-MM-DD. Defaults to today.' },
       },
     },
-    execute: guarded(({ page, date }) => {
+    execute: ({ page, date }) => {
       const list = pageByName(str(page), 'journal')
       const d = str(date).trim() || toISODate(new Date())
       if (!isIsoDate(d)) throw new ToolError('date must be written as YYYY-MM-DD.')
       if ((list.entries ?? []).some((e) => e.date === d)) return `${list.name} already has an entry for ${d}; add_item writes into it.`
       resolvePlace(list.name, undefined, d)
       return `Started the ${d} entry in ${list.name}.`
-    }),
+    },
   },
   {
     name: 'edit_task',
-    title: 'Edit a timeline task',
     description: 'Rename or reschedule a task on a Gantt timeline page. Dates are written as YYYY-MM-DD.',
     inputSchema: {
       type: 'object',
@@ -639,7 +625,7 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['task'],
     },
-    execute: guarded(({ task, page, name, start, end }) => {
+    execute: ({ task, page, name, start, end }) => {
       const { list, task: t } = findTask(str(task), str(page) || undefined)
       const patch: { name?: string; start?: string; end?: string } = {}
       const n = str(name).trim()
@@ -658,11 +644,10 @@ const TOOLS: ModelContextTool[] = [
       if ((patch.end ?? t.end) < (patch.start ?? t.start)) throw new ToolError('end must not be before start.')
       useStore.getState().updateTask(list.id, t.id, patch)
       return `Updated "${t.name}" on ${list.name}: ${patch.name ?? t.name}, ${patch.start ?? t.start} → ${patch.end ?? t.end}.`
-    }),
+    },
   },
   {
     name: 'delete_task',
-    title: 'Delete a timeline task',
     description: 'Remove a task from a Gantt timeline page for good.',
     inputSchema: {
       type: 'object',
@@ -673,15 +658,14 @@ const TOOLS: ModelContextTool[] = [
       required: ['task'],
     },
     annotations: { consequentialHint: true },
-    execute: guarded(({ task, page }) => {
+    execute: ({ task, page }) => {
       const { list, task: t } = findTask(str(task), str(page) || undefined)
       useStore.getState().deleteTask(list.id, t.id)
       return `Deleted task "${t.name}" from ${list.name}.`
-    }),
+    },
   },
   {
     name: 'create_page',
-    title: 'Create a page',
     description:
       'Create a new page in the sidebar and show it: a doc (a simple list), a kanban board, a journal with dated entries, or a Gantt timeline. New pages come with starter content to edit.',
     inputSchema: {
@@ -692,7 +676,7 @@ const TOOLS: ModelContextTool[] = [
       },
       required: ['name'],
     },
-    execute: guarded(({ name, kind }) => {
+    execute: ({ name, kind }) => {
       const n = str(name).trim()
       if (!n) throw new ToolError('Give the page a name.')
       const k = (str(kind).trim().toLowerCase() || 'doc') as List['kind']
@@ -701,11 +685,10 @@ const TOOLS: ModelContextTool[] = [
       if (data.lists.some((l) => l.name.toLowerCase() === n.toLowerCase())) throw new ToolError(`A page called "${n}" already exists.`)
       addList(n, k)
       return `Created the ${k} page "${n}" and opened it.`
-    }),
+    },
   },
   {
     name: 'delete_page',
-    title: 'Delete a page',
     description: 'Delete a page from the sidebar for good, with everything on it. Ask the user before using this.',
     inputSchema: {
       type: 'object',
@@ -715,7 +698,7 @@ const TOOLS: ModelContextTool[] = [
       required: ['page'],
     },
     annotations: { consequentialHint: true },
-    execute: guarded(({ page }) => {
+    execute: ({ page }) => {
       const n = str(page).trim().toLowerCase()
       const { data, deleteList, setView } = useStore.getState()
       const list = data.lists.find((l) => l.name.toLowerCase() === n)
@@ -723,19 +706,6 @@ const TOOLS: ModelContextTool[] = [
       deleteList(list.id)
       setView({ name: 'week' })
       return `Deleted the page "${list.name}".`
-    }),
+    },
   },
 ]
-
-/** Register the planner's tools once, if the browser offers WebMCP. Safe to call in any browser. */
-export function startWebMcp(): void {
-  const mc = document.modelContext
-  if (!mc || typeof mc.registerTool !== 'function') return
-  for (const tool of TOOLS) {
-    try {
-      void mc.registerTool(tool)
-    } catch (e) {
-      console.warn(`WebMCP: could not register ${tool.name}`, e)
-    }
-  }
-}
