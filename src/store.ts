@@ -9,6 +9,7 @@ import type {
   CardFieldType,
   GanttTask,
   JournalEntry,
+  Folder,
   List,
   Meeting,
   PageKind,
@@ -276,6 +277,29 @@ function containerBlocks(data: AppData, loc: Loc, parentId?: string): Block[] {
   return find(top) ?? []
 }
 
+/** Pages sitting in a folder that exists. */
+const inFolder = (l: List, folders: Folder[]) => !!l.folderId && folders.some((f) => f.id === l.folderId)
+
+/**
+ * The sidebar's top-level rows, in order: page and folder ids from `order` that still exist, then
+ * anything newer (pages first, then folders).
+ */
+export function sidebarOrder(data: Pick<AppData, 'lists' | 'folders' | 'order'>): string[] {
+  const pages = data.lists.filter((l) => !inFolder(l, data.folders)).map((l) => l.id)
+  const folders = data.folders.map((f) => f.id)
+  const known = new Set([...pages, ...folders])
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const id of data.order ?? []) {
+    if (known.has(id) && !seen.has(id)) {
+      seen.add(id)
+      out.push(id)
+    }
+  }
+  for (const id of [...pages, ...folders]) if (!seen.has(id)) out.push(id)
+  return out
+}
+
 /** Ids from a container's top level down to the block, or null when it isn't there. */
 function pathTo(blocks: Block[], id: string): string[] | null {
   for (const b of blocks) {
@@ -413,7 +437,13 @@ interface Store {
   renameFolder(id: string, name: string): void
   /** Delete a folder; its pages move back to the top level. */
   deleteFolder(id: string): void
+  /** Put a page in a folder (or back at the top level), at the end. */
   movePageToFolder(listId: string, folderId?: string): void
+  /**
+   * Put a page or folder at `index` among the sidebar's top-level rows, or a page at `index` among
+   * a folder's pages. Folders never go inside folders.
+   */
+  moveSidebarItem(id: string, folderId: string | undefined, index: number): void
   setPageCover(listId: string, cover?: string, coverCredit?: CoverCredit): void
   setPageCoverPos(listId: string, coverPos: number): void
   /** Journal: create an entry dated today, seeded from the page's template. */
@@ -887,11 +917,40 @@ export const useStore = create<Store>((set, get) => {
       get().notify(name ? `Deleted folder “${name}”` : 'Deleted folder')
     },
 
-    movePageToFolder: (listId, folderId) =>
-      update((d) => ({
-        ...d,
-        lists: d.lists.map((l) => (l.id === listId ? { ...l, folderId } : l)),
-      })),
+    movePageToFolder: (listId, folderId) => get().moveSidebarItem(listId, folderId, Number.MAX_SAFE_INTEGER),
+
+    moveSidebarItem: (id, folderId, index) =>
+      update((d) => {
+        const isFolder = d.folders.some((f) => f.id === id)
+        const page = d.lists.find((l) => l.id === id)
+        if ((!isFolder && !page) || (isFolder && folderId)) return d
+        if (folderId && !d.folders.some((f) => f.id === folderId)) return d
+        const top = sidebarOrder(d)
+        // The slot was counted with the row still in place; taking it out shifts later slots up one.
+        const wasTop = top.indexOf(id)
+        const seq = top.filter((x) => x !== id)
+        let lists = d.lists
+        if (page) {
+          lists = lists.map((l) => (l.id === id ? { ...l, folderId } : l))
+          const me = lists.find((l) => l.id === id)!
+          const without = lists.filter((l) => l.id !== id)
+          let follower: string | undefined
+          if (folderId) {
+            const sibs = d.lists.filter((l) => l.folderId === folderId)
+            const was = sibs.findIndex((l) => l.id === id)
+            const at = was >= 0 && was < index ? index - 1 : index
+            follower = sibs.filter((l) => l.id !== id)[at]?.id
+          } else {
+            const at = wasTop >= 0 && wasTop < index ? index - 1 : index
+            follower = seq.slice(at).find((x) => without.some((l) => l.id === x))
+          }
+          const at = follower ? without.findIndex((l) => l.id === follower) : without.length
+          lists = [...without.slice(0, at), me, ...without.slice(at)]
+        }
+        if (folderId) return { ...d, lists, order: seq }
+        const at = Math.max(0, Math.min(wasTop >= 0 && wasTop < index ? index - 1 : index, seq.length))
+        return { ...d, lists, order: [...seq.slice(0, at), id, ...seq.slice(at)] }
+      }),
 
     addList: (name, kind = 'doc') => {
       const list = newList(name, kind)

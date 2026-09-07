@@ -256,10 +256,21 @@ input {
 .caret.open { transform: rotate(90deg); }
 
 .folder-items {
+  position: relative;
   margin-left: 17px;
   padding-left: 6px;
   border-left: 1px solid var(--border-strong);
 }
+
+/* The pages and folders, in the order they were dragged into; a drop line shows where a row lands. */
+.page-tree {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-tree > .drop-line,
+.folder-items > .drop-line { width: auto; }
 
 .folder-empty {
   padding: 4px 10px;

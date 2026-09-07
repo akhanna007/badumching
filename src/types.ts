@@ -207,6 +207,8 @@ export interface AppData {
   archive: Week[]
   lists: List[]
   folders: Folder[]
+  /** Sidebar order of the top-level pages and folders, by id; anything missing comes after, pages first. */
+  order?: string[]
   routines: Routine[]
   settings: Settings
 }

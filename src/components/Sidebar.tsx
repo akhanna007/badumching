@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { BodyFont, Folder, List, PageKind, Theme } from '../types'
-import { useStore, type Loc, type View } from '../store'
+import { sidebarOrder, useStore, type Loc, type View } from '../store'
 import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
 import { CalendarSettings } from './CalendarSettings'
@@ -51,6 +51,66 @@ const SYNC_DOT: Record<SyncStatus, string> = {
 
 /** Pages dragged between sidebar folders. */
 const PAGE_DRAG = 'application/x-badumching-page'
+const FOLDER_DRAG = 'application/x-badumching-folder'
+
+/** Where a dragged page or folder would land among a list of sidebar rows, and the line to draw. */
+interface RowSlot {
+  index: number
+  top: number
+}
+
+/**
+ * The slot under the pointer among a container's rows: how many rows have their middle above it.
+ * A folder counts by its header line, so its open contents don't stretch it.
+ */
+function rowSlot(container: HTMLElement, rows: HTMLElement[], y: number): RowSlot | undefined {
+  if (!rows.length) return undefined
+  const line = (row: HTMLElement) => (row.querySelector<HTMLElement>(':scope > .folder-row') ?? row).getBoundingClientRect()
+  let index = 0
+  while (index < rows.length && y > line(rows[index]).top + line(rows[index]).height / 2) index++
+  const edge = index < rows.length ? line(rows[index]).top : rows[rows.length - 1].getBoundingClientRect().bottom
+  return { index, top: edge - container.getBoundingClientRect().top - container.clientTop }
+}
+
+/** Drop handling for a list of sidebar rows: pages (and, at the top level, folders) land at the slot. */
+function useRowDrop(folderId: string | undefined, rowSelector: string) {
+  const moveSidebarItem = useStore((s) => s.moveSidebarItem)
+  const [slot, setSlot] = useState<RowSlot | undefined>(undefined)
+  const accepts = (types: readonly string[]) => types.includes(PAGE_DRAG) || (!folderId && types.includes(FOLDER_DRAG))
+  const dropProps = {
+    onDragOver: (e: DragEvent) => {
+      if (!accepts(e.dataTransfer.types)) return
+      // Rows nested in a folder have a drop zone of their own.
+      const target = e.target as HTMLElement
+      const zone = target.closest<HTMLElement>('.row-drop')
+      if (zone !== e.currentTarget) {
+        setSlot(undefined)
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+      e.dataTransfer.dropEffect = 'move'
+      const el = e.currentTarget as HTMLElement
+      const next = rowSlot(el, [...el.querySelectorAll<HTMLElement>(rowSelector)], e.clientY)
+      setSlot((prev) => (prev?.index === next?.index && prev?.top === next?.top ? prev : next))
+    },
+    onDragLeave: (e: DragEvent) => {
+      if (e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget)) return
+      setSlot(undefined)
+    },
+    onDrop: (e: DragEvent) => {
+      const id = e.dataTransfer.getData(PAGE_DRAG) || (!folderId ? e.dataTransfer.getData(FOLDER_DRAG) : '')
+      setSlot(undefined)
+      if (!id) return
+      e.preventDefault()
+      e.stopPropagation()
+      const el = e.currentTarget as HTMLElement
+      const at = rowSlot(el, [...el.querySelectorAll<HTMLElement>(rowSelector)], e.clientY)
+      moveSidebarItem(id, folderId, at?.index ?? Number.MAX_SAFE_INTEGER)
+    },
+  }
+  return { slot, dropProps }
+}
 
 const STAR = 'M36.5 6.3Q37.74 11.26 42.7 12.5Q37.74 13.74 36.5 18.7Q35.26 13.74 30.3 12.5Q35.26 11.26 36.5 6.3Z'
 
@@ -317,17 +377,24 @@ function FolderRow({ folder, pages }: { folder: Folder; pages: List[] }) {
   const [open, setOpen] = useState(true)
   const [renaming, setRenaming] = useState(false)
   const [over, setOver] = useState(false)
+  const { slot, dropProps } = useRowDrop(folder.id, ':scope > .nav-item')
 
   return (
     <div className="side-folder">
       <div
         className={'nav-item folder-row' + (over ? ' drag-over' : '')}
         role="button"
+        draggable={!renaming}
+        onDragStart={(e: DragEvent) => {
+          e.dataTransfer.setData(FOLDER_DRAG, folder.id)
+          e.dataTransfer.effectAllowed = 'move'
+        }}
         onClick={() => !renaming && setOpen((o) => !o)}
         onDoubleClick={() => setRenaming(true)}
         onDragOver={(e: DragEvent) => {
           if (!e.dataTransfer.types.includes(PAGE_DRAG)) return
           e.preventDefault()
+          e.stopPropagation()
           setOver(true)
         }}
         onDragLeave={() => setOver(false)}
@@ -336,6 +403,7 @@ function FolderRow({ folder, pages }: { folder: Folder; pages: List[] }) {
           const id = e.dataTransfer.getData(PAGE_DRAG)
           if (!id) return
           e.preventDefault()
+          e.stopPropagation()
           movePageToFolder(id, folder.id)
           setOpen(true)
         }}
@@ -376,11 +444,12 @@ function FolderRow({ folder, pages }: { folder: Folder; pages: List[] }) {
         </button>
       </div>
       {open && (
-        <div className="folder-items">
+        <div className="folder-items row-drop" {...dropProps}>
           {pages.length === 0 && <div className="folder-empty">Drag pages here</div>}
           {pages.map((l) => (
             <PageRow key={l.id} page={l} />
           ))}
+          {slot && <span className="drop-line" style={{ top: slot.top, left: 6, right: 0 }} aria-hidden="true" />}
         </div>
       )}
     </div>
@@ -513,7 +582,9 @@ function NewPage() {
 export function Sidebar() {
   const lists = useStore((s) => s.data.lists)
   const folders = useStore((s) => s.data.folders)
-  const movePageToFolder = useStore((s) => s.movePageToFolder)
+  const order = useStore((s) => s.data.order)
+  const moveSidebarItem = useStore((s) => s.moveSidebarItem)
+  const { slot: treeSlot, dropProps: treeDrop } = useRowDrop(undefined, ':scope > .nav-item, :scope > .side-folder')
   const archive = useStore((s) => s.data.archive)
   const settings = useStore((s) => s.data.settings)
   const setAccent = useStore((s) => s.setAccent)
@@ -615,20 +686,22 @@ export function Sidebar() {
             if (e.dataTransfer.types.includes(PAGE_DRAG)) e.preventDefault()
           }}
           onDrop={(e: DragEvent) => {
+            // Dropped on the heading: a page goes to the top of the list, out of any folder.
             const id = e.dataTransfer.getData(PAGE_DRAG)
-            if (id) movePageToFolder(id, undefined)
+            if (id) moveSidebarItem(id, undefined, 0)
           }}
         >
           Pages
         </div>
-        {lists
-          .filter((l) => !l.folderId || !folders.some((f) => f.id === l.folderId))
-          .map((l) => (
-            <PageRow key={l.id} page={l} />
-          ))}
-        {folders.map((f) => (
-          <FolderRow key={f.id} folder={f} pages={lists.filter((l) => l.folderId === f.id)} />
-        ))}
+        <div className="page-tree row-drop" {...treeDrop}>
+          {sidebarOrder({ lists, folders, order }).map((id) => {
+            const folder = folders.find((f) => f.id === id)
+            if (folder) return <FolderRow key={id} folder={folder} pages={lists.filter((l) => l.folderId === id)} />
+            const page = lists.find((l) => l.id === id)
+            return page ? <PageRow key={id} page={page} /> : null
+          })}
+          {treeSlot && <span className="drop-line" style={{ top: treeSlot.top, left: 0, right: 0 }} aria-hidden="true" />}
+        </div>
         <NewPage />
 
         <button
