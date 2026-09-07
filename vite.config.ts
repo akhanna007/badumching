@@ -17,7 +17,8 @@ export default defineConfig({
         start_url: '/',
         scope: '/',
         display: 'standalone',
-        background_color: '#f5f3ee',
+        // The splash behind the dark icon is the dark paper; the theme colour follows the app's own once it runs.
+        background_color: '#141311',
         theme_color: '#f5f3ee',
         icons: [
           { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
