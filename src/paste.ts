@@ -529,21 +529,140 @@ export function parseHtml(html: string): Pasted[] {
 const linkify = (escaped: string) =>
   escaped.replace(/(https?:\/\/[^\s<]+[^\s<.,;:!?)\]'"])/g, '<a href="$1">$1</a>')
 
+const MD_BLOCK = /^\s{0,3}(#{1,6}\s|[-*+]\s+\S|\d+[.)]\s+\S|[-*+]?\s*\[[ xX]\]\s|>\s?\S|```|~~~|\|.*\||(-{3,}|\*{3,}|_{3,})\s*$)/
+const MD_INLINE = /\*\*[^*\n]+\*\*|(^|[^\w*])\*[^*\s][^*\n]*\*(?![\w*])|(^|[^\w])_[^_\s][^_\n]*_(?![\w])|~~[^~\n]+~~|`[^`\n]+`|!?\[[^\]\n]+\]\([^)\n]+\)/
+
+/** True when text reads as Markdown: some structure or inline marks, not just lines of prose. */
+export function looksLikeMarkdown(text: string): boolean {
+  const lines = text.split(/\r?\n/)
+  const structure = lines.filter((l) => MD_BLOCK.test(l)).length
+  if (structure >= 2) return true
+  const inline = lines.some((l) => MD_INLINE.test(l))
+  return inline || (structure >= 1 && /^\s{0,3}(#{1,6}\s|```|~~~|\|)/m.test(text))
+}
+
+/** A stand-in for a piece of finished HTML while the marks around it are still being read. */
+const HELD = /\u0001(\d+)\u0001/g
+
 /**
- * Blocks from plain text: one per line, with Markdown-ish prefixes read ("- ", "1. ", "[ ] ", "# ")
- * and indentation nesting list items under the item above.
+ * Inline Markdown on already-escaped text: code spans, links and images, bold, italic, strike.
+ * Code and links are set aside first so nothing inside them is read as a mark.
+ */
+function inlineMarkdown(escaped: string): string {
+  const held: string[] = []
+  const hold = (html: string) => `\u0001${held.push(html) - 1}\u0001`
+  let s = escaped
+    // Backslash-escaped marks stand for themselves.
+    .replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, (_, ch: string) => hold(ch))
+    .replace(/`([^`\n]+)`/g, (_, code: string) => hold(`<code>${code}</code>`))
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, alt: string, href: string) => {
+      const url = normalizeUrl(href)
+      return url ? hold(`<a href="${escAttr(url)}">${alt || url}</a>`) : alt
+    })
+    .replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, label: string, href: string) => {
+      const url = normalizeUrl(href)
+      return url ? hold(`<a href="${escAttr(url)}">${label}</a>`) : label
+    })
+    .replace(/&lt;(https?:\/\/[^\s&]+)&gt;/g, (_, href: string) => hold(`<a href="${escAttr(href)}">${href}</a>`))
+  s = linkify(s)
+  s = s
+    .replace(/\*\*\*(?=\S)([\s\S]*?\S)\*\*\*/g, '<b><i>$1</i></b>')
+    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<b>$1</b>')
+    .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?![\w])/g, '$1<b>$2</b>')
+    .replace(/\*(?=\S)([^*]*?\S)\*/g, '<i>$1</i>')
+    .replace(/(^|[^\w])_(?=\S)([^_]*?\S)_(?![\w])/g, '$1<i>$2</i>')
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<s>$1</s>')
+  return s.replace(HELD, (_, i: string) => held[Number(i)])
+}
+
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+const TABLE_ROW = /^\s*\|.*\|\s*$/
+
+/** Cells of a Markdown table row, outer pipes dropped, escaped pipes kept. */
+const cells = (line: string): string[] => {
+  const inner = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+  return inner.split(/(?<!\\)\|/).map((c) => c.trim())
+}
+
+/**
+ * Blocks from plain text. Markdown is read in full when the text reads as Markdown (headings,
+ * lists, task lists, quotes, fenced code, tables, images, links and inline marks; paragraphs
+ * separated by blank lines are joined across their wrapped lines). Text that is just lines gets
+ * one block per line, with the same list and heading prefixes understood and links made live.
  */
 export function parseText(text: string): Pasted[] {
+  const md = looksLikeMarkdown(text)
+  const wraps = md && /\n[ \t]*\n/.test(text)
+  const inline = (raw: string) => (md ? inlineMarkdown(esc(raw)) : linkify(esc(raw)))
+  const lines = text.replace(/\r\n?/g, '\n').split('\n')
   const out: Pasted[] = []
   const stack: { indent: number; item: Pasted }[] = []
-  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (!raw.trim()) continue
+  /** Wrapped lines of the paragraph being gathered. */
+  let para: string[] = []
+  const place = (item: Pasted, indent: number) => {
+    while (stack.length && indent <= stack[stack.length - 1].indent) stack.pop()
+    const parent = stack[stack.length - 1]?.item
+    if (parent) (parent.children ??= []).push(item)
+    else out.push(item)
+  }
+  const flushPara = () => {
+    if (!para.length) return
+    place({ type: 'text', text: inline(para.join(' ')) }, 0)
+    para = []
+  }
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]
+    if (!raw.trim()) {
+      // A blank line ends the paragraph and the list it may have followed.
+      flushPara()
+      stack.length = 0
+      continue
+    }
     const indent = /^[ \t]*/.exec(raw)![0].replace(/\t/g, '  ').length
     const line = raw.trim()
+
+    if (md && /^(```|~~~)/.test(line)) {
+      flushPara()
+      const fence = line.slice(0, 3)
+      const code: string[] = []
+      for (i++; i < lines.length && !lines[i].trim().startsWith(fence); i++) code.push(lines[i])
+      if (code.length) place({ type: 'text', text: `<code>${code.map(esc).join('<br>')}</code>` }, indent)
+      continue
+    }
+    if (md && TABLE_ROW.test(line)) {
+      flushPara()
+      const rows: string[][] = [cells(line)]
+      let header = false
+      let j = i + 1
+      if (j < lines.length && TABLE_RULE.test(lines[j]) && lines[j].includes('-')) {
+        header = true
+        j++
+      }
+      for (; j < lines.length && lines[j].includes('|') && lines[j].trim(); j++) rows.push(cells(lines[j]))
+      i = j - 1
+      const width = Math.max(...rows.map((r) => r.length))
+      const item: Pasted = { type: 'table', text: '', rows: rows.map((r) => [...r, ...Array(width - r.length).fill('')].map(inline)) }
+      if (header) item.header = true
+      place(item, indent)
+      continue
+    }
+    if (md && /^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      flushPara()
+      continue
+    }
+    let m: RegExpExecArray | null
+    if (md && (m = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/.exec(line))) {
+      flushPara()
+      const src = /^data:image\//i.test(m[2]) ? m[2] : normalizeUrl(m[2])
+      if (src && /^(https?:|data:)/i.test(src)) place({ type: 'image', text: inline(m[1]), src }, indent)
+      else place({ type: 'text', text: inline(m[1]) }, indent)
+      continue
+    }
+
     let type: BlockType = 'text'
     let body = line
     let done: boolean | undefined
-    let m: RegExpExecArray | null
     if ((m = /^(?:[-*+•▪◦‣–—]\s+)?\[( |x|X)\]\s+(.*)$/.exec(line))) {
       type = 'todo'
       done = m[1] !== ' '
@@ -558,24 +677,37 @@ export function parseText(text: string): Pasted[] {
     } else if ((m = /^\d+[.)]\s+(.*)$/.exec(line))) {
       type = 'number'
       body = m[1]
-    } else if ((m = /^#\s+(.*)$/.exec(line))) {
+    } else if ((m = /^#\s+(.*?)\s*#*$/.exec(line))) {
       type = 'h1'
       body = m[1]
-    } else if ((m = /^#{2,6}\s+(.*)$/.exec(line))) {
+    } else if ((m = /^#{2,6}\s+(.*?)\s*#*$/.exec(line))) {
       type = 'h2'
       body = m[1]
     } else if ((m = /^>\s?(.*)$/.exec(line))) {
-      body = m[1]
+      body = m[1].replace(/^(>\s?)+/, '')
+      if (wraps && !stack.length) {
+        // A quote wraps like any paragraph.
+        para.push(body)
+        continue
+      }
+    } else if (wraps && !stack.length) {
+      // Prose: wrapped lines of one paragraph, until a blank line or something structured.
+      para.push(line)
+      continue
     }
-    const item: Pasted = { type, text: linkify(esc(body)) }
+    flushPara()
+    const item: Pasted = { type, text: inline(body) }
     if (done !== undefined) item.done = done
-    while (stack.length && indent <= stack[stack.length - 1].indent) stack.pop()
-    const parent = stack[stack.length - 1]?.item
-    if (parent) (parent.children ??= []).push(item)
-    else out.push(item)
+    place(item, indent)
     if (type === 'todo' || type === 'bullet' || type === 'number') stack.push({ indent, item })
   }
+  flushPara()
   return out
+}
+
+/** True when HTML brought nothing the plain text lacks: lines of text, coloured at most. */
+function plainish(blocks: Pasted[]): boolean {
+  return blocks.every((b) => b.type === 'text' && !b.children && !/<(b|i|u|s|a|code)\b/i.test(b.text))
 }
 
 /** Blocks from a paste: the HTML flavour when there is one worth reading, plain text otherwise. */
@@ -584,7 +716,8 @@ export function parseClipboard(data: DataTransfer): Pasted[] {
   const text = data.getData('text/plain')
   if (html) {
     const blocks = parseHtml(html)
-    if (blocks.length) return blocks
+    // A code editor copies Markdown as coloured lines of source; the text itself reads better.
+    if (blocks.length && !(text && plainish(blocks) && looksLikeMarkdown(text))) return blocks
   }
   return text ? parseText(text) : []
 }
