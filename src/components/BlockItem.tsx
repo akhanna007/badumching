@@ -20,6 +20,9 @@ import { caretAtEnd, caretAtStart, caretOnEdgeLine, moveCaretVertically, placeCa
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
 
+/** Where the pointer took hold of the row being dragged, from its left edge; a drop reads depth from it. */
+export const dragGrab = { dx: 0 }
+
 /**
  * True inside a page that reads as a document: new lines are paragraphs, Enter on an empty list
  * item leaves the list, Backspace at the start of a line joins it to the one above.
@@ -644,13 +647,15 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       data-block-id={block.id}
       data-ref={loc ? JSON.stringify({ id: block.id, loc, parentId }) : undefined}
       // A selected row can be picked up anywhere, not only by its handle.
-      draggable={draggable || (isSelected && !parentId)}
+      draggable={draggable || isSelected}
       onDragStart={(e) => {
-        if (!loc || parentId) return
+        if (!loc) return
+        e.stopPropagation()
         // Dragging one of several selected blocks brings the whole selection along.
         const refs = isSelected && selected.length > 1 ? selected : undefined
-        e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ loc, id: block.id, refs }))
+        e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ loc, id: block.id, parentId, refs }))
         e.dataTransfer.effectAllowed = 'move'
+        dragGrab.dx = e.clientX - e.currentTarget.getBoundingClientRect().left
         if (refs) {
           const badge = document.createElement('div')
           badge.className = 'drag-badge'
@@ -662,7 +667,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       }}
       onDragEnd={() => setDraggable(false)}
       onMouseDown={(e) => {
-        if (!grabAnywhere || readOnly || parentId) return
+        if (!grabAnywhere || readOnly) return
         // The text keeps its caret and selection drags; everything else on the row lifts the block.
         if ((e.target as HTMLElement).closest('.block-text, button, input, [contenteditable="true"], .tag-pop')) return
         setDraggable(true)
@@ -687,7 +692,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
           <span
             className="grip"
             title="Click to turn into · drag to move or reorder · ⌥↑↓ to nudge · ⇧click to select"
-            onMouseDown={() => !parentId && setDraggable(true)}
+            onMouseDown={() => setDraggable(true)}
             onMouseUp={() => setDraggable(false)}
             onClick={(e) => {
               e.stopPropagation()

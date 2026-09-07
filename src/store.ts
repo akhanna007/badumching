@@ -276,6 +276,16 @@ function containerBlocks(data: AppData, loc: Loc, parentId?: string): Block[] {
   return find(top) ?? []
 }
 
+/** Ids from a container's top level down to the block, or null when it isn't there. */
+function pathTo(blocks: Block[], id: string): string[] | null {
+  for (const b of blocks) {
+    if (b.id === id) return [b.id]
+    const below = b.children?.length ? pathTo(b.children, id) : null
+    if (below) return [b.id, ...below]
+  }
+  return null
+}
+
 /** The blocks that sit beside a referenced one (itself included), in order. */
 export const siblingsOf = (data: AppData, ref: BlockRef): Block[] => containerBlocks(data, ref.loc, ref.parentId)
 
@@ -378,8 +388,11 @@ interface Store {
   /** Bulk actions on a selection. */
   setDoneMany(refs: BlockRef[], done: boolean): void
   deleteMany(refs: BlockRef[]): void
-  /** Move blocks (in their current order) into another container, at `index` or the end. */
-  moveMany(refs: BlockRef[], to: Loc, index?: number): void
+  /**
+   * Move blocks (in their current order) into another container, at `index` or the end; with
+   * `parentId`, inside that block's children instead. A block never lands inside itself.
+   */
+  moveMany(refs: BlockRef[], to: Loc, index?: number, parentId?: string): void
   /** Nudge a block among its siblings by `delta` places (−1 up, +1 down). */
   shiftBlock(loc: Loc, id: string, delta: number, parentId?: string): void
   /** Delete a block; any children move up to its place. */
@@ -765,22 +778,27 @@ export const useStore = create<Store>((set, get) => {
       get().notify(refs.length === 1 ? 'Deleted 1 item' : `Deleted ${refs.length} items`)
     },
 
-    moveMany: (refs, to, index) =>
+    moveMany: (refs, to, index, parentId) =>
       update((d) => {
+        if (parentId) {
+          const path = pathTo(getBlocks(d, to), parentId)
+          if (!path || refs.some((r) => path.includes(r.id))) return d
+        }
         const moved: Block[] = []
-        const before = getBlocks(d, to)
+        const before = containerBlocks(d, to, parentId)
         const removed = editRefs(d, refs, (blocks, ids) => {
           moved.push(...blocks.filter((b) => ids.has(b.id)))
           return blocks.filter((b) => !ids.has(b.id))
         })
-        const dest = getBlocks(removed, to)
+        const dest = containerBlocks(removed, to, parentId)
         let at = dest.length
         if (index !== undefined) {
           // Slots above the drop point that the move itself emptied no longer count.
           const gone = new Set(moved.map((b) => b.id))
           at = Math.max(0, Math.min(index - before.slice(0, index).filter((b) => gone.has(b.id)).length, dest.length))
         }
-        return withBlocks(removed, to, [...dest.slice(0, at), ...moved, ...dest.slice(at)])
+        const placed = [...dest.slice(0, at), ...moved, ...dest.slice(at)]
+        return withBlocks(removed, to, inContainer(getBlocks(removed, to), parentId, () => placed))
       }),
 
     shiftBlock: (loc, id, delta, parentId) =>
