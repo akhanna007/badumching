@@ -131,6 +131,7 @@ export function CommandPalette() {
   const setPalette = useStore((s) => s.setPalette)
   const data = useStore((s) => s.data)
   const setView = useStore((s) => s.setView)
+  const setReviewOpen = useStore((s) => s.setReviewOpen)
   const setTheme = useStore((s) => s.setTheme)
   const addList = useStore((s) => s.addList)
   const updateBlock = useStore((s) => s.updateBlock)
@@ -166,9 +167,11 @@ export function CommandPalette() {
 
   const run = (e: Entry) => {
     close()
+    // Going somewhere means out from under the review sheet, if it is up.
+    if (e.command !== 'review') setReviewOpen(false)
     if (e.kind === 'command') {
       if (e.command === 'week') setView({ name: 'week' })
-      else if (e.command === 'review') setView({ name: 'review' })
+      else if (e.command === 'review') setReviewOpen(true)
       else if (e.command?.startsWith('theme:')) setTheme(e.command.slice(6) as 'light' | 'dark' | 'system')
       else if (e.command === 'create-page') addList(query.trim(), 'doc')
       return

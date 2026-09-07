@@ -17,7 +17,7 @@ export function WeekView() {
   const status = useStore((s) => s.calendarStatus)
   const hasArchive = useStore((s) => s.data.archive.length > 0)
   const pending = useStore((s) => pendingReview(s.data))
-  const setView = useStore((s) => s.setView)
+  const setReviewOpen = useStore((s) => s.setReviewOpen)
   const totals = weekTotals(week)
   // Hours on the weekdays against the week's capacity, so an overloaded week reads at the top.
   const loads = WEEKDAYS.map((d) => dayLoad(week.days[d.key]))
@@ -55,7 +55,7 @@ export function WeekView() {
             <button
               className={'ghost-btn subtle review-link' + (pending ? ' pending' : '')}
               title={pending ? 'Last week is waiting to be reviewed' : undefined}
-              onClick={() => setView({ name: 'review' })}
+              onClick={() => setReviewOpen(true)}
             >
               Review last week
             </button>

@@ -17,7 +17,7 @@ import type {
 } from './types'
 import { DAY_KEYS } from './types'
 import { storage } from './storage'
-import { emptyWeek, parseISODate, stampRoutines, toISODate, weekStart } from './week'
+import { emptyWeek, parseISODate, rolloverIfNeeded, stampRoutines, toISODate, weekStart } from './week'
 import { meetingMinutes } from './capacity'
 
 /** A button on a notice, e.g. reloading into a new version. */
@@ -38,7 +38,6 @@ export type View =
   | { name: 'week' }
   | { name: 'list'; listId: string }
   | { name: 'archive'; weekId: string }
-  | { name: 'review' }
 
 /** Address of a block anywhere in the app, for multi-block operations. */
 export interface BlockRef {
@@ -437,6 +436,11 @@ interface Store {
   /** The ⌘K search palette (session-only). */
   palette: boolean
   setPalette(open: boolean): void
+  /** The Monday review sheet, floating over whatever is open (session-only). */
+  reviewOpen: boolean
+  setReviewOpen(open: boolean): void
+  /** Archive the week if a new one has begun since it was loaded; true when it did. */
+  rolloverNow(): boolean
   /** A short bottom-center message, usually offering Undo after a deletion. */
   notice: { id: number; text: string; action?: NoticeAction } | null
   /** Bottom-centre notice; with an action it offers that instead of Undo. */
@@ -509,6 +513,23 @@ export const useStore = create<Store>((set, get) => {
 
     palette: false,
     setPalette: (palette) => set({ palette }),
+
+    reviewOpen: false,
+    setReviewOpen: (reviewOpen) => set({ reviewOpen }),
+
+    rolloverNow: () => {
+      const before = get().data
+      const rolled = rolloverIfNeeded(before)
+      if (rolled === before) return false
+      // A new week is not an edit to step back across.
+      past.length = 0
+      future.length = 0
+      lastKey = null
+      const data = { ...rolled, updatedAt: Date.now() }
+      set({ data })
+      void storage.save(data)
+      return true
+    },
 
     notice: null,
     notify: (text, action) => set({ notice: { id: Date.now(), text, action } }),

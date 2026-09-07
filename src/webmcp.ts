@@ -1,8 +1,8 @@
-import type { Block, BlockType, DayKey, GanttTask, List, Theme } from './types'
+import type { Block, BlockType, DayKey, GanttTask, List, Theme, Week } from './types'
 import { DAY_KEYS } from './types'
 import { nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
-import { toISODate } from './week'
+import { carryCount, formatWeekRange, formatWeekShort, parseISODate, reviewStats, toISODate } from './week'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
@@ -327,6 +327,43 @@ function listWeek(): string {
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v))
 
+const DAY_SHORT: Record<DayKey, string> = {
+  mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', weekend: 'Wknd', notes: 'Notes',
+}
+
+/** An archived week by its Monday, any date inside it, or (empty) the most recent one. */
+function archivedWeek(when: string): Week {
+  const { archive } = useStore.getState().data
+  if (!archive.length) throw new ToolError('There is no past week yet: the first review opens once a week has been archived.')
+  const q = when.trim().toLowerCase()
+  if (!q || q === 'last week') return archive[0]
+  if (!isIsoDate(q)) throw new ToolError('Say which week as a date inside it, written YYYY-MM-DD, or leave it out for last week.')
+  const t = parseISODate(q).getTime()
+  const hit = archive.find((w) => {
+    const start = parseISODate(w.start).getTime()
+    return t >= start && t < start + 7 * 86_400_000
+  })
+  if (!hit) {
+    throw new ToolError(`No archived week holds ${q}. Past weeks start on ${archive.slice(0, 6).map((w) => w.start).join(', ')}${archive.length > 6 ? ', …' : ''}.`)
+  }
+  return hit
+}
+
+/** Open to-dos in Notes at any depth: what the Monday review asks about. */
+function notesToTriage(): Block[] {
+  const out: Block[] = []
+  const walkTodos = (blocks: Block[]) => {
+    for (const b of blocks) {
+      if (b.type === 'todo' && !b.done) out.push(b)
+      if (b.children?.length) walkTodos(b.children)
+    }
+  }
+  walkTodos(useStore.getState().data.week.days.notes)
+  return out
+}
+
+const weeksLabel = (n: number) => (n === 1 ? '1 week' : `${n} weeks`)
+
 export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'get_items',
@@ -600,12 +637,13 @@ export const TOOL_SPECS: ToolSpec[] = [
       const v = str(view).trim()
       const store = useStore.getState()
       if (!v || /^(this )?week$/i.test(v) || DAY_BY_NAME[v.toLowerCase()]) {
+        store.setReviewOpen(false)
         store.setView({ name: 'week' })
         return 'Showing this week.'
       }
       if (/^(the |weekly )?review$|^last week/i.test(v)) {
         if (!store.data.archive.length) throw new ToolError('There is no past week to review yet.')
-        store.setView({ name: 'review' })
+        store.setReviewOpen(true)
         return 'Showing the weekly review of last week.'
       }
       const place = resolvePlace(v)
@@ -613,6 +651,7 @@ export const TOOL_SPECS: ToolSpec[] = [
         store.setView({ name: 'week' })
         return `Showing this week (${place.label}).`
       }
+      store.setReviewOpen(false)
       store.setView({ name: 'list', listId: place.list.id })
       return `Showing ${place.list.name}.`
     },
@@ -895,6 +934,67 @@ export const TOOL_SPECS: ToolSpec[] = [
       deleteList(list.id)
       setView({ name: 'week' })
       return `Deleted the page "${list.name}".`
+    },
+  },
+  {
+    name: 'get_review',
+    description:
+      'Read the weekly review: how a past week went (to-dos done, carried and finished, by day) and, for last week, what is still waiting in Notes with how many weeks each item has rolled over and its id. Use it to sum up the week or before triaging with move_item, complete_item and delete_item.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        week: { type: 'string', description: 'A date inside the week, as YYYY-MM-DD. Leave out for last week.' },
+      },
+    },
+    annotations: { readOnlyHint: true },
+    execute: ({ week }) => {
+      const w = archivedWeek(str(week))
+      const { archive } = useStore.getState().data
+      const isLast = w.id === archive[0].id
+      const s = reviewStats(w)
+      const lines: string[] = []
+      lines.push(`Week of ${formatWeekShort(w.start)} (${formatWeekRange(w.start)}) · ${w.reviewed ? 'reviewed' : isLast ? 'review still open' : 'not reviewed'}`)
+      lines.push(
+        `Done ${s.done} · carried ${s.carried} · finished ${s.finished === null ? 'n/a' : `${s.finished}%`}` +
+          (s.bestDay ? ` · best day ${DAY_LABEL[s.bestDay]}` : ''),
+      )
+      lines.push('By day: ' + s.days.map((d) => `${DAY_SHORT[d.key]} ${d.done}/${d.total}`).join(', '))
+      const done = s.doneByDay.flatMap((g) => g.blocks.map((b) => `${plain(b.text)} (${DAY_SHORT[g.key]})`))
+      if (done.length) lines.push(`Done: ${done.slice(0, 8).join('; ')}${done.length > 8 ? `; +${done.length - 8} more` : ''}`)
+      if (isLast) {
+        const waiting = notesToTriage()
+        if (!waiting.length) lines.push('Nothing is waiting in Notes.')
+        else {
+          lines.push(`Waiting in Notes (${waiting.length}):`)
+          for (const b of waiting.slice(0, 12)) {
+            const age = carryCount(b)
+            lines.push(`- ${plain(b.text)}${age ? ` · ${weeksLabel(age)}` : ''} (id ${shortId(b.id)})`)
+          }
+          if (waiting.length > 12) lines.push(`… and ${waiting.length - 12} more; get_items with where=Notes lists them all.`)
+          lines.push('Place each with move_item (a day, Icebox or a page), complete_item or delete_item; finish_review closes the review.')
+        }
+      }
+      return lines.join('\n')
+    },
+  },
+  {
+    name: 'finish_review',
+    description:
+      'Close last week\'s review: mark it reviewed and put the review sheet away. Whatever is still in Notes stays there, so this also serves as "carry everything over" when the user has no time to triage.',
+    inputSchema: { type: 'object', properties: {} },
+    execute: () => {
+      const { data, markReviewed, setReviewOpen } = useStore.getState()
+      const w = data.archive[0]
+      if (!w) throw new ToolError('There is no past week to review yet.')
+      const label = `the week of ${formatWeekShort(w.start)}`
+      if (w.reviewed) {
+        setReviewOpen(false)
+        return `The review of ${label} was already finished.`
+      }
+      const waiting = notesToTriage().length
+      markReviewed(w.id)
+      setReviewOpen(false)
+      return `Finished the review of ${label}. ${waiting === 0 ? 'Notes is clear.' : `${waiting} item${waiting === 1 ? '' : 's'} stay in Notes.`}`
     },
   },
 ]

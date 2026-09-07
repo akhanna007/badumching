@@ -13,6 +13,7 @@ import { WebMcpTools } from './components/WebMcpTools'
 import { Toast } from './components/Toast'
 import { importWeekMeetings } from './calendar'
 import { pendingReview } from './week'
+import { isReviewSnoozed } from './review'
 import { ACCENTS, isHexColor } from './components/Sidebar'
 
 /** The rimshot mark as an SVG data URL, tinted with the current accent. */
@@ -42,6 +43,7 @@ export default function App() {
   const undo = useStore((s) => s.undo)
   const redo = useStore((s) => s.redo)
   const lastChangeWasTyping = useStore((s) => s.lastChangeWasTyping)
+  const pendingId = useStore((s) => pendingReview(s.data)?.id ?? null)
 
   // Multi-block selection clears on Escape or any click away from the handles/menus.
   // ⌘Z / ⇧⌘Z step the document back and forward; while typing, the field's own undo takes precedence.
@@ -76,19 +78,29 @@ export default function App() {
     }
   }, [clearSelection, undo, redo, lastChangeWasTyping])
 
-  // A week was archived and not yet reviewed: open the review, once per device.
+  // A tab left open into a new week rolls over on its own: checked every minute and whenever
+  // the tab comes back into view, so the review is up by the time anyone looks. A rollover also
+  // fetches the new week's meetings.
   useEffect(() => {
-    const pending = pendingReview(useStore.getState().data)
-    if (!pending) return
-    const key = 'badumching:review-shown'
-    try {
-      if (localStorage.getItem(key) === pending.id) return
-      localStorage.setItem(key, pending.id)
-    } catch {
-      /* storage blocked: still show it */
+    const check = () => {
+      if (!useStore.getState().rolloverNow()) return
+      if (useStore.getState().data.settings.calendar) void importWeekMeetings(false)
     }
-    useStore.getState().setView({ name: 'review' })
+    const timer = window.setInterval(check, 60_000)
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('focus', check)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('focus', check)
+    }
   }, [])
+
+  // A week was archived and not yet reviewed, however that happened (load, sync, or the timer):
+  // the review floats up, unless "Later" was pressed today.
+  useEffect(() => {
+    if (pendingId && !isReviewSnoozed(pendingId)) useStore.getState().setReviewOpen(true)
+  }, [pendingId])
 
   // New week (or first run after connecting): try a silent meeting import.
   // If it needs a sign-in click, WeekView shows the button instead.
@@ -122,11 +134,11 @@ export default function App() {
         {view.name === 'week' && <WeekView />}
         {view.name === 'list' && <ListView key={view.listId} listId={view.listId} />}
         {view.name === 'archive' && <ArchiveView key={view.weekId} weekId={view.weekId} />}
-        {view.name === 'review' && <ReviewView />}
       </main>
       <FormatToolbar />
       <SelectionBar />
       <Marquee />
+      <ReviewView />
       <Toast />
       <CommandPalette />
       <WebMcpTools />

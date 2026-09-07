@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Block, DayKey, List } from '../types'
 import { useStore, type BlockRef, type Loc } from '../store'
 import { carryCount, formatWeekRange, formatWeekTitle, reviewStats, weekNumber } from '../week'
+import { snoozeReview } from '../review'
 
 const DAY_LABEL: Record<DayKey, string> = {
   mon: 'Monday',
@@ -184,15 +185,45 @@ function Stat({ num, label }: { num: string | number; label: string }) {
   )
 }
 
+/** The review floats over the week; a click outside or Escape means "later". */
+function Sheet({ onDismiss, children }: { onDismiss: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    ref.current?.focus()
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      // The palette and a triage menu each close on Escape themselves; the sheet stays.
+      if (useStore.getState().palette || document.querySelector('.triage-menu')) return
+      onDismiss()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onDismiss])
+
+  return (
+    <div className="review-overlay" onMouseDown={(e) => e.target === e.currentTarget && onDismiss()}>
+      <div className="review-sheet" role="dialog" aria-modal="true" aria-label="Weekly review" tabIndex={-1} ref={ref}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
 /**
  * The Monday review: how last week went, and a pass over what rolled into
- * Notes so each item gets a day, a page, a check, or the bin.
+ * Notes so each item gets a day, a page, a check, or the bin. It floats over
+ * whatever is open, so finishing it lands you right where you were.
  */
 export function ReviewView() {
+  const open = useStore((s) => s.reviewOpen)
+  const setReviewOpen = useStore((s) => s.setReviewOpen)
   const week = useStore((s) => s.data.archive[0])
   const notes = useStore((s) => s.data.week.days.notes)
   const lists = useStore((s) => s.data.lists)
-  const setView = useStore((s) => s.setView)
   const markReviewed = useStore((s) => s.markReviewed)
   const notify = useStore((s) => s.notify)
 
@@ -205,30 +236,40 @@ export function ReviewView() {
   const icebox = targets.find((t) => /icebox/i.test(t.label))
   const pages = targets.filter((t) => t !== icebox)
 
-  const back = () => setView({ name: 'week' })
+  if (!open) return null
+
+  const close = () => setReviewOpen(false)
 
   if (!week || !stats) {
     return (
-      <div className="view review-view">
-        <header className="view-head">
-          <div className="view-heading">
-            <span className="eyebrow">Weekly review</span>
-            <h1 className="view-title">Nothing to review yet</h1>
-          </div>
-          <div className="view-tools">
-            <button className="ghost-btn" onClick={back}>
-              Back to this week
-            </button>
-          </div>
-        </header>
-        <p className="day-hint">The first review opens once a week has been archived.</p>
-      </div>
+      <Sheet onDismiss={close}>
+        <div className="view review-view">
+          <header className="view-head">
+            <div className="view-heading">
+              <span className="eyebrow">Weekly review</span>
+              <h1 className="view-title">Nothing to review yet</h1>
+            </div>
+            <div className="view-tools">
+              <button className="ghost-btn" onClick={close}>
+                Close
+              </button>
+            </div>
+          </header>
+          <p className="day-hint">The first review opens once a week has been archived.</p>
+        </div>
+      </Sheet>
     )
+  }
+
+  /** Not now: the sheet stays away for the rest of today, and the week header keeps its dot. */
+  const later = () => {
+    if (!week.reviewed) snoozeReview(week.id)
+    close()
   }
 
   const finish = () => {
     markReviewed(week.id)
-    back()
+    close()
   }
 
   /** No time to triage: everything stays in Notes and the review is done. */
@@ -238,6 +279,7 @@ export function ReviewView() {
   }
 
   return (
+    <Sheet onDismiss={later}>
     <div className="view review-view">
       <header className="view-head">
         <div className="view-heading">
@@ -250,13 +292,13 @@ export function ReviewView() {
           {week.reviewed ? (
             <>
               <span className="chip">Reviewed</span>
-              <button className="ghost-btn" onClick={back}>
-                Back to this week
+              <button className="ghost-btn" onClick={close}>
+                Close
               </button>
             </>
           ) : (
             <>
-              <button className="ghost-btn subtle" onClick={back}>
+              <button className="ghost-btn subtle" onClick={later}>
                 Later
               </button>
               <button className="primary-btn small" onClick={finish}>
@@ -355,5 +397,6 @@ export function ReviewView() {
         </section>
       </div>
     </div>
+    </Sheet>
   )
 }

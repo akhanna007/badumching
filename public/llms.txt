@@ -14,6 +14,8 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
 - Gantt timelines: add_task, edit_task, delete_task, create_workback (schedules a board's cards
   backwards from a due date on working days, using their estimates and dependencies)
 - Pages: create_page, delete_page
+- Weekly review: get_review (how a past week went and what is waiting in Notes, with ids),
+  finish_review (marks last week reviewed; anything left in Notes stays there)
 - Appearance: set_appearance
 
 To-dos can carry a time estimate (add_item and edit_item take estimate, e.g. 2h or 1h30) and
