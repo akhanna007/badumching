@@ -4,7 +4,7 @@ import type { AppData } from './types'
 import { supabase } from './supabase'
 import { useStore } from './store'
 import { migrate, rolloverIfNeeded } from './week'
-import { migrateCovers } from './covers'
+import { migrateCovers, withoutEmbeddedImages } from './covers'
 
 /**
  * Keeps the planner document in sync with Supabase for a signed-in user.
@@ -91,12 +91,13 @@ export function listBackups(): Backup[] {
   }
 }
 
-/** Keep a copy of a document before sync replaces it. Uploaded covers are left out to fit in storage. */
+/** Keep a copy of a document before sync replaces it. Embedded covers and photos are left out to fit in storage. */
 function saveBackup(data: AppData) {
   if (contentCount(data) === 0) return
   const settings = { ...data.settings }
   if (settings.cover?.startsWith('data:')) delete settings.cover
-  const next = [{ at: Date.now(), data: { ...data, settings } }, ...listBackups()].slice(0, MAX_BACKUPS)
+  const slim = withoutEmbeddedImages({ ...data, settings })
+  const next = [{ at: Date.now(), data: slim }, ...listBackups()].slice(0, MAX_BACKUPS)
   try {
     localStorage.setItem(BACKUPS_KEY, JSON.stringify(next))
   } catch {

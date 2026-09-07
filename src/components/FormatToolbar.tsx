@@ -1,29 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { normalizeUrl } from '../text'
+import { COLORS, anchorAt, editableHost, editableRange, exec, restoreRange, toggleCode } from '../format'
 
-const COLORS = [
-  { name: 'Default', value: 'inherit' },
-  { name: 'Gray', value: '#8a8577' },
-  { name: 'Red', value: '#e5484d' },
-  { name: 'Amber', value: '#d97706' },
-  { name: 'Green', value: '#30a46c' },
-  { name: 'Blue', value: '#3b82f6' },
-  { name: 'Purple', value: '#8b5cf6' },
-  { name: 'Pink', value: '#e93d82' },
-]
-
-/** True for a bare URL pasted on its own ("https://…" or "www.…", no spaces). */
-export const looksLikeUrl = (s: string): boolean => /^(https?:\/\/|www\.)\S+$/i.test(s.trim())
-
-/** Adds https:// when the scheme is missing; refuses anything that isn't web or mail. */
-export function normalizeUrl(raw: string): string | null {
-  const v = raw.trim()
-  if (!v) return null
-  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : 'https://' + v
-  return /^(https?:|mailto:)/i.test(withScheme) ? withScheme : null
-}
-
-/** Floating bold/italic/strike/link/color bar shown over a text selection in any block. */
+/**
+ * Floating bold/italic/underline/strike/code/link/colour bar shown over a text selection in any
+ * block outside a page: pages have a toolbar of their own pinned above the text.
+ */
 export function FormatToolbar() {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
   // Open link field: the URL being typed, and whether the selection already sat in a link.
@@ -40,9 +23,8 @@ export function FormatToolbar() {
       if (linkOpen.current) return
       const sel = window.getSelection()
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) return setPos(null)
-      const node = sel.anchorNode
-      const el = node instanceof Element ? node : node?.parentElement
-      if (!el?.closest('.block-text[contenteditable="true"]')) return setPos(null)
+      const host = editableHost(sel.anchorNode)
+      if (!host || host.closest('.doc-body')) return setPos(null)
       const rect = sel.getRangeAt(0).getBoundingClientRect()
       if (rect.width === 0 && rect.height === 0) return setPos(null)
       setPos({ x: rect.left + rect.width / 2, y: rect.top })
@@ -58,14 +40,12 @@ export function FormatToolbar() {
   }, [fieldOpen])
 
   const openLink = () => {
-    const sel = window.getSelection()
-    if (!sel || sel.rangeCount === 0) return
-    const range = sel.getRangeAt(0).cloneRange()
-    const node = sel.anchorNode
-    const el = node instanceof Element ? node : node?.parentElement
-    const anchor = el?.closest('a')
+    const at = editableRange()
+    if (!at) return
+    const range = at.range.cloneRange()
+    const anchor = anchorAt(range.startContainer)
     // Editing an existing link acts on the whole link, not just the part that was selected.
-    if (anchor) range.selectNodeContents(anchor)
+    if (anchor && at.host.contains(anchor)) range.selectNodeContents(anchor)
     savedRange.current = range
     setLink({ url: anchor?.getAttribute('href') ?? '', existing: !!anchor })
   }
@@ -88,38 +68,25 @@ export function FormatToolbar() {
   const cmd = (name: string, value?: string) => (e: React.MouseEvent) => {
     // mousedown + preventDefault keeps the text selection alive.
     e.preventDefault()
-    document.execCommand('styleWithCSS', false, name === 'foreColor' ? 'true' : 'false')
-    document.execCommand(name, false, value)
-  }
-
-  // Focus the block again and put the saved selection back so execCommand acts on it.
-  const restoreSelection = () => {
-    const range = savedRange.current
-    const sel = window.getSelection()
-    if (!range || !sel) return
-    const start = range.startContainer
-    const host = (start instanceof Element ? start : start.parentElement)?.closest<HTMLElement>('.block-text')
-    host?.focus()
-    sel.removeAllRanges()
-    sel.addRange(range)
+    exec(name, value)
   }
 
   const applyLink = () => {
     const url = normalizeUrl(link?.url ?? '')
-    restoreSelection()
-    if (url) document.execCommand('createLink', false, url)
-    else document.execCommand('unlink')
+    restoreRange(savedRange.current)
+    if (url) exec('createLink', url)
+    else exec('unlink')
     setLink(null)
   }
 
   const removeLink = () => {
-    restoreSelection()
-    document.execCommand('unlink')
+    restoreRange(savedRange.current)
+    exec('unlink')
     setLink(null)
   }
 
   const cancelLink = () => {
-    restoreSelection()
+    restoreRange(savedRange.current)
     setLink(null)
   }
 
@@ -165,8 +132,14 @@ export function FormatToolbar() {
           <button title="Italic (⌘I)" onMouseDown={cmd('italic')}>
             <i>i</i>
           </button>
+          <button title="Underline (⌘U)" onMouseDown={cmd('underline')}>
+            <u>U</u>
+          </button>
           <button title="Strikethrough" onMouseDown={cmd('strikeThrough')}>
             <s>S</s>
+          </button>
+          <button title="Code" onMouseDown={(e) => { e.preventDefault(); toggleCode() }}>
+            <code>&lt;&gt;</code>
           </button>
           <button title="Link (⌘K)" onMouseDown={(e) => { e.preventDefault(); openLink() }}>
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

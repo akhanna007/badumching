@@ -19,6 +19,7 @@ import { DAY_KEYS } from './types'
 import { storage } from './storage'
 import { emptyWeek, parseISODate, rolloverIfNeeded, stampRoutines, toISODate, weekStart } from './week'
 import { meetingMinutes } from './capacity'
+import { textLength } from './text'
 
 /** A button on a notice, e.g. reloading into a new version. */
 export interface NoticeAction {
@@ -33,6 +34,12 @@ export type Loc =
   | { kind: 'template'; listId: string }
   | { kind: 'column'; listId: string; columnId: string }
   | { kind: 'schedule'; listId: string; date: string }
+
+/** Where the caret should land: in which block, and after how many characters (null → the end). */
+export interface Focus {
+  id: string
+  at: number | null
+}
 
 export type View =
   | { name: 'week' }
@@ -334,16 +341,26 @@ function sameLoc(a: Loc, b: Loc): boolean {
 interface Store {
   data: AppData
   view: View
-  /** Block that should grab keyboard focus after the next render. */
+  /** Block that should grab keyboard focus after the next render, and where in its text the caret goes (null → the end). */
   focusId: string | null
+  focusAt: number | null
   /** Blocks selected via ⇧/⌘-click on their handles (session-only). */
   selected: BlockRef[]
   setView(view: View): void
-  setFocus(id: string): void
+  setFocus(id: string, at?: number | null): void
   clearFocus(): void
   /** `extra` seeds other fields on the new block, such as a time estimate. */
   addBlock(loc: Loc, text: string, type?: BlockType, parentId?: string, extra?: Partial<Block>): void
   insertAfter(loc: Loc, id: string, type: BlockType, parentId?: string): void
+  /**
+   * Put ready-made blocks into a container at `index` (or the end). Focus lands at the end of the
+   * last one unless `focus` says otherwise; `false` leaves the caret where it is.
+   */
+  insertBlocks(loc: Loc, index: number | undefined, blocks: Block[], parentId?: string, focus?: Focus | false): void
+  /** Change a block and put blocks right after it, as one undo step: a paste, or a line split in two. */
+  spliceAfter(loc: Loc, id: string, patch: Partial<Block>, blocks: Block[], parentId?: string, focus?: Focus | false): void
+  /** Join a block onto the end of the one above it; the caret lands where they meet. */
+  mergeBlocks(loc: Loc, id: string, parentId?: string): void
   updateBlock(loc: Loc, id: string, patch: Partial<Block>, parentId?: string): void
   /** Change a block's type, keeping its text. A toggle's children move up a level. */
   convertBlock(loc: Loc, id: string, type: BlockType, parentId?: string): void
@@ -458,6 +475,13 @@ export const useStore = create<Store>((set, get) => {
   let lastKey: string | null = null
   let lastAt = 0
 
+  const FULL = 'This browser’s storage is full, so that change was not saved. Remove a photo or two.'
+  /** Save, and say so when the browser has no room left (photos are the usual reason). */
+  const persist = (data: AppData) =>
+    storage.save(data).catch(() => {
+      if (get().notice?.text !== FULL) get().notify(FULL)
+    })
+
   const update = (fn: (d: AppData) => AppData, key?: string) => {
     const before = get().data
     const data = { ...fn(before), updatedAt: Date.now() }
@@ -470,7 +494,7 @@ export const useStore = create<Store>((set, get) => {
     lastAt = data.updatedAt
     future.length = 0
     set({ data })
-    void storage.save(data)
+    void persist(data)
   }
 
   /** Land on a snapshot as a fresh change, so sync sees it as the newest document. */
@@ -478,7 +502,7 @@ export const useStore = create<Store>((set, get) => {
     const data = { ...snapshot, updatedAt: Date.now() }
     lastKey = null
     set({ data, notice: null })
-    void storage.save(data)
+    void persist(data)
   }
 
   const editBlocks = (loc: Loc, parentId: string | undefined, fn: (blocks: Block[]) => Block[]) =>
@@ -492,7 +516,7 @@ export const useStore = create<Store>((set, get) => {
       future.length = 0
       lastKey = null
       set({ data })
-      void storage.save(data)
+      void persist(data)
     },
 
     undo: () => {
@@ -527,7 +551,7 @@ export const useStore = create<Store>((set, get) => {
       lastKey = null
       const data = { ...rolled, updatedAt: Date.now() }
       set({ data })
-      void storage.save(data)
+      void persist(data)
       return true
     },
 
@@ -536,11 +560,12 @@ export const useStore = create<Store>((set, get) => {
     dismissNotice: () => set({ notice: null }),
     view: { name: 'week' },
     focusId: null,
+    focusAt: null,
     selected: [],
 
     setView: (view) => set({ view }),
-    setFocus: (id) => set({ focusId: id }),
-    clearFocus: () => set({ focusId: null }),
+    setFocus: (id, at = null) => set({ focusId: id, focusAt: at }),
+    clearFocus: () => set({ focusId: null, focusAt: null }),
 
     addBlock: (loc, text, type = 'todo', parentId, extra) =>
       editBlocks(loc, parentId, (blocks) => [...blocks, { ...newBlock(type, text), ...extra }]),
@@ -551,12 +576,53 @@ export const useStore = create<Store>((set, get) => {
         const i = blocks.findIndex((b) => b.id === id)
         return [...blocks.slice(0, i + 1), block, ...blocks.slice(i + 1)]
       })
-      set({ focusId: block.id })
+      set({ focusId: block.id, focusAt: null })
+    },
+
+    insertBlocks: (loc, index, blocks, parentId, focus) => {
+      if (!blocks.length) return
+      editBlocks(loc, parentId, (all) => {
+        const i = index === undefined || index < 0 || index > all.length ? all.length : index
+        return [...all.slice(0, i), ...blocks, ...all.slice(i)]
+      })
+      if (focus === false) return
+      const f = focus ?? { id: blocks[blocks.length - 1].id, at: null }
+      set({ focusId: f.id, focusAt: f.at })
+    },
+
+    spliceAfter: (loc, id, patch, blocks, parentId, focus) => {
+      editBlocks(loc, parentId, (all) => {
+        const i = all.findIndex((b) => b.id === id)
+        if (i < 0) return all
+        return [...all.slice(0, i), { ...all[i], ...patch }, ...blocks, ...all.slice(i + 1)]
+      })
+      if (focus === false) return
+      const f = focus ?? (blocks.length ? { id: blocks[blocks.length - 1].id, at: null } : { id, at: null })
+      set({ focusId: f.id, focusAt: f.at })
+    },
+
+    mergeBlocks: (loc, id, parentId) => {
+      const blocks = containerBlocks(get().data, loc, parentId)
+      const i = blocks.findIndex((b) => b.id === id)
+      if (i <= 0) return
+      const prev = blocks[i - 1]
+      const cur = blocks[i]
+      const at = textLength(prev.text)
+      editBlocks(loc, parentId, (all) =>
+        all.flatMap((b) => {
+          if (b.id === id) return []
+          if (b.id !== prev.id) return [b]
+          const children = [...(prev.children ?? []), ...(cur.children ?? [])]
+          return [{ ...prev, text: prev.text + cur.text, ...(children.length ? { children } : {}) }]
+        }),
+      )
+      set({ focusId: prev.id, focusAt: at })
     },
 
     updateBlock: (loc, id, patch, parentId) => {
       // Keystrokes into the same block fold into one undo step; checking off or collapsing stays discrete.
-      const key = patch.text !== undefined ? `text:${id}` : patch.fields !== undefined ? `fields:${id}` : undefined
+      const key =
+        patch.text !== undefined ? `text:${id}` : patch.fields !== undefined ? `fields:${id}` : patch.rows !== undefined ? `rows:${id}` : undefined
       update(
         (d) =>
           withBlocks(

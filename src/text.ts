@@ -4,3 +4,29 @@ export function plainText(html: string): string {
   el.innerHTML = html
   return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
+
+/** Characters of text in a block's HTML, the way a caret counts them. */
+export function textLength(html: string): number {
+  const el = document.createElement('div')
+  el.innerHTML = html
+  return (el.textContent ?? '').length
+}
+
+/** True when the HTML holds nothing to read: empty, whitespace, or a stray line break. */
+export function isBlankHtml(html: string): boolean {
+  if (!html) return true
+  const el = document.createElement('div')
+  el.innerHTML = html
+  return !(el.textContent ?? '').replace(/\u00a0/g, ' ').trim()
+}
+
+/** True for a bare URL pasted on its own ("https://…" or "www.…", no spaces). */
+export const looksLikeUrl = (s: string): boolean => /^(https?:\/\/|www\.)\S+$/i.test(s.trim())
+
+/** Adds https:// when the scheme is missing; refuses anything that isn't web or mail. */
+export function normalizeUrl(raw: string): string | null {
+  const v = raw.trim()
+  if (!v) return null
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(v) ? v : 'https://' + v
+  return /^(https?:|mailto:)/i.test(withScheme) ? withScheme : null
+}

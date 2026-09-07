@@ -1,4 +1,4 @@
-import type { AppData } from './types'
+import type { AppData, Block, List, Week } from './types'
 import { supabase } from './supabase'
 
 /**
@@ -53,9 +53,77 @@ export async function uploadCover(dataUrl: string): Promise<string | null> {
   return url
 }
 
+/** Every block in the document, wherever it lives, passed through `fn` (children included). */
+async function mapBlocks(data: AppData, fn: (b: Block) => Promise<Block>): Promise<{ data: AppData; changed: boolean }> {
+  let changed = false
+  const one = async (b: Block): Promise<Block> => {
+    const next = await fn(b)
+    const children = b.children?.length ? await Promise.all(b.children.map(one)) : b.children
+    if (next !== b || (children && children.some((c, i) => c !== b.children![i]))) {
+      changed = true
+      return { ...next, ...(children ? { children } : {}) }
+    }
+    return b
+  }
+  const many = (blocks: Block[]) => Promise.all(blocks.map(one))
+  const week = async (w: Week): Promise<Week> => {
+    const days = { ...w.days }
+    for (const k of Object.keys(days) as (keyof Week['days'])[]) days[k] = await many(days[k])
+    return { ...w, days }
+  }
+  const list = async (l: List): Promise<List> => ({
+    ...l,
+    items: await many(l.items),
+    ...(l.entries ? { entries: await Promise.all(l.entries.map(async (e) => ({ ...e, blocks: await many(e.blocks) }))) } : {}),
+    ...(l.template ? { template: await many(l.template) } : {}),
+    ...(l.columns ? { columns: await Promise.all(l.columns.map(async (c) => ({ ...c, blocks: await many(c.blocks) }))) } : {}),
+    ...(l.schedule
+      ? { schedule: Object.fromEntries(await Promise.all(Object.entries(l.schedule).map(async ([d, bs]) => [d, await many(bs)]))) }
+      : {}),
+  })
+  const out: AppData = {
+    ...data,
+    week: await week(data.week),
+    archive: await Promise.all(data.archive.map(week)),
+    lists: await Promise.all(data.lists.map(list)),
+  }
+  return { data: changed ? out : data, changed }
+}
+
+/** A copy of the document with embedded photos taken out of its blocks (the caption stays). */
+export function withoutEmbeddedImages(data: AppData): AppData {
+  let out = data
+  // Synchronous walk: the async mapper is for uploads; here nothing waits.
+  const strip = (blocks: Block[]): Block[] =>
+    blocks.map((b) => {
+      const children = b.children?.length ? strip(b.children) : b.children
+      if (!isDataUrl(b.src) && children === b.children) return b
+      const { src, ...rest } = b
+      return { ...rest, ...(isDataUrl(src) ? {} : src ? { src } : {}), ...(children ? { children } : {}) }
+    })
+  const week = (w: Week): Week => ({
+    ...w,
+    days: Object.fromEntries(Object.entries(w.days).map(([k, bs]) => [k, strip(bs)])) as Week['days'],
+  })
+  out = {
+    ...out,
+    week: week(out.week),
+    archive: out.archive.map(week),
+    lists: out.lists.map((l) => ({
+      ...l,
+      items: strip(l.items),
+      ...(l.entries ? { entries: l.entries.map((e) => ({ ...e, blocks: strip(e.blocks) })) } : {}),
+      ...(l.template ? { template: strip(l.template) } : {}),
+      ...(l.columns ? { columns: l.columns.map((c) => ({ ...c, blocks: strip(c.blocks) })) } : {}),
+      ...(l.schedule ? { schedule: Object.fromEntries(Object.entries(l.schedule).map(([d, bs]) => [d, strip(bs)])) } : {}),
+    })),
+  }
+  return out
+}
+
 /**
- * Replace every embedded cover in a document with a hosted one. Resolves to the changed
- * document (freshly stamped), or null when there was nothing to move or no session to move it with.
+ * Replace every embedded cover and page photo in a document with a hosted one. Resolves to the
+ * changed document (freshly stamped), or null when there was nothing to move or no session to move it with.
  */
 export async function migrateCovers(data: AppData): Promise<AppData | null> {
   let changed = false
@@ -78,5 +146,11 @@ export async function migrateCovers(data: AppData): Promise<AppData | null> {
     }
     lists.push(list)
   }
-  return changed ? { ...data, settings, lists, updatedAt: Date.now() } : null
+  const photos = await mapBlocks({ ...data, settings, lists }, async (b) => {
+    if (!isDataUrl(b.src)) return b
+    const url = await uploadCover(b.src)
+    return url ? { ...b, src: url } : b
+  })
+  changed = changed || photos.changed
+  return changed ? { ...photos.data, updatedAt: Date.now() } : null
 }

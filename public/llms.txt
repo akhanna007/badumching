@@ -3,7 +3,7 @@
 A personal weekly planner: a Monday-to-Friday grid plus Weekend and Notes, with pages for an
 Icebox, a kanban Board, a Gratitude Journal, and a Gantt timeline; new pages can also be Social
 media pages (a list of ideas over a week of posts, each tagged with its platforms). Items are
-to-dos, bullets, headings, or text; to-dos can be checked off, moved between days and pages, and edited.
+to-dos, bullets, numbered items, headings, or text; to-dos can be checked off, moved between days and pages, and edited.
 
 In browsers with WebMCP, the page registers these tools on document.modelContext:
 

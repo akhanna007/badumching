@@ -6,6 +6,7 @@ import { JournalBody } from './JournalView'
 import { BoardBody } from './BoardView'
 import { GanttBody, GanttNotes } from './GanttView'
 import { SocialBody } from './SocialView'
+import { DocToolbar } from './DocToolbar'
 
 const KIND_LABEL: Record<PageKind, string> = {
   list: 'Page',
@@ -37,7 +38,7 @@ export function ListView({ listId }: { listId: string }) {
         // Click anywhere empty on the page → start adding an item.
         const target = e.target as HTMLElement
         if (target.closest('.block, button, input, [contenteditable="true"]')) return
-        e.currentTarget.querySelector<HTMLInputElement>('.add-input')?.focus()
+        e.currentTarget.querySelector<HTMLElement>('.add-input, .add-line')?.focus()
       }}
     >
       {!list.coverHidden && (
@@ -111,7 +112,10 @@ export function ListView({ listId }: { listId: string }) {
       ) : kind === 'social' ? (
         <SocialBody list={list} />
       ) : (
-        <TodoSection className="doc-body" blocks={list.items} loc={{ kind: 'list', listId: list.id }} />
+        <>
+          <DocToolbar list={list} />
+          <TodoSection className="doc-body" blocks={list.items} loc={{ kind: 'list', listId: list.id }} doc />
+        </>
       )}
     </div>
   )

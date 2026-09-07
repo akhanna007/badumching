@@ -1,7 +1,7 @@
 import { Fragment, useState, type DragEvent, type ReactNode } from 'react'
 import type { Block } from '../types'
 import { useStore, type BlockRef, type Loc } from '../store'
-import { AddBlock, BlockItem, DRAG_TYPE } from './BlockItem'
+import { AddBlock, AddLine, BlockItem, DocContext, DRAG_TYPE } from './BlockItem'
 import { dayLoad, formatLoad, formatMinutes, totalMinutes } from '../capacity'
 
 /** Where in a container a drop would land: the slot, and the line to draw there, in the container's pixels. */
@@ -97,6 +97,8 @@ interface Props {
   blocks: Block[]
   loc?: Loc // absent → read-only (archive)
   className?: string
+  /** A document, not a checklist: new lines are paragraphs, and the page ends in a line to keep writing on. */
+  doc?: boolean
   /**
    * Show the hours the day holds: meetings plus estimated to-dos. A number is the day's capacity
    * in minutes and draws the bar against it; null shows the total alone (the weekend).
@@ -117,7 +119,7 @@ function ruleBefore(blocks: Block[]): number {
   return first > 0 ? first : -1
 }
 
-export function TodoSection({ title, meta, date, hint, blocks, loc, className, capacity }: Props) {
+export function TodoSection({ title, meta, date, hint, blocks, loc, className, capacity, doc = false }: Props) {
   const { over, slot, dropProps } = useTodoDrop(loc)
   const rule = ruleBefore(blocks)
 
@@ -140,7 +142,7 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
         if (!loc) return
         const target = e.target as HTMLElement
         if (target.closest('.block, button, input, [contenteditable="true"]')) return
-        e.currentTarget.querySelector<HTMLInputElement>('.add-input')?.focus()
+        e.currentTarget.querySelector<HTMLElement>('.add-input, .add-line')?.focus()
       }}
       {...dropProps}
     >
@@ -164,15 +166,22 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
         </header>
       )}
       {hint && blocks.length === 0 && <p className="day-hint">{hint}</p>}
-      <ul className="todos">
-        {blocks.map((b, i) => (
-          <Fragment key={b.id}>
-            {i === rule && <li className="todos-rule" role="separator" aria-label="To-dos" />}
-            <BlockItem block={b} siblings={blocks} loc={loc} />
-          </Fragment>
-        ))}
-      </ul>
-      {loc && <AddBlock loc={loc} />}
+      <DocContext.Provider value={doc}>
+        <ul className="todos">
+          {blocks.map((b, i) => (
+            <Fragment key={b.id}>
+              {i === rule && <li className="todos-rule" role="separator" aria-label="To-dos" />}
+              <BlockItem block={b} siblings={blocks} loc={loc} />
+            </Fragment>
+          ))}
+        </ul>
+        {loc &&
+          (doc ? (
+            <AddLine loc={loc} placeholder={blocks.length ? '' : 'Start writing, or type / for a list, heading or to-do'} />
+          ) : (
+            <AddBlock loc={loc} />
+          ))}
+      </DocContext.Provider>
       <DropLine slot={slot} />
     </section>
   )

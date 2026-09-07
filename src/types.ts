@@ -1,9 +1,12 @@
-export type BlockType = 'todo' | 'bullet' | 'toggle' | 'h1' | 'h2' | 'text'
+export type BlockType = 'todo' | 'bullet' | 'number' | 'toggle' | 'h1' | 'h2' | 'text' | 'image' | 'table'
+
+/** Where a line's text sits; absent → left. */
+export type Align = 'center' | 'right'
 
 export interface Block {
   id: string
   type: BlockType
-  /** Inline HTML from the editor (bold/italic/strike/color spans). */
+  /** Inline HTML from the editor (bold/italic/strike/underline/code/link/color). */
   text: string
   /** To-dos only. */
   done?: boolean
@@ -23,6 +26,13 @@ export interface Block {
   routineId?: string
   /** How long this will take, in minutes: an estimate on a to-do, or a meeting's length from the calendar. */
   minutes?: number
+  /** Images: the picture, a data URL until sync hosts it or a web URL; `text` is the caption. */
+  src?: string
+  /** Tables: cell HTML, row by row. */
+  rows?: string[][]
+  /** Tables: the first row is a header. */
+  header?: boolean
+  align?: Align
 }
 
 /**

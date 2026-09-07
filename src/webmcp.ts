@@ -52,6 +52,7 @@ const DAY_BY_NAME: Record<string, DayKey> = {
 const BLOCK_TYPE: Record<string, BlockType> = {
   todo: 'todo', 'to-do': 'todo', task: 'todo',
   bullet: 'bullet',
+  number: 'number', numbered: 'number', ol: 'number',
   heading: 'h2', h2: 'h2',
   title: 'h1', h1: 'h1',
   text: 'text', paragraph: 'text',
@@ -241,7 +242,8 @@ function findTask(query: string, page?: string) {
 
 function describe(b: Block): string {
   const t = plain(b.text) || '(empty)'
-  const mark = b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'h1' || b.type === 'h2' ? '#' : '–'
+  const mark =
+    b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'number' ? '1.' : b.type === 'h1' || b.type === 'h2' ? '#' : b.type === 'image' ? '[image]' : b.type === 'table' ? '[table]' : '–'
   const { minutes, assumed } = blockMinutes(b)
   return `${mark} ${t}${minutes ? ` (${assumed ? '~' : ''}${formatMinutes(minutes)})` : ''}`
 }
@@ -392,13 +394,13 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'add_item',
     description:
-      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a heading, or plain text. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry.',
+      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a numbered item, a heading, or plain text. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The item, as the user phrased it.' },
         where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name.' },
-        type: { type: 'string', enum: ['todo', 'bullet', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
+        type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
         column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
         date: { type: 'string', description: 'Journal pages only: which entry, as YYYY-MM-DD. Defaults to today; created if missing.' },
         estimate: { type: 'string', description: 'How long a to-do will take, such as 30m, 2h, or 1h30. Counts toward the day\'s hours.' },
@@ -409,7 +411,7 @@ export const TOOL_SPECS: ToolSpec[] = [
       const t = str(text).trim()
       if (!t) throw new ToolError('Give the item some text.')
       const kind = BLOCK_TYPE[str(type).trim().toLowerCase() || 'todo']
-      if (!kind) throw new ToolError('type must be one of todo, bullet, heading, text.')
+      if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text.')
       const place = resolvePlace(str(where), str(column) || undefined, str(date) || undefined)
       if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
       const est = str(estimate).trim()
@@ -451,7 +453,7 @@ export const TOOL_SPECS: ToolSpec[] = [
         item: { type: 'string', description: 'The item to change, by text or id.' },
         where: { type: 'string', description: 'Day or page to look in. Optional.' },
         text: { type: 'string', description: 'New text for the item.' },
-        type: { type: 'string', enum: ['todo', 'bullet', 'heading', 'text'], description: 'New kind of item.' },
+        type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'New kind of item.' },
         estimate: { type: 'string', description: 'How long it will take, such as 30m, 2h, or 1h30; "none" clears it.' },
       },
       required: ['item'],
@@ -481,7 +483,7 @@ export const TOOL_SPECS: ToolSpec[] = [
       }
       if (newType) {
         const kind = BLOCK_TYPE[newType]
-        if (!kind) throw new ToolError('type must be one of todo, bullet, heading, text.')
+        if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text.')
         store.convertBlock(f.ref.loc, f.ref.id, kind, f.ref.parentId)
         changes.push(`it is now a ${newType}`)
       }

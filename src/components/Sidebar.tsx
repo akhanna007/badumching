@@ -390,7 +390,7 @@ function FolderRow({ folder, pages }: { folder: Folder; pages: List[] }) {
 type PanelKind = PageKind | 'folder'
 
 const PANEL_KINDS: { id: PanelKind; icon: IconName; label: string; desc: string }[] = [
-  { id: 'doc', icon: 'doc', label: 'Page', desc: 'Freeform blocks & to-dos' },
+  { id: 'doc', icon: 'doc', label: 'Page', desc: 'Write freely: text, lists & to-dos' },
   { id: 'journal', icon: 'journal', label: 'Journal', desc: 'Dated entries from a template' },
   { id: 'board', icon: 'board', label: 'Board', desc: 'Kanban columns & cards' },
   { id: 'gantt', icon: 'gantt', label: 'Gantt', desc: 'Tasks on a timeline' },

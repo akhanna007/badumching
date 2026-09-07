@@ -1,15 +1,89 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { Block, BlockType } from '../types'
-import { useStore, type Loc } from '../store'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
+import type { Align, Block, BlockType } from '../types'
+import { newBlock, useStore, type Loc } from '../store'
+import { fileToDataUrl, imageFiles } from '../images'
+import { TableBlock } from './TableBlock'
 import { carryCount } from '../week'
 import { formatMinutes, stripDuration } from '../capacity'
-import { looksLikeUrl, normalizeUrl } from './FormatToolbar'
+import { isBlankHtml, looksLikeUrl, normalizeUrl, textLength } from '../text'
+import { parseClipboard, type Pasted } from '../paste'
+import { caretAtEnd, caretAtStart, moveCaretVertically, placeCaret, splitAtCaret } from '../caret'
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
+
+/**
+ * True inside a page that reads as a document: new lines are paragraphs, Enter on an empty list
+ * item leaves the list, Backspace at the start of a line joins it to the one above.
+ */
+export const DocContext = createContext(false)
+
+const LIST_TYPES: BlockType[] = ['todo', 'bullet', 'number']
+const isListType = (t: BlockType) => LIST_TYPES.includes(t)
+
+/** A block ready for the store, from a parsed paste. */
+export function toBlock(p: Pasted): Block {
+  const b = newBlock(p.type, p.text)
+  if (p.type === 'todo') b.done = !!p.done
+  if (p.src) b.src = p.src
+  if (p.rows) b.rows = p.rows
+  if (p.header) b.header = true
+  if (p.children?.length) b.children = p.children.map(toBlock)
+  return b
+}
+
+/** Image blocks for pictures pasted or dropped as files, shrunk to fit. */
+export async function imageBlocks(files: File[]): Promise<Block[]> {
+  return Promise.all(files.map(async (f) => ({ ...newBlock('image'), src: await fileToDataUrl(f) })))
+}
+
+/** What a new line after this one should be: lists continue, everything else goes back to text. */
+const nextTypeAfter = (type: BlockType): BlockType =>
+  type === 'h1' || type === 'h2' || type === 'image' || type === 'table' ? 'text' : type
+
+/** ⌘⌥0/1/2 for text and headings, ⌘⇧7/8/9 for numbered, bulleted and to-do lists (as in Docs). */
+function shortcutType(e: KeyboardEvent<HTMLElement>): BlockType | null {
+  if (!(e.metaKey || e.ctrlKey)) return null
+  if (e.altKey && !e.shiftKey) {
+    if (e.code === 'Digit0') return 'text'
+    if (e.code === 'Digit1') return 'h1'
+    if (e.code === 'Digit2') return 'h2'
+  }
+  if (e.shiftKey && !e.altKey) {
+    if (e.code === 'Digit7') return 'number'
+    if (e.code === 'Digit8') return 'bullet'
+    if (e.code === 'Digit9') return 'todo'
+  }
+  return null
+}
+
+/** ⌘⇧L / ⌘⇧E / ⌘⇧R set the alignment (as in Docs); null when the key is something else. */
+function shortcutAlign(e: KeyboardEvent<HTMLElement>): { align: Align | undefined } | null {
+  if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return null
+  if (e.code === 'KeyL') return { align: undefined }
+  if (e.code === 'KeyE') return { align: 'center' }
+  if (e.code === 'KeyR') return { align: 'right' }
+  return null
+}
+
+/** Plain paragraphs pasted into a list item take the list's kind, as they would in a document. */
+export function adoptType(pasted: Pasted[], host: BlockType): Pasted[] {
+  if (!isListType(host)) return pasted
+  return pasted.map((p) => (p.type === 'text' ? { ...p, type: host } : p))
+}
 
 export const TYPE_OPTIONS: { type: BlockType; label: string; keywords: string }[] = [
   { type: 'todo', label: 'To-do', keywords: 'todo task check' },
   { type: 'bullet', label: 'Bulleted list', keywords: 'bullet list ul' },
+  { type: 'number', label: 'Numbered list', keywords: 'number numbered ordered list ol 1.' },
   { type: 'toggle', label: 'Toggle list', keywords: 'toggle collapse dropdown' },
   { type: 'h1', label: 'Heading 1', keywords: 'h1 heading title big' },
   { type: 'h2', label: 'Heading 2', keywords: 'h2 heading subtitle' },
@@ -20,20 +94,13 @@ export const TYPE_OPTIONS: { type: BlockType; label: string; keywords: string }[
 const MD_SHORTCUTS: [RegExp, BlockType][] = [
   [/^##$/, 'h2'],
   [/^#$/, 'h1'],
-  [/^-$/, 'bullet'],
+  [/^[-*]$/, 'bullet'],
+  [/^1[.)]$/, 'number'],
   [/^\[ ?\]$/, 'todo'],
   [/^>$/, 'toggle'],
 ]
 
-function focusEnd(el: HTMLElement) {
-  el.focus()
-  const range = document.createRange()
-  range.selectNodeContents(el)
-  range.collapse(false)
-  const sel = window.getSelection()
-  sel?.removeAllRanges()
-  sel?.addRange(range)
-}
+const focusEnd = (el: HTMLElement) => placeCaret(el, 'end')
 
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -56,7 +123,8 @@ function openLinkOnClick(e: React.MouseEvent<HTMLElement>) {
 function parseQuickAdd(raw: string, fallback: BlockType): { type: BlockType; text: string } {
   if (raw.startsWith('## ')) return { type: 'h2', text: raw.slice(3) }
   if (raw.startsWith('# ')) return { type: 'h1', text: raw.slice(2) }
-  if (raw.startsWith('- ')) return { type: 'bullet', text: raw.slice(2) }
+  if (raw.startsWith('- ') || raw.startsWith('* ')) return { type: 'bullet', text: raw.slice(2) }
+  if (/^1[.)] /.test(raw)) return { type: 'number', text: raw.slice(3) }
   if (raw.startsWith('> ')) return { type: 'toggle', text: raw.slice(2) }
   if (raw.startsWith('[] ') || raw.startsWith('[ ] ')) {
     return { type: 'todo', text: raw.slice(raw.indexOf(']') + 2) }
@@ -74,6 +142,7 @@ interface AddBlockProps {
 
 export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+ Add' }: AddBlockProps) {
   const addBlock = useStore((s) => s.addBlock)
+  const insertBlocks = useStore((s) => s.insertBlocks)
   const [text, setText] = useState('')
 
   return (
@@ -90,6 +159,86 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
           addBlock(loc, esc(timed.text), parsed.type, parentId, timed.minutes ? { minutes: timed.minutes } : undefined)
           setText('')
         }
+        if (e.key === 'ArrowUp' && e.currentTarget.selectionStart === 0) {
+          if (moveCaretVertically(e.currentTarget, 'up')) e.preventDefault()
+        }
+      }}
+      onPaste={(e) => {
+        const files = imageFiles(e.clipboardData)
+        if (files.length) {
+          e.preventDefault()
+          void imageBlocks(files).then((blocks) => insertBlocks(loc, undefined, blocks, parentId, false))
+          return
+        }
+        // Several lines, a formatted line, a picture or a table become items straight away; one plain
+        // line is typed into the field as usual.
+        const pasted = parseClipboard(e.clipboardData)
+        const [first] = pasted
+        if (!first) return
+        const plainLine =
+          pasted.length === 1 && !first.children?.length && first.type !== 'image' && first.type !== 'table' && !/<[a-z]/i.test(first.text)
+        if (plainLine) return
+        e.preventDefault()
+        const blocks = adoptType(pasted, defaultType).map(toBlock)
+        if (text.trim()) blocks.unshift(newBlock(defaultType, esc(text.trim())))
+        insertBlocks(loc, undefined, blocks, parentId, false)
+        setText('')
+      }}
+    />
+  )
+}
+
+/**
+ * The line under a page's last block, where a document keeps going: whatever is typed or pasted
+ * into it becomes real blocks, and the caret carries on in them.
+ */
+export function AddLine({ loc, parentId, placeholder = '' }: { loc: Loc; parentId?: string; placeholder?: string }) {
+  const insertBlocks = useStore((s) => s.insertBlocks)
+  const ref = useRef<HTMLDivElement>(null)
+
+  const handOff = (blocks: Block[]) => {
+    const el = ref.current!
+    el.innerHTML = ''
+    insertBlocks(loc, undefined, blocks, parentId)
+  }
+
+  return (
+    <div
+      ref={ref}
+      className={'add-line' + (placeholder ? ' first' : '')}
+      contentEditable
+      suppressContentEditableWarning
+      data-placeholder={placeholder}
+      onInput={(e) => {
+        if ((e.nativeEvent as InputEvent).isComposing) return
+        const html = ref.current!.innerHTML
+        if (isBlankHtml(html)) {
+          if (html) ref.current!.innerHTML = ''
+          return
+        }
+        handOff([newBlock('text', html)])
+      }}
+      onCompositionEnd={() => {
+        const html = ref.current!.innerHTML
+        if (!isBlankHtml(html)) handOff([newBlock('text', html)])
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault()
+          handOff([newBlock('text')])
+        } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+          if (moveCaretVertically(e.currentTarget, 'up')) e.preventDefault()
+        }
+      }}
+      onPaste={(e) => {
+        e.preventDefault()
+        const files = imageFiles(e.clipboardData)
+        if (files.length) return void imageBlocks(files).then(handOff)
+        const text = e.clipboardData.getData('text/plain')
+        const url = looksLikeUrl(text) ? normalizeUrl(text) : null
+        if (url) return handOff([newBlock('text', `<a href="${escAttr(url)}">${esc(text.trim())}</a>`)])
+        const pasted = parseClipboard(e.clipboardData)
+        if (pasted.length) handOff(pasted.map(toBlock))
       }}
     />
   )
@@ -113,6 +262,9 @@ interface Props {
 
 export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren, grabAnywhere }: Props) {
   const insertAfter = useStore((s) => s.insertAfter)
+  const insertBlocks = useStore((s) => s.insertBlocks)
+  const spliceAfter = useStore((s) => s.spliceAfter)
+  const mergeBlocks = useStore((s) => s.mergeBlocks)
   const updateBlock = useStore((s) => s.updateBlock)
   const indentBlock = useStore((s) => s.indentBlock)
   const outdentBlock = useStore((s) => s.outdentBlock)
@@ -122,6 +274,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const setRepeat = useStore((s) => s.setRepeat)
   const shiftBlock = useStore((s) => s.shiftBlock)
   const focusId = useStore((s) => s.focusId)
+  const focusAt = useStore((s) => s.focusAt)
   const setFocus = useStore((s) => s.setFocus)
   const clearFocus = useStore((s) => s.clearFocus)
   const selected = useStore((s) => s.selected)
@@ -134,6 +287,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const [menuIndex, setMenuIndex] = useState(0)
   const [typeMenu, setTypeMenu] = useState(false)
   const editorRef = useRef<HTMLDivElement>(null)
+  const doc = useContext(DocContext)
 
   const readOnly = !loc
   const isSelected = selected.some((r) => r.id === block.id)
@@ -162,10 +316,20 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
 
   useEffect(() => {
     if (focusId === block.id && editorRef.current) {
-      focusEnd(editorRef.current)
+      const el = editorRef.current
+      // A caret request follows a change made on the block's behalf (a merge, a paste), so the text
+      // is brought up to date first even while the block is the one being typed in.
+      if (el.innerHTML !== block.text) el.innerHTML = block.text
+      placeCaret(el, focusAt ?? 'end')
       clearFocus()
+      // A "/" typed on the page's trailing line arrives here as this block's text: open the menu for it.
+      const plain = el.textContent ?? ''
+      if (plain.startsWith('/')) {
+        setMenuQuery(plain.slice(1).trim().toLowerCase())
+        setMenuIndex(0)
+      }
     }
-  }, [focusId, block.id, clearFocus])
+  }, [focusId, focusAt, block.id, block.text, clearFocus])
 
   const menuOptions =
     menuQuery === null
@@ -212,7 +376,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!loc) return
-    const plain = editorRef.current!.textContent ?? ''
+    const el = editorRef.current!
+    const plain = el.textContent ?? ''
 
     if (menuQuery !== null && menuOptions.length > 0) {
       if (e.key === 'ArrowDown') {
@@ -253,6 +418,25 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       return
     }
 
+    // Plain ↑ / ↓ on the first or last line step into the line above or below.
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+      if (moveCaretVertically(el, e.key === 'ArrowUp' ? 'up' : 'down')) e.preventDefault()
+      return
+    }
+
+    const shortcut = shortcutType(e)
+    if (shortcut) {
+      e.preventDefault()
+      convertBlock(loc, block.id, shortcut === block.type ? 'text' : shortcut, parentId)
+      return
+    }
+    const aligned = shortcutAlign(e)
+    if (aligned) {
+      e.preventDefault()
+      updateBlock(loc, block.id, { align: aligned.align }, parentId)
+      return
+    }
+
     if (e.key === 'Tab') {
       e.preventDefault()
       if (e.shiftKey) {
@@ -267,24 +451,175 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       return
     }
 
+    const index = siblings.findIndex((b) => b.id === block.id)
+
     // ⌘↩ / Ctrl+Enter is left for the page (a social page opens the idea with it).
     if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
-      const nextType: BlockType = block.type === 'h1' || block.type === 'h2' ? 'text' : block.type
-      insertAfter(loc, block.id, nextType, parentId)
+      // In a document, Enter on an empty list item steps out of the list: up a level, then to text.
+      if (doc && plain === '' && isListType(block.type)) {
+        if (parentId) {
+          outdentBlock(loc, block.id, parentId)
+          setFocus(block.id)
+        } else {
+          convertBlock(loc, block.id, 'text', parentId)
+        }
+        return
+      }
+      const nextType = nextTypeAfter(block.type)
+      if (plain !== '' && caretAtStart(el)) {
+        // At the very start: a new empty line opens above, and this one stays put with the caret.
+        insertBlocks(loc, index, [newBlock(nextType)], parentId, false)
+        return
+      }
+      const { before, after } = splitAtCaret(el)
+      if (isBlankHtml(after)) {
+        insertAfter(loc, block.id, nextType, parentId)
+        return
+      }
+      // Mid-line: the text after the caret goes down to a new line of the same kind (a caption's to text).
+      const tail = newBlock(block.type === 'image' ? 'text' : block.type, after)
+      el.innerHTML = before
+      spliceAfter(loc, block.id, { text: before }, [tail], parentId, { id: tail.id, at: 0 })
       return
     }
 
-    if (e.key === 'Backspace' && plain === '') {
+    if (e.key === 'Backspace' && !e.metaKey && !e.altKey && !e.ctrlKey) {
+      if (plain === '') {
+        // Empty: the line goes, and the caret lands at the end of the one above.
+        const prev = siblings[index - 1]
+        if (!prev && !parentId) {
+          // The first line of a page is not deleted, only turned back into text.
+          if (block.type !== 'text' && block.type !== 'h1' && block.type !== 'h2') {
+            e.preventDefault()
+            convertBlock(loc, block.id, 'text', parentId)
+          }
+          return
+        }
+        e.preventDefault()
+        if (!prev && parentId) {
+          outdentBlock(loc, block.id, parentId)
+          setFocus(block.id)
+          return
+        }
+        deleteBlock(loc, block.id, parentId)
+        if (prev) setFocus(prev.id)
+        return
+      }
+      if (!doc || !caretAtStart(el)) return
+      // At the start of a line in a document: a list item becomes text first, then text joins the line above.
       e.preventDefault()
-      const i = siblings.findIndex((b) => b.id === block.id)
-      deleteBlock(loc, block.id, parentId)
-      const prev = siblings[i - 1]
-      if (prev) setFocus(prev.id)
+      if (block.type !== 'text') {
+        convertBlock(loc, block.id, 'text', parentId)
+        setFocus(block.id, 0)
+      } else if (index > 0) {
+        mergeBlocks(loc, block.id, parentId)
+      } else if (parentId) {
+        outdentBlock(loc, block.id, parentId)
+        setFocus(block.id, 0)
+      }
+      return
+    }
+
+    // Forward delete at the end of a line pulls the next line up onto it.
+    if (e.key === 'Delete' && doc && !e.metaKey && !e.altKey && !e.ctrlKey && caretAtEnd(el)) {
+      const next = siblings[index + 1]
+      if (!next || next.children?.length) return
+      e.preventDefault()
+      mergeBlocks(loc, next.id, parentId)
     }
   }
 
+  /**
+   * Paste: one flat block goes in at the caret, keeping the line as it is (an empty line takes the
+   * pasted block's kind). Several blocks: the first joins this line at the caret, the rest follow as
+   * lines of their own, and whatever sat after the caret ends up at the end of the last one.
+   */
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (!loc) return
+    e.preventDefault()
+    const el = editorRef.current!
+    const files = imageFiles(e.clipboardData)
+    if (files.length) {
+      // Pictures land under this line; an empty line becomes the first of them.
+      void imageBlocks(files).then((blocks) => {
+        const empty = (el.textContent ?? '').trim() === '' && block.type === 'text'
+        if (empty) {
+          const [first, ...rest] = blocks
+          spliceAfter(loc, block.id, { type: 'image', src: first.src }, rest, parentId)
+        } else {
+          spliceAfter(loc, block.id, {}, blocks, parentId)
+        }
+      })
+      return
+    }
+    const text = e.clipboardData.getData('text/plain')
+    const url = looksLikeUrl(text) ? normalizeUrl(text) : null
+    if (url) {
+      // A pasted URL links the selected text, or drops in as a link of its own.
+      const sel = window.getSelection()
+      if (sel && !sel.isCollapsed) document.execCommand('createLink', false, url)
+      else document.execCommand('insertHTML', false, `<a href="${escAttr(url)}">${esc(text.trim())}</a>`)
+      return
+    }
+    const pasted = adoptType(parseClipboard(e.clipboardData), block.type)
+    if (!pasted.length) return
+    const [first, ...rest] = pasted
+    const empty = (el.textContent ?? '').trim() === ''
+
+    if (pasted.length === 1 && !first.children?.length) {
+      if (empty && first.type !== block.type) {
+        el.innerHTML = first.text
+        const { id: _id, ...patch } = toBlock(first)
+        spliceAfter(loc, block.id, patch, [], parentId)
+      } else {
+        document.execCommand('insertHTML', false, first.text)
+      }
+      return
+    }
+
+    const { before, after } = splitAtCaret(el)
+    const tail = rest.map(toBlock)
+    let focus: { id: string; at: number | null } | undefined
+    if (!isBlankHtml(after)) {
+      const last = tail[tail.length - 1]
+      if (last) {
+        focus = { id: last.id, at: textLength(last.text) }
+        last.text += after
+      } else {
+        tail.push(newBlock(block.type, after))
+        focus = { id: tail[0].id, at: 0 }
+      }
+    }
+    const head = (isBlankHtml(before) ? '' : before) + first.text
+    const patch: Partial<Block> = { text: head }
+    if (empty && first.type !== block.type) {
+      patch.type = first.type
+      patch.done = first.type === 'todo' ? !!first.done : undefined
+      if (first.src) patch.src = first.src
+      if (first.rows) patch.rows = first.rows
+      if (first.header) patch.header = true
+    }
+    if (first.children?.length) patch.children = [...(block.children ?? []), ...first.children.map(toBlock)]
+    el.innerHTML = head
+    spliceAfter(loc, block.id, patch, tail, parentId, focus ?? (tail.length ? undefined : { id: block.id, at: null }))
+  }
+
   const children = block.children ?? []
+  const alignClass = block.align ? ' align-' + block.align : ''
+  const editor = (
+    <div
+      ref={editorRef}
+      className={'block-text ' + block.type + (block.type === 'image' ? ' caption' : '') + alignClass}
+      contentEditable={!readOnly}
+      suppressContentEditableWarning
+      onInput={onInput}
+      onKeyDown={onKeyDown}
+      onBlur={() => setMenuQuery(null)}
+      onClick={openLinkOnClick}
+      onPaste={onPaste}
+    />
+  )
 
   return (
     <li
@@ -372,6 +707,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
           </button>
         )}
         {block.type === 'bullet' && <span className="marker">•</span>}
+        {block.type === 'number' && <span className="marker num" aria-hidden="true" />}
         {block.type === 'toggle' && (
           <button
             className={'toggle-caret' + (block.collapsed ? '' : ' open')}
@@ -383,29 +719,29 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
             </svg>
           </button>
         )}
-        <div
-          ref={editorRef}
-          className={'block-text ' + block.type}
-          contentEditable={!readOnly}
-          suppressContentEditableWarning
-          onInput={onInput}
-          onKeyDown={onKeyDown}
-          onBlur={() => setMenuQuery(null)}
-          onClick={openLinkOnClick}
-          onPaste={(e) => {
-            e.preventDefault()
-            const text = e.clipboardData.getData('text/plain')
-            const url = looksLikeUrl(text) ? normalizeUrl(text) : null
-            if (url) {
-              // A pasted URL links the selected text, or drops in as a link of its own.
-              const sel = window.getSelection()
-              if (sel && !sel.isCollapsed) document.execCommand('createLink', false, url)
-              else document.execCommand('insertHTML', false, `<a href="${escAttr(url)}">${esc(text.trim())}</a>`)
-              return
-            }
-            document.execCommand('insertText', false, text)
-          }}
-        />
+        {block.type === 'table' ? (
+          <TableBlock block={block} loc={loc} parentId={parentId} />
+        ) : block.type === 'image' ? (
+          <div className={'image-body' + alignClass}>
+            {block.src && (
+              <img
+                className="doc-image"
+                src={block.src}
+                alt=""
+                draggable={false}
+                onMouseDown={(e) => {
+                  // A click on the picture puts the caret in its caption.
+                  if (e.shiftKey || e.metaKey || e.ctrlKey) return
+                  e.preventDefault()
+                  if (editorRef.current) placeCaret(editorRef.current, 'end')
+                }}
+              />
+            )}
+            {editor}
+          </div>
+        ) : (
+          editor
+        )}
         {block.carried && (
           <span className="carried" title={carriedTitle} aria-label={carriedTitle}>
             <span aria-hidden="true">↺</span>
@@ -506,7 +842,12 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
               <BlockItem key={c.id} block={c} siblings={children} loc={loc} parentId={block.id} />
             ))}
           </ul>
-          {loc && block.type === 'toggle' && <AddBlock loc={loc} parentId={block.id} />}
+          {loc && block.type === 'toggle' &&
+            (doc ? (
+              <AddLine loc={loc} parentId={block.id} placeholder={children.length ? '' : 'Empty toggle'} />
+            ) : (
+              <AddBlock loc={loc} parentId={block.id} />
+            ))}
         </div>
       )}
     </li>
