@@ -663,7 +663,7 @@ export function Sidebar() {
       >
       <div className="sidebar-menu-inner">
       <nav className="nav">
-        <NavItem view={{ name: 'week' }}>
+        <NavItem view={{ name: 'week' }} dropLoc={{ kind: 'day', day: 'notes' }}>
           <Icon name="week" />
           <span className="nav-text">This Week</span>
         </NavItem>

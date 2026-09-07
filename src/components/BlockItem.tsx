@@ -8,8 +8,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import type { Align, Block, BlockType } from '../types'
-import { newBlock, useStore, type Loc } from '../store'
+import { WEEKDAYS, type Align, type Block, type BlockType, type DayKey } from '../types'
+import { newBlock, sameLoc, useStore, type Loc } from '../store'
 import { fileToDataUrl, imageFiles } from '../images'
 import { TableBlock } from './TableBlock'
 import { carryCount } from '../week'
@@ -250,6 +250,34 @@ export function AddLine({ loc, parentId, placeholder = '' }: { loc: Loc; parentI
 /** Lengths the handle menu offers for a to-do; picking the current one clears it. */
 const TAKES = [15, 30, 60, 120, 240]
 
+/** The week's days as short chips for the handle menu; the weekend is one. */
+const DAY_CHIPS: { day: DayKey; label: string }[] = [
+  ...WEEKDAYS.map((w) => ({ day: w.key, label: w.label.slice(0, 3) })),
+  { day: 'weekend', label: 'Wknd' },
+]
+
+/**
+ * Where a block can be sent from the handle menu: the week (its Notes section, the parking spot
+ * for anything not yet on a day) and every page that holds items, except where the block already is.
+ */
+function destinations(from: Loc): { label: string; loc: Loc }[] {
+  const out: { label: string; loc: Loc }[] = []
+  const notes: Loc = { kind: 'day', day: 'notes' }
+  if (!sameLoc(from, notes)) out.push({ label: 'This Week', loc: notes })
+  for (const l of useStore.getState().data.lists) {
+    if (l.kind === 'journal' || l.kind === 'gantt' || l.kind === 'social') continue
+    if ('listId' in from && from.listId === l.id) continue
+    const loc: Loc | null =
+      l.kind === 'board'
+        ? l.columns?.[0]
+          ? { kind: 'column', listId: l.id, columnId: l.columns[0].id }
+          : null
+        : { kind: 'list', listId: l.id }
+    if (loc) out.push({ label: l.name, loc })
+  }
+  return out
+}
+
 interface Props {
   block: Block
   siblings: Block[]
@@ -286,6 +314,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const setSelection = useStore((s) => s.setSelection)
   const setDoneMany = useStore((s) => s.setDoneMany)
   const clearSelection = useStore((s) => s.clearSelection)
+  const moveMany = useStore((s) => s.moveMany)
+  const notify = useStore((s) => s.notify)
   const [draggable, setDraggable] = useState(false)
   const [menuQuery, setMenuQuery] = useState<string | null>(null)
   const [menuIndex, setMenuIndex] = useState(0)
@@ -351,6 +381,16 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     convertBlock(loc, block.id, type, parentId)
     setMenuQuery(null)
     focusEnd(el)
+  }
+
+  // From the handle's Move to menu: this block, or the whole selection it is part of.
+  const moveTo = (to: Loc, label: string) => {
+    if (!loc) return
+    const refs = isSelected && selected.length > 1 ? selected : [{ id: block.id, loc, parentId }]
+    moveMany(refs, to)
+    clearSelection()
+    setTypeMenu(false)
+    notify(refs.length === 1 ? `Moved to ${label}` : `Moved ${refs.length} items to ${label}`)
   }
 
   // From the handle's Turn into menu: keep text; apply to the whole selection.
@@ -801,6 +841,19 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
                 {o.label}
               </button>
             ))}
+            <div className="menu-label">Move to</div>
+            {destinations(loc!).map((d) => (
+              <button key={d.label + JSON.stringify(d.loc)} onClick={() => moveTo(d.loc, d.label)}>
+                {d.label}
+              </button>
+            ))}
+            <div className="menu-row menu-days">
+              {DAY_CHIPS.filter((c) => !(loc!.kind === 'day' && loc!.day === c.day)).map((c) => (
+                <button key={c.day} onClick={() => moveTo({ kind: 'day', day: c.day }, c.label === 'Wknd' ? 'the weekend' : c.label)}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
             {block.type === 'todo' && !(isSelected && selected.length > 1) && (
               <>
                 <div className="menu-label">Takes</div>

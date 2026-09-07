@@ -357,7 +357,7 @@ function convertIn(blocks: Block[], id: string, type: BlockType): Block[] {
   })
 }
 
-function sameLoc(a: Loc, b: Loc): boolean {
+export function sameLoc(a: Loc, b: Loc): boolean {
   if (a.kind !== b.kind) return false
   if (a.kind === 'day') return a.day === (b as { day: DayKey }).day
   if (a.kind === 'entry') {
@@ -427,6 +427,10 @@ interface Store {
   moveBlock(from: Loc, id: string, to: Loc, index?: number): void
   /** Tab: nest the block under its previous sibling. */
   indentBlock(loc: Loc, id: string, parentId?: string): void
+  /** Tab on a selection: nest the selected blocks under the block above the first of them; the selection follows. */
+  indentMany(refs: BlockRef[]): void
+  /** Shift+Tab on a selection: lift the selected blocks out to sit after their parent; the selection follows. */
+  outdentMany(refs: BlockRef[]): void
   /** Shift+Tab: move the block out to sit after its parent. */
   outdentBlock(loc: Loc, id: string, parentId: string): void
   /** Create a page and switch to it; returns the new page's id. */
@@ -863,6 +867,57 @@ export const useStore = create<Store>((set, get) => {
           ...blocks.slice(i + 1),
         ]
       }),
+
+    indentMany: (refs) => {
+      const nowUnder = new Map<string, string>()
+      update((d) =>
+        editRefs(d, refs, (blocks, ids) => {
+          const first = blocks.findIndex((b) => ids.has(b.id))
+          if (first <= 0) return blocks
+          const parent = blocks[first - 1]
+          const picked = blocks.filter((b) => ids.has(b.id))
+          for (const b of picked) nowUnder.set(b.id, parent.id)
+          return [
+            ...blocks.slice(0, first - 1),
+            // Expand the new parent so the nested blocks stay visible.
+            { ...parent, collapsed: undefined, children: [...(parent.children ?? []), ...picked] },
+            ...blocks.slice(first).filter((b) => !ids.has(b.id)),
+          ]
+        }),
+      )
+      if (nowUnder.size) {
+        set((s) => ({ selected: s.selected.map((r) => (nowUnder.has(r.id) ? { ...r, parentId: nowUnder.get(r.id) } : r)) }))
+      }
+    },
+
+    outdentMany: (refs) => {
+      const nowUnder = new Map<string, string | undefined>()
+      update((d) => {
+        const lift = (blocks: Block[], parentId: string, ids: Set<string>, above: string | undefined): Block[] =>
+          blocks.flatMap((b) => {
+            if (b.id === parentId) {
+              const kids = b.children ?? []
+              const picked = kids.filter((c) => ids.has(c.id))
+              for (const c of picked) nowUnder.set(c.id, above)
+              return [{ ...b, children: kids.filter((c) => !ids.has(c.id)) }, ...picked]
+            }
+            if (b.children?.length) return [{ ...b, children: lift(b.children, parentId, ids, b.id) }]
+            return [b]
+          })
+        const done = new Set<string>()
+        return refs.reduce((acc, ref) => {
+          if (!ref.parentId) return acc
+          const key = JSON.stringify([ref.loc, ref.parentId])
+          if (done.has(key)) return acc
+          done.add(key)
+          const ids = new Set(refs.filter((r) => JSON.stringify([r.loc, r.parentId]) === key).map((r) => r.id))
+          return withBlocks(acc, ref.loc, lift(getBlocks(acc, ref.loc), ref.parentId, ids, undefined))
+        }, d)
+      })
+      if (nowUnder.size) {
+        set((s) => ({ selected: s.selected.map((r) => (nowUnder.has(r.id) ? { ...r, parentId: nowUnder.get(r.id) } : r)) }))
+      }
+    },
 
     outdentBlock: (loc, id, parentId) =>
       update((d) => {

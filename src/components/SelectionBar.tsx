@@ -29,14 +29,16 @@ export function SelectionBar() {
   const clearSelection = useStore((s) => s.clearSelection)
   const selectRange = useStore((s) => s.selectRange)
   const setSelection = useStore((s) => s.setSelection)
+  const indentMany = useStore((s) => s.indentMany)
+  const outdentMany = useStore((s) => s.outdentMany)
   const [menu, setMenu] = useState<'move' | 'type' | null>(null)
 
   useEffect(() => {
     if (!selected.length) setMenu(null)
   }, [selected.length])
 
-  // Delete or Backspace removes the selection, and ⇧↓ / ⇧↑ grow or shrink it a line at a time,
-  // as long as nothing is being typed into.
+  // Delete or Backspace removes the selection, Tab and ⇧Tab nest it and lift it out, and ⇧↓ / ⇧↑
+  // grow or shrink it a line at a time, as long as nothing is being typed into.
   useEffect(() => {
     if (!selected.length) return
     const onKey = (e: KeyboardEvent) => {
@@ -45,6 +47,12 @@ export function SelectionBar() {
         e.preventDefault()
         deleteMany(selected)
         clearSelection()
+        return
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault()
+        if (e.shiftKey) outdentMany(selected)
+        else indentMany(selected)
         return
       }
       if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.shiftKey) {
@@ -61,7 +69,7 @@ export function SelectionBar() {
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [selected, data, deleteMany, clearSelection, selectRange, setSelection])
+  }, [selected, data, deleteMany, clearSelection, selectRange, setSelection, indentMany, outdentMany])
 
   // ⌘C / ⌘X take the selected lines with them, unless text is selected inside one.
   useEffect(() => {
@@ -95,9 +103,10 @@ export function SelectionBar() {
   const allDone = todos.length > 0 && todos.every((b) => b.done)
 
   const targets: Target[] = [
+    // Notes first: the week's parking spot is where things go unless a day is picked.
+    { label: 'Notes', loc: { kind: 'day', day: 'notes' }, group: 'This week' },
     ...WEEKDAYS.map((w) => ({ label: w.label, loc: { kind: 'day', day: w.key } as Loc, group: 'This week' })),
     { label: 'Weekend', loc: { kind: 'day', day: 'weekend' }, group: 'This week' },
-    { label: 'Notes', loc: { kind: 'day', day: 'notes' }, group: 'This week' },
     ...data.lists.flatMap((l): Target[] => {
       if (l.kind === 'journal' || l.kind === 'gantt') return []
       if (l.kind === 'board') {

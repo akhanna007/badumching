@@ -20,19 +20,12 @@ interface Box {
   h: number
 }
 
-/** The top-level row a block sits in, within its own list. */
-function topRow(li: Element): HTMLElement {
-  let row = li as HTMLElement
-  for (;;) {
-    const up = row.parentElement?.closest<HTMLElement>('li.block[data-ref]')
-    if (!up) return row
-    row = up
-  }
-}
-
 /** The rows of a list, top to bottom. */
-const rowsOf = (row: HTMLElement): HTMLElement[] =>
-  [...(row.parentElement?.children ?? [])].filter((el): el is HTMLElement => el.matches('li.block[data-ref]'))
+const rowsIn = (list: Element): HTMLElement[] =>
+  [...list.children].filter((el): el is HTMLElement => el.matches('li.block[data-ref]'))
+
+/** The list a row sits in. */
+const listOf = (row: HTMLElement): HTMLElement | null => row.parentElement?.closest<HTMLElement>('ul.todos') ?? null
 
 /**
  * Drag-to-select: press on empty space in the main area and drag a box; every to-do the
@@ -65,9 +58,8 @@ export function Marquee() {
         if (target.closest(ROW_OWN_MOUSE)) return
         if (target.closest('.cell, .add-line')) return
         if (target.closest('.block-text, .doc-image')) {
-          const li = target.closest<HTMLElement>('li.block[data-ref]')
-          if (!li) return
-          textRow = topRow(li)
+          textRow = target.closest<HTMLElement>('li.block[data-ref]')
+          if (!textRow) return
         }
       } else if (target.closest(OWN_MOUSE)) {
         return
@@ -76,17 +68,28 @@ export function Marquee() {
       base = e.shiftKey || e.metaKey || e.ctrlKey ? useStore.getState().selected : []
     }
 
-    /** Select the lines from the one the drag started on to the one under the pointer. */
+    /**
+     * Select the lines from the one the drag started on to the one under the pointer, at the level
+     * of the deepest list holding both: nested lines among their siblings, and once the drag leaves
+     * that list, the rows of the list above that contain them.
+     */
     const rangeTo = (x: number, y: number) => {
       if (!textRow) return
-      const rows = rowsOf(textRow)
+      const own = listOf(textRow)
+      if (!own) return
       const under = document.elementFromPoint(x, y)?.closest<HTMLElement>('li.block[data-ref]')
-      let end = under ? topRow(under) : null
-      if (!end || !rows.includes(end)) {
+      let list: HTMLElement | null = own
+      if (under) while (list && !list.contains(under)) list = list.parentElement?.closest<HTMLElement>('ul.todos') ?? null
+      if (!list) list = own
+      const rows = rowsIn(list)
+      const start = rows.find((r) => r.contains(textRow!))
+      let end = under ? rows.find((r) => r.contains(under)) : undefined
+      if (!end) {
         // Off the list (or over another one): the nearest row in this list by height.
         end = rows.find((r) => y < r.getBoundingClientRect().bottom) ?? rows[rows.length - 1]
       }
-      const a = rows.indexOf(textRow)
+      if (!start || !end) return
+      const a = rows.indexOf(start)
       const b = rows.indexOf(end)
       const [lo, hi] = a < b ? [a, b] : [b, a]
       useStore.getState().setSelection(rows.slice(lo, hi + 1).map((r) => JSON.parse(r.dataset.ref!) as BlockRef))
