@@ -35,9 +35,11 @@ export function ListView({ listId }: { listId: string }) {
       className={'view list-view kind-' + kind}
       onClick={(e) => {
         if (kind !== 'list' && kind !== 'doc') return
-        // Click anywhere empty on the page → start adding an item.
+        // Click anywhere empty on the page → start adding an item. A drag that selected text is not
+        // that click, and neither is one that started on one line and ended on another.
         const target = e.target as HTMLElement
-        if (target.closest('.block, button, input, [contenteditable="true"]')) return
+        if (target.closest('.block, .todos, button, input, [contenteditable="true"]')) return
+        if (!window.getSelection()?.isCollapsed) return
         e.currentTarget.querySelector<HTMLElement>('.add-input, .add-line')?.focus()
       }}
     >

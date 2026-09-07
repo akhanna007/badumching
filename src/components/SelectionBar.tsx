@@ -2,8 +2,15 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Block } from '../types'
 import { WEEKDAYS } from '../types'
-import { findBlock, useStore, type Loc } from '../store'
+import { findBlock, siblingsOf, useStore, type Loc } from '../store'
 import { TYPE_OPTIONS } from './BlockItem'
+import { serializeBlocks } from '../paste'
+
+/** True while something is being typed into: keys and the clipboard belong to it, not the selection. */
+function typingSomewhere(): boolean {
+  const el = document.activeElement as HTMLElement | null
+  return !!el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')
+}
 
 interface Target {
   label: string
@@ -20,26 +27,65 @@ export function SelectionBar() {
   const moveMany = useStore((s) => s.moveMany)
   const convertMany = useStore((s) => s.convertMany)
   const clearSelection = useStore((s) => s.clearSelection)
+  const selectRange = useStore((s) => s.selectRange)
+  const setSelection = useStore((s) => s.setSelection)
   const [menu, setMenu] = useState<'move' | 'type' | null>(null)
 
   useEffect(() => {
     if (!selected.length) setMenu(null)
   }, [selected.length])
 
-  // Delete or Backspace removes the selection, as long as nothing is being typed into.
+  // Delete or Backspace removes the selection, and ⇧↓ / ⇧↑ grow or shrink it a line at a time,
+  // as long as nothing is being typed into.
   useEffect(() => {
     if (!selected.length) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Backspace' && e.key !== 'Delete') return
-      const el = document.activeElement as HTMLElement | null
-      if (el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) return
-      e.preventDefault()
-      deleteMany(selected)
-      clearSelection()
+      if (typingSomewhere()) return
+      if (e.key === 'Backspace' || e.key === 'Delete') {
+        e.preventDefault()
+        deleteMany(selected)
+        clearSelection()
+        return
+      }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.shiftKey) {
+        e.preventDefault()
+        const last = selected[selected.length - 1]
+        const sibs = siblingsOf(data, last)
+        const i = sibs.findIndex((b) => b.id === last.id)
+        const next = sibs[i + (e.key === 'ArrowDown' ? 1 : -1)]
+        if (!next) return
+        // Stepping back over a selected line lets it go; stepping onto a new one takes it.
+        if (selected.some((r) => r.id === next.id)) setSelection(selected.filter((r) => r.id !== last.id))
+        else selectRange({ id: next.id, loc: last.loc, parentId: last.parentId })
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [selected, deleteMany, clearSelection])
+  }, [selected, data, deleteMany, clearSelection, selectRange, setSelection])
+
+  // ⌘C / ⌘X take the selected lines with them, unless text is selected inside one.
+  useEffect(() => {
+    if (!selected.length) return
+    const onCopy = (e: ClipboardEvent) => {
+      if (typingSomewhere() && !window.getSelection()?.isCollapsed) return
+      const blocks = selected.map((r) => findBlock(data, r)).filter((b): b is Block => !!b)
+      if (!blocks.length || !e.clipboardData) return
+      const { html, text } = serializeBlocks(blocks)
+      e.clipboardData.setData('text/html', html)
+      e.clipboardData.setData('text/plain', text)
+      e.preventDefault()
+      if (e.type === 'cut') {
+        deleteMany(selected)
+        clearSelection()
+      }
+    }
+    document.addEventListener('copy', onCopy)
+    document.addEventListener('cut', onCopy)
+    return () => {
+      document.removeEventListener('copy', onCopy)
+      document.removeEventListener('cut', onCopy)
+    }
+  }, [selected, data, deleteMany, clearSelection])
 
   if (!selected.length) return null
 

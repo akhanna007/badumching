@@ -16,7 +16,7 @@ import { carryCount } from '../week'
 import { formatMinutes, stripDuration } from '../capacity'
 import { isBlankHtml, looksLikeUrl, normalizeUrl, textLength } from '../text'
 import { parseClipboard, type Pasted } from '../paste'
-import { caretAtEnd, caretAtStart, moveCaretVertically, placeCaret, splitAtCaret } from '../caret'
+import { caretAtEnd, caretAtStart, caretOnEdgeLine, moveCaretVertically, placeCaret, splitAtCaret } from '../caret'
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
 
@@ -280,6 +280,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const selected = useStore((s) => s.selected)
   const toggleSelect = useStore((s) => s.toggleSelect)
   const selectRange = useStore((s) => s.selectRange)
+  const setSelection = useStore((s) => s.setSelection)
   const setDoneMany = useStore((s) => s.setDoneMany)
   const clearSelection = useStore((s) => s.clearSelection)
   const [draggable, setDraggable] = useState(false)
@@ -421,6 +422,22 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     // Plain ↑ / ↓ on the first or last line step into the line above or below.
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       if (moveCaretVertically(el, e.key === 'ArrowUp' ? 'up' : 'down')) e.preventDefault()
+      return
+    }
+
+    // ⇧↓ / ⇧↑ past the edge of the line: text can't be selected across lines, so the lines are.
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const down = e.key === 'ArrowDown'
+      if (!caretOnEdgeLine(el, down ? 'bottom' : 'top')) return
+      e.preventDefault()
+      // The selection bar listens for the same keys once nothing is focused; this press is spent.
+      e.stopPropagation()
+      const i = siblings.findIndex((b) => b.id === block.id)
+      const neighbour = siblings[i + (down ? 1 : -1)]
+      const me = { id: block.id, loc, parentId }
+      setSelection(neighbour ? [me, { id: neighbour.id, loc, parentId }] : [me])
+      el.blur()
+      window.getSelection()?.removeAllRanges()
       return
     }
 

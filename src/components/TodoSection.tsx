@@ -138,10 +138,12 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
     <section
       className={'day-card' + (className ? ` ${className}` : '') + (over ? ' drag-over' : '')}
       onClick={(e) => {
-        // Click anywhere empty in the card → start adding an item.
+        // Click anywhere empty in the card → start adding an item. A drag that selected text is not
+        // that click, and neither is one that started on one line and ended on another.
         if (!loc) return
         const target = e.target as HTMLElement
-        if (target.closest('.block, button, input, [contenteditable="true"]')) return
+        if (target.closest('.block, .todos, button, input, [contenteditable="true"]')) return
+        if (!window.getSelection()?.isCollapsed) return
         e.currentTarget.querySelector<HTMLElement>('.add-input, .add-line')?.focus()
       }}
       {...dropProps}

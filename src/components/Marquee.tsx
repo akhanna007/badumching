@@ -20,9 +20,25 @@ interface Box {
   h: number
 }
 
+/** The top-level row a block sits in, within its own list. */
+function topRow(li: Element): HTMLElement {
+  let row = li as HTMLElement
+  for (;;) {
+    const up = row.parentElement?.closest<HTMLElement>('li.block[data-ref]')
+    if (!up) return row
+    row = up
+  }
+}
+
+/** The rows of a list, top to bottom. */
+const rowsOf = (row: HTMLElement): HTMLElement[] =>
+  [...(row.parentElement?.children ?? [])].filter((el): el is HTMLElement => el.matches('li.block[data-ref]'))
+
 /**
  * Drag-to-select: press on empty space in the main area and drag a box; every to-do the
- * box touches joins the selection (⇧ or ⌘ held: added to the current selection).
+ * box touches joins the selection (⇧ or ⌘ held: added to the current selection). A press on a
+ * line's text selects text as usual, but once the drag leaves that line it selects whole lines
+ * instead, from the first to the one under the pointer: text cannot be selected across lines.
  */
 export function Marquee() {
   const [box, setBox] = useState<Box | null>(null)
@@ -31,18 +47,28 @@ export function Marquee() {
     let origin: { x: number; y: number } | null = null
     let active = false
     let base: BlockRef[] = []
+    /** The row a text drag started on; null for a press on empty space. */
+    let textRow: HTMLElement | null = null
+    let ranging = false
 
     const onDown = (e: MouseEvent) => {
       if (e.button !== 0) return
       const target = e.target as HTMLElement
       if (!target.closest('.content')) return
       const block = target.closest('.block')
+      textRow = null
+      ranging = false
       if (block) {
         // On a to-do: a selected row is picked up as a group, the handle and buttons do their own
-        // thing, and a row being edited keeps native text selection. Any other press can start a box.
+        // thing, and a table cell keeps native selection. A press on text starts selecting text,
+        // and turns into selecting lines if it leaves the line. Any other press can start a box.
         if (target.closest(ROW_OWN_MOUSE)) return
-        const editor = block.querySelector<HTMLElement>(':scope > .block-row > .block-text')
-        if (editor && document.activeElement === editor) return
+        if (target.closest('.cell, .add-line')) return
+        if (target.closest('.block-text, .doc-image')) {
+          const li = target.closest<HTMLElement>('li.block[data-ref]')
+          if (!li) return
+          textRow = topRow(li)
+        }
       } else if (target.closest(OWN_MOUSE)) {
         return
       }
@@ -50,8 +76,36 @@ export function Marquee() {
       base = e.shiftKey || e.metaKey || e.ctrlKey ? useStore.getState().selected : []
     }
 
+    /** Select the lines from the one the drag started on to the one under the pointer. */
+    const rangeTo = (x: number, y: number) => {
+      if (!textRow) return
+      const rows = rowsOf(textRow)
+      const under = document.elementFromPoint(x, y)?.closest<HTMLElement>('li.block[data-ref]')
+      let end = under ? topRow(under) : null
+      if (!end || !rows.includes(end)) {
+        // Off the list (or over another one): the nearest row in this list by height.
+        end = rows.find((r) => y < r.getBoundingClientRect().bottom) ?? rows[rows.length - 1]
+      }
+      const a = rows.indexOf(textRow)
+      const b = rows.indexOf(end)
+      const [lo, hi] = a < b ? [a, b] : [b, a]
+      useStore.getState().setSelection(rows.slice(lo, hi + 1).map((r) => JSON.parse(r.dataset.ref!) as BlockRef))
+    }
+
     const onMove = (e: MouseEvent) => {
       if (!origin) return
+      if (textRow) {
+        if (!ranging) {
+          const r = textRow.querySelector(':scope > .block-row')?.getBoundingClientRect()
+          if (!r || (e.clientY >= r.top && e.clientY <= r.bottom)) return
+          ranging = true
+          document.body.classList.add('marquee-active')
+          ;(document.activeElement as HTMLElement | null)?.blur()
+          window.getSelection()?.removeAllRanges()
+        }
+        rangeTo(e.clientX, e.clientY)
+        return
+      }
       const dx = e.clientX - origin.x
       const dy = e.clientY - origin.y
       if (!active) {
@@ -84,7 +138,7 @@ export function Marquee() {
     }
 
     const onUp = () => {
-      if (active) {
+      if (active || ranging) {
         // The click that follows a drag would tell a card "add an item"; swallow it once.
         const swallow = (ev: MouseEvent) => {
           ev.stopPropagation()
@@ -95,6 +149,8 @@ export function Marquee() {
       }
       origin = null
       active = false
+      textRow = null
+      ranging = false
       setBox(null)
       document.body.classList.remove('marquee-active')
     }

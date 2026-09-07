@@ -276,6 +276,9 @@ function containerBlocks(data: AppData, loc: Loc, parentId?: string): Block[] {
   return find(top) ?? []
 }
 
+/** The blocks that sit beside a referenced one (itself included), in order. */
+export const siblingsOf = (data: AppData, ref: BlockRef): Block[] => containerBlocks(data, ref.loc, ref.parentId)
+
 /** Look a selected block up by reference. */
 export function findBlock(data: AppData, ref: BlockRef): Block | undefined {
   return containerBlocks(data, ref.loc, ref.parentId).find((b) => b.id === ref.id)

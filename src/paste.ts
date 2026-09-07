@@ -1,4 +1,4 @@
-import type { BlockType } from './types'
+import type { Block, BlockType } from './types'
 import { normalizeUrl } from './text'
 
 /**
@@ -474,6 +474,45 @@ function ownBlocks(root: Element): Pasted[] | null {
     return block
   }
   return rows.map(item)
+}
+
+/**
+ * Blocks as clipboard content: HTML in this app's own markup (so a paste back in keeps kinds and
+ * nesting, and other apps get real lists and tables), and plain text with Markdown-ish prefixes.
+ */
+export function serializeBlocks(blocks: Block[]): { html: string; text: string } {
+  const li = (b: Block): string => {
+    const body =
+      b.type === 'table'
+        ? `<table>${(b.rows ?? [])
+            .map((row, r) => `<tr>${row.map((c) => (b.header && r === 0 ? `<th>${c}</th>` : `<td>${c}</td>`)).join('')}</tr>`)
+            .join('')}</table>`
+        : `${b.type === 'image' && b.src ? `<img src="${escAttr(b.src)}">` : ''}<div class="block-text ${b.type}">${b.text}</div>`
+    const kids = b.children?.length ? `<div class="nest-children"><ul class="todos">${b.children.map(li).join('')}</ul></div>` : ''
+    return `<li class="block type-${b.type}${b.done ? ' done' : ''}"><div class="block-row">${body}</div>${kids}</li>`
+  }
+  const plain = (b: Block, depth: number): string[] => {
+    const pad = '  '.repeat(depth)
+    const t = (html: string) => {
+      const box = document.createElement('div')
+      box.innerHTML = html.replace(/<br\s*\/?>/gi, '\n')
+      return box.textContent ?? ''
+    }
+    const line =
+      b.type === 'todo' ? `[${b.done ? 'x' : ' '}] ${t(b.text)}`
+      : b.type === 'bullet' ? `- ${t(b.text)}`
+      : b.type === 'number' ? `1. ${t(b.text)}`
+      : b.type === 'h1' ? `# ${t(b.text)}`
+      : b.type === 'h2' ? `## ${t(b.text)}`
+      : b.type === 'table' ? (b.rows ?? []).map((row) => row.map(t).join('\t')).join('\n' + pad)
+      : b.type === 'image' ? t(b.text) || '[image]'
+      : t(b.text)
+    return [pad + line, ...(b.children ?? []).flatMap((c) => plain(c, depth + 1))]
+  }
+  return {
+    html: `<ul class="todos">${blocks.map(li).join('')}</ul>`,
+    text: blocks.flatMap((b) => plain(b, 0)).join('\n'),
+  }
 }
 
 /** Blocks from the clipboard's HTML flavour. */

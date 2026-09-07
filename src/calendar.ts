@@ -3,6 +3,15 @@ import { useStore } from './store'
 import { parseISODate } from './week'
 
 /** Thrown when we need the user to click through a sign-in popup. */
+/**
+ * Blocks of time that are not meetings and make poor to-dos: held time (DNS, "do not schedule"),
+ * focus time, lunch, and being out of the office. Matched as whole words in the title. Applies to
+ * calendar sync and screenshot imports alike.
+ */
+const HELD_TIME = /(^|[^a-z])(dns|ooo|out of (the )?office|focus time|focus block|lunch|do not schedule)([^a-z]|$)/i
+
+export const isHeldTime = (title: string): boolean => HELD_TIME.test(title)
+
 export class AuthError extends Error {
   constructor() {
     super('needs-auth')
@@ -94,6 +103,7 @@ async function fetchGoogleWeek(token: string, weekStartISO: string): Promise<Mee
   return ((json.items ?? []) as any[])
     .filter((e) => e.status !== 'cancelled')
     .filter((e) => e.attendees?.find((a: { self?: boolean }) => a.self)?.responseStatus !== 'declined')
+    .filter((e) => !isHeldTime(String(e.summary ?? '')))
     .map((e) => {
       const allDay = !e.start?.dateTime
       return {
@@ -154,6 +164,7 @@ async function fetchOutlookWeek(token: string, weekStartISO: string): Promise<Me
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   return ((json.value ?? []) as any[])
     .filter((e) => !e.isCancelled && e.responseStatus?.response !== 'declined')
+    .filter((e) => !isHeldTime(String(e.subject ?? '')))
     .map((e) => ({
       id: String(e.id),
       title: e.subject ?? '(no title)',

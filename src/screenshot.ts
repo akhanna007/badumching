@@ -1,6 +1,7 @@
 import type { Meeting } from './types'
 import { useStore } from './store'
 import { parseISODate, toISODate } from './week'
+import { isHeldTime } from './calendar'
 
 const MAX_WIDTH = 2200
 
@@ -44,7 +45,7 @@ FIRST, orient yourself before extracting anything:
 
 The dates for this week are: ${dates}.
 
-Extract every meeting or event visible for this week. Skip events that are visibly cancelled or declined.
+Extract every meeting or event visible for this week. Skip events that are visibly cancelled or declined. Also skip blocks of held time rather than meetings: anything titled DNS or "do not schedule", focus time, lunch, out of office or OOO.
 
 Respond with ONLY a JSON array, no other text. Each item:
 {"title": string, "weekday": "monday"|"tuesday"|"wednesday"|"thursday"|"friday"|"saturday"|"sunday", "date": "yyyy-mm-dd", "time": "HH:MM" | null, "end": "HH:MM" | null}
@@ -126,7 +127,7 @@ export async function importScreenshotMeetings(file: File): Promise<void> {
     }
 
     const meetings: Meeting[] = rows
-      .filter((r) => r.title)
+      .filter((r) => r.title && !isHeldTime(r.title))
       .flatMap((r) => {
         const date = resolveDate(r)
         if (!date) return []

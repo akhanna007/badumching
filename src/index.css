@@ -1590,6 +1590,16 @@ body.marquee-active .block-text { cursor: crosshair; }
 .tb-link button:hover { background: var(--hover); }
 .tb-link button.apply { color: var(--accent); }
 
+/* Selected text takes the accent, in place of the browser's blue, so it sits with the paper tones. */
+.block-text::selection,
+.block-text *::selection,
+.cell::selection,
+.cell *::selection,
+.add-line::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: inherit;
+}
+
 /* ————— alignment ————— */
 .block-text.align-center,
 .image-body.align-center { text-align: center; }
