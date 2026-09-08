@@ -683,7 +683,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
 
   return (
     <li
-      className={'block type-' + block.type + (block.done ? ' done' : '')}
+      className={'block type-' + block.type + (block.done ? ' done' : '') + (block.eventId ? ' event' : '')}
       data-block-id={block.id}
       data-ref={loc ? JSON.stringify({ id: block.id, loc, parentId }) : undefined}
       // A selected row can be picked up anywhere, not only by its handle.

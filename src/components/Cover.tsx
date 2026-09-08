@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import type { CoverCredit } from '../types'
 import { useStore } from '../store'
 import { trackUnsplashUse } from '../unsplash'
 import { UnsplashPicker } from './UnsplashPicker'
+import { useDismiss } from './dismiss'
 
 const MAX_WIDTH = 1920
 
@@ -35,14 +36,42 @@ interface Props {
   onHide(): void
 }
 
-/** Page cover: accent gradient placeholder, upload, Unsplash, reposition-by-drag, remove. */
-export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos, onHide }: Props) {
+export interface CoverHandle {
+  upload(): void
+  unsplash(): void
+  reposition(): void
+  remove(): void
+}
+
+/** Page cover: accent gradient placeholder, upload, Unsplash, reposition-by-drag, remove. The
+ *  actions live in a ⋯ menu that appears on hover, and a view can drive them through the ref. */
+export const Cover = forwardRef<CoverHandle, Props>(function Cover(
+  { cover, pos: savedPos, credit, searchHint, onCover, onPos, onHide },
+  ref,
+) {
   const unsplashKey = useStore((s) => s.data.settings.unsplashKey)
   const fileRef = useRef<HTMLInputElement>(null)
   const [unsplashOpen, setUnsplashOpen] = useState(false)
   // Non-null while in reposition mode; committed on Save, discarded on Cancel.
   const [draftPos, setDraftPos] = useState<number | null>(null)
   const drag = useRef<{ startY: number; startPos: number; height: number } | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  useDismiss(menuRef, menuOpen, () => setMenuOpen(false))
+  const pick = (fn: () => void) => () => {
+    setMenuOpen(false)
+    fn()
+  }
+  useImperativeHandle(
+    ref,
+    () => ({
+      upload: () => fileRef.current?.click(),
+      unsplash: () => setUnsplashOpen(true),
+      reposition: () => setDraftPos(savedPos),
+      remove: () => onCover(undefined),
+    }),
+    [savedPos, onCover],
+  )
 
   const repositioning = draftPos !== null
   const pos = draftPos ?? savedPos
@@ -82,7 +111,7 @@ export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos
       )}
       {/* Keep button presses out of the drag handler — capturing the pointer
           on the cover would swallow the buttons' click events. */}
-      <div className="cover-actions" onPointerDown={(e) => e.stopPropagation()}>
+      <div className={'cover-actions' + (menuOpen ? ' open' : '')} onPointerDown={(e) => e.stopPropagation()}>
         {repositioning ? (
           <>
             <button
@@ -96,15 +125,44 @@ export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos
             <button onClick={() => setDraftPos(null)}>Cancel</button>
           </>
         ) : (
-          <>
-            <button onClick={() => fileRef.current?.click()}>
-              {cover ? 'Change cover' : 'Upload'}
+          <div className="more-wrap" ref={menuRef}>
+            <button
+              className={'cover-more' + (menuOpen ? ' open' : '')}
+              aria-label="Cover options"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <circle cx="3" cy="8" r="1.4" />
+                <circle cx="8" cy="8" r="1.4" />
+                <circle cx="13" cy="8" r="1.4" />
+              </svg>
             </button>
-            <button onClick={() => setUnsplashOpen(true)}>Unsplash</button>
-            {cover && <button onClick={() => setDraftPos(savedPos)}>Reposition</button>}
-            {cover && <button onClick={() => onCover(undefined)}>Remove</button>}
-            <button onClick={onHide}>Hide cover</button>
-          </>
+            {menuOpen && (
+              <div className="head-menu cover-menu" role="menu">
+                <button role="menuitem" onClick={pick(() => fileRef.current?.click())}>
+                  {cover ? 'Change cover' : 'Upload a cover'}
+                </button>
+                <button role="menuitem" onClick={pick(() => setUnsplashOpen(true))}>
+                  Pick from Unsplash
+                </button>
+                {cover && (
+                  <button role="menuitem" onClick={pick(() => setDraftPos(savedPos))}>
+                    Reposition
+                  </button>
+                )}
+                {cover && (
+                  <button role="menuitem" onClick={pick(() => onCover(undefined))}>
+                    Remove
+                  </button>
+                )}
+                <button role="menuitem" onClick={pick(onHide)}>
+                  Hide cover
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </div>
       <input
@@ -131,4 +189,4 @@ export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos
       )}
     </div>
   )
-}
+})

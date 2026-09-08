@@ -93,6 +93,8 @@ export interface Week {
   days: Record<DayKey, Block[]>
   /** Archived weeks: true once the Monday review of this week has been finished. */
   reviewed?: boolean
+  /** One line under the title: what this week is for. */
+  intention?: string
 }
 
 export type PageKind = 'list' | 'doc' | 'journal' | 'board' | 'gantt' | 'social'

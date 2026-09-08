@@ -1,11 +1,16 @@
+import { useRef, useState } from 'react'
 import { useStore } from '../store'
 import { formatWeekRange, formatWeekTitle, pendingReview, weekNumber, weekTotals } from '../week'
-import { WEEKDAYS } from '../types'
+import { WEEKDAYS, type CalendarProvider } from '../types'
 import { DEFAULT_DAY_HOURS, dayLoad, formatMinutes, totalMinutes } from '../capacity'
 import { importWeekMeetings } from '../calendar'
-import { Cover } from './Cover'
-import { ScreenshotImport } from './ScreenshotImport'
+import { Cover, type CoverHandle } from './Cover'
+import { useDismiss } from './dismiss'
+import { Intention } from './Intention'
+import { ScreenshotImport, type ScreenshotHandle } from './ScreenshotImport'
 import { WeekGrid } from './WeekGrid'
+
+const PROVIDER: Record<CalendarProvider, string> = { google: 'Google', outlook: 'Outlook' }
 
 export function WeekView() {
   const week = useStore((s) => s.data.week)
@@ -25,10 +30,26 @@ export function WeekView() {
   const assumed = loads.some((l) => l.assumed > 0)
   const weekCapacity = (settings.dayHours ?? DEFAULT_DAY_HOURS) * 60 * WEEKDAYS.length
 
+  // Everything the header used to spell out as buttons lives behind one ⋯.
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const coverRef = useRef<CoverHandle>(null)
+  const shotRef = useRef<ScreenshotHandle>(null)
+  useDismiss(menuRef, menuOpen, () => setMenuOpen(false))
+  const pick = (fn: () => void) => () => {
+    setMenuOpen(false)
+    fn()
+  }
+  const importing = status === 'importing'
+  const reading = status === 'reading screenshot…'
+  // What an import came back with stays readable next to the count, as before.
+  const message = status && status !== 'needs-auth' && !importing && !reading ? status : null
+
   return (
     <div className="view">
       {!settings.coverHidden && (
         <Cover
+          ref={coverRef}
           cover={settings.cover}
           pos={settings.coverPos ?? 50}
           credit={settings.coverCredit}
@@ -38,28 +59,16 @@ export function WeekView() {
           onHide={() => setCoverHidden(true)}
         />
       )}
-      <header className="view-head">
+      <header className="view-head week-head">
         <div className="view-heading">
           <span className="eyebrow">
             Week {weekNumber(week.start)} · {formatWeekRange(week.start)}
           </span>
           <h1 className="view-title">Week of {formatWeekTitle(week.start)}</h1>
+          <Intention text={week.intention} />
         </div>
         <div className="view-tools">
-          {settings.coverHidden && (
-            <button className="ghost-btn subtle" onClick={() => setCoverHidden(false)}>
-              Add cover
-            </button>
-          )}
-          {hasArchive && (
-            <button
-              className={'ghost-btn subtle review-link' + (pending ? ' pending' : '')}
-              title={pending ? 'Last week is waiting to be reviewed' : undefined}
-              onClick={() => setReviewOpen(true)}
-            >
-              Review last week
-            </button>
-          )}
+          {message && <span className="cal-status">{message}</span>}
           <span className="view-meta">
             {totals.open} open · {totals.done} done
             {planned > 0 && (
@@ -75,28 +84,77 @@ export function WeekView() {
               </>
             )}
           </span>
-          <ScreenshotImport />
-          {!calendar && status && <span className="cal-status">{status}</span>}
-          {calendar && (
-            <span className="cal-controls">
-              {status === 'needs-auth' ? (
-                <button className="primary-btn small" onClick={() => void importWeekMeetings(true)}>
-                  Sign in &amp; import meetings
+          <div className="more-wrap" ref={menuRef}>
+            <button
+              className={'more-btn' + (menuOpen ? ' open' : '') + (pending ? ' pending' : '')}
+              aria-label="Week options"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              title={pending ? 'Last week is waiting to be reviewed' : undefined}
+              onClick={() => setMenuOpen((o) => !o)}
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <circle cx="3" cy="8" r="1.4" />
+                <circle cx="8" cy="8" r="1.4" />
+                <circle cx="13" cy="8" r="1.4" />
+              </svg>
+            </button>
+            {menuOpen && (
+              <div className="head-menu" role="menu">
+                {hasArchive && (
+                  <>
+                    <button role="menuitem" onClick={pick(() => setReviewOpen(true))}>
+                      {pending && <span className="menu-dot" aria-hidden="true" />}
+                      Review last week
+                      {pending && <span className="menu-hint">Waiting</span>}
+                    </button>
+                    <div className="menu-sep" role="separator" />
+                  </>
+                )}
+                <div className="menu-label">Calendar</div>
+                {calendar && (
+                  <button
+                    role="menuitem"
+                    disabled={importing}
+                    onClick={pick(() => {
+                      void importWeekMeetings(true)
+                    })}
+                  >
+                    {status === 'needs-auth' ? 'Sign in & import meetings' : importing ? 'Importing…' : 'Import meetings'}
+                    <span className="menu-hint">{PROVIDER[calendar.provider] ?? calendar.provider}</span>
+                  </button>
+                )}
+                <button role="menuitem" disabled={reading} onClick={pick(() => shotRef.current?.start())}>
+                  {reading ? 'Reading…' : 'Import a screenshot'}
                 </button>
-              ) : (
-                <button
-                  className="ghost-btn"
-                  disabled={status === 'importing'}
-                  onClick={() => void importWeekMeetings(true)}
-                >
-                  {status === 'importing' ? 'Importing…' : 'Import meetings'}
-                </button>
-              )}
-              {status && status !== 'needs-auth' && status !== 'importing' && (
-                <span className="cal-status">{status}</span>
-              )}
-            </span>
-          )}
+                <div className="menu-sep" role="separator" />
+                <div className="menu-label">Cover</div>
+                {settings.coverHidden ? (
+                  <button role="menuitem" onClick={pick(() => setCoverHidden(false))}>
+                    Add cover
+                  </button>
+                ) : (
+                  <>
+                    <button role="menuitem" onClick={pick(() => coverRef.current?.upload())}>
+                      {settings.cover ? 'Change cover' : 'Upload a cover'}
+                    </button>
+                    <button role="menuitem" onClick={pick(() => coverRef.current?.unsplash())}>
+                      Pick from Unsplash
+                    </button>
+                    {settings.cover && (
+                      <button role="menuitem" onClick={pick(() => coverRef.current?.reposition())}>
+                        Reposition
+                      </button>
+                    )}
+                    <button role="menuitem" onClick={pick(() => setCoverHidden(true))}>
+                      Hide cover
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+          <ScreenshotImport ref={shotRef} />
         </div>
       </header>
       <WeekGrid week={week} live />

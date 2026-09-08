@@ -1,10 +1,16 @@
-import { useRef, useState } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { importScreenshotMeetings } from '../screenshot'
 
-/** "Import screenshot" → pick a calendar image → meetings become to-dos.
- *  First use asks for an Anthropic API key (stored locally). */
-export function ScreenshotImport() {
+export interface ScreenshotHandle {
+  /** Pick a calendar image; the first time asks for the API key instead. */
+  start(): void
+}
+
+/** Pick a calendar screenshot → meetings become to-dos. Renders only the file input and the
+ *  key dialog; the week menu's "Import a screenshot" calls `start()`. First use asks for an
+ *  Anthropic API key (stored locally). */
+export const ScreenshotImport = forwardRef<ScreenshotHandle>(function ScreenshotImport(_props, ref) {
   const anthropicKey = useStore((s) => s.data.settings.anthropicKey)
   const setAnthropicKey = useStore((s) => s.setAnthropicKey)
   const status = useStore((s) => s.calendarStatus)
@@ -13,16 +19,20 @@ export function ScreenshotImport() {
   const fileRef = useRef<HTMLInputElement>(null)
 
   const busy = status === 'reading screenshot…'
+  useImperativeHandle(
+    ref,
+    () => ({
+      start: () => {
+        if (busy) return
+        if (anthropicKey) fileRef.current?.click()
+        else setAskKey(true)
+      },
+    }),
+    [anthropicKey, busy],
+  )
 
   return (
     <>
-      <button
-        className="ghost-btn"
-        disabled={busy}
-        onClick={() => (anthropicKey ? fileRef.current?.click() : setAskKey(true))}
-      >
-        {busy ? 'Reading…' : 'Import screenshot'}
-      </button>
       <input
         ref={fileRef}
         type="file"
@@ -80,4 +90,4 @@ export function ScreenshotImport() {
       )}
     </>
   )
-}
+})

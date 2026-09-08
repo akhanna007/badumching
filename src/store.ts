@@ -479,6 +479,8 @@ interface Store {
   setBody(body: 'sans' | 'serif'): void
   /** Hours of work a weekday holds, for the capacity readout; undefined goes back to the default. */
   setDayHours(hours?: number): void
+  /** The week's intention, the line under the title; blank clears it. */
+  setIntention(text: string): void
   setCover(cover?: string, coverCredit?: CoverCredit): void
   setUnsplashKey(unsplashKey?: string): void
   setCoverPos(coverPos: number): void
@@ -1290,6 +1292,8 @@ export const useStore = create<Store>((set, get) => {
     setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
     setBody: (body) => update((d) => ({ ...d, settings: { ...d.settings, body } })),
     setDayHours: (dayHours) => update((d) => ({ ...d, settings: { ...d.settings, dayHours } }), 'day-hours'),
+    setIntention: (text) =>
+      update((d) => ({ ...d, week: { ...d.week, intention: text.trim() || undefined } }), 'intention'),
 
     setCover: (cover, coverCredit) =>
       update((d) => ({

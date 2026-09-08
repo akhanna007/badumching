@@ -637,7 +637,6 @@ input {
   background-size: cover;
   background-position: center;
   box-shadow: var(--shadow);
-  overflow: hidden;
 }
 
 .cover::after {
@@ -647,6 +646,7 @@ input {
   right: 0;
   bottom: 0;
   height: 70px;
+  border-radius: inherit;
   background: linear-gradient(to bottom, transparent, rgb(20 18 15 / 22%));
   pointer-events: none;
 }
@@ -676,7 +676,8 @@ input {
   opacity: 1;
 }
 
-.cover-actions button {
+.cover-actions > button,
+.cover-more {
   padding: 4px 11px;
   border-radius: 7px;
   font-size: 12px;
@@ -687,7 +688,9 @@ input {
   border: 1px solid var(--border);
 }
 
-.cover-actions button:hover {
+.cover-actions > button:hover,
+.cover-more:hover,
+.cover-more.open {
   background: var(--surface);
 }
 
@@ -4106,4 +4109,177 @@ kbd.key {
 @media (prefers-reduced-motion: reduce) {
   .review-overlay,
   .review-sheet { animation: none; }
+}
+
+/* ————— week header ————— */
+/* The count and ⋯ sit level with the title; the intention hangs beneath it. */
+.week-head { align-items: flex-start; }
+
+.week-head .view-tools {
+  margin-top: 21px;
+  padding-bottom: 0;
+  gap: 10px;
+}
+
+.week-intention {
+  margin: 4px 0 0;
+  max-width: 640px;
+  font-family: var(--body-serif);
+  font-style: italic;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-wrap: pretty;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+  cursor: text;
+}
+
+.week-intention:empty::before {
+  content: attr(data-placeholder);
+  color: var(--faint);
+}
+
+.week-intention:focus { color: var(--text); }
+
+.more-wrap { position: relative; }
+
+.more-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  transition: color 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+}
+
+.more-btn:hover,
+.more-btn.open {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.more-btn.open { background: var(--hover); }
+
+/* Last week is waiting to be reviewed. */
+.more-btn.pending::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.head-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 216px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%);
+}
+
+.head-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font-size: 13px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.head-menu button:hover { background: var(--hover); }
+
+.head-menu button:disabled {
+  color: var(--faint);
+  cursor: default;
+  background: none;
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.menu-hint {
+  margin-left: auto;
+  padding-left: 14px;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.menu-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+
+/* Meeting times, written in bold by the import, read as quiet tabular figures. */
+.block.event > .block-row > .block-text > b:first-child {
+  font-weight: 400;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The cover's actions fold into one glass ⋯; its menu opens below, over the header. */
+.cover-more {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.cover-actions.open { opacity: 1; }
+
+@media (hover: none) {
+  .cover-actions { opacity: 1; }
+}
+
+@media (max-width: 760px) {
+  /* The count and ⋯ ride on the eyebrow line, so the title and intention keep the full width. */
+  .week-head {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 12px;
+    row-gap: 5px;
+  }
+
+  .week-head .view-heading { display: contents; }
+
+  .week-head .eyebrow {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: center;
+  }
+
+  .week-head .view-tools {
+    grid-column: 2;
+    grid-row: 1;
+    margin-top: 0;
+  }
+
+  .week-head .view-title,
+  .week-head .week-intention { grid-column: 1 / -1; }
+
+  .week-intention { font-size: 16px; }
 }
