@@ -58,6 +58,8 @@ export default defineConfig({
     }),
   ],
   build: {
-    target: 'es2022',
+    // Old enough that a two-year-old iPhone still parses the bundle: newer syntax is lowered
+    // by esbuild, and regex features WebKit gained later are deferred to runtime.
+    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari15'],
   },
 })

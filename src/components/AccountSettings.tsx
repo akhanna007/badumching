@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { contentCount, listBackups, restoreBackup, signIn, signOut, useSync, type Backup } from '../sync'
+import { contentCount, listBackups, restoreBackup, signIn, signOut, useSync, verifyCode, type Backup } from '../sync'
 
 function since(ms: number | null): string {
   if (!ms) return ''
@@ -17,6 +17,9 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
+  const [code, setCode] = useState('')
+  const [verifying, setVerifying] = useState(false)
+  const [verifyError, setVerifyError] = useState<string | null>(null)
   const [backups, setBackups] = useState<Backup[]>(() => listBackups())
   const [restored, setRestored] = useState<number | null>(null)
 
@@ -30,6 +33,18 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
       setSendError(e instanceof Error ? e.message : String(e))
     } finally {
       setSending(false)
+    }
+  }
+
+  const verify = async () => {
+    setVerifying(true)
+    setVerifyError(null)
+    try {
+      await verifyCode(address.trim(), code)
+    } catch (e) {
+      setVerifyError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setVerifying(false)
     }
   }
 
@@ -79,8 +94,22 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
             <label>Check your email</label>
             <p className="field-help">
               A sign-in link is on its way to <strong>{address.trim()}</strong>. Open it on this device and
-              you’ll come straight back here, signed in.
+              you’ll come straight back here, signed in. Or type the code from the same email below: that is
+              the way in when the link can’t open inside the app, such as on an iPhone’s home screen.
             </p>
+            <input
+              className="text-field"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+              value={code}
+              placeholder="Code from the email"
+              onChange={(e) => setCode(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && code.trim()) void verify()
+              }}
+            />
+            {verifyError && <p className="field-help error">{verifyError}</p>}
           </div>
         )}
 
@@ -150,6 +179,11 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
           {status === 'signed-out' && !sent && (
             <button className="primary-btn" disabled={!address.trim() || sending} onClick={() => void send()}>
               {sending ? 'Sending…' : 'Send sign-in link'}
+            </button>
+          )}
+          {status === 'signed-out' && sent && (
+            <button className="primary-btn" disabled={!code.trim() || verifying} onClick={() => void verify()}>
+              {verifying ? 'Checking…' : 'Sign in with code'}
             </button>
           )}
         </div>

@@ -99,6 +99,8 @@ input {
 .app {
   display: flex;
   height: 100vh;
+  /* Phones: the visible height, so the bottom of the app isn't under Safari's toolbar. */
+  height: 100dvh;
 }
 
 /* ————— sidebar ————— */

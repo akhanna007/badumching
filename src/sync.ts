@@ -580,6 +580,18 @@ export async function signIn(email: string): Promise<void> {
   if (error) throw error
 }
 
+/**
+ * Sign in with the code from that same email instead of its link: the way in when the link can't
+ * open inside the app, such as the app installed on an iPhone's home screen, whose storage is
+ * separate from Safari's. The code is only in the email when the Supabase "Magic Link" template
+ * includes {{ .Token }}.
+ */
+export async function verifyCode(email: string, code: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured')
+  const { error } = await supabase.auth.verifyOtp({ email, token: code.replace(/\s/g, ''), type: 'email' })
+  if (error) throw error
+}
+
 /** Sign out on this device; the local copy of the planner stays. */
 export async function signOut(): Promise<void> {
   await supabase?.auth.signOut()

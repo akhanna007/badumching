@@ -578,10 +578,29 @@ function inlineMarkdown(escaped: string): string {
 const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 
-/** Cells of a Markdown table row, outer pipes dropped, escaped pipes kept. */
+/**
+ * Cells of a Markdown table row, outer pipes dropped, escaped pipes kept. Scanned by hand rather
+ * than split on a lookbehind: iOS Safari before 16.4 can't parse that, and a syntax error anywhere
+ * in the bundle is a blank screen.
+ */
 const cells = (line: string): string[] => {
   const inner = line.trim().replace(/^\|/, '').replace(/\|$/, '')
-  return inner.split(/(?<!\\)\|/).map((c) => c.trim())
+  const out: string[] = []
+  let cell = ''
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]
+    if (ch === '\\' && inner[i + 1] === '|') {
+      cell += '\\|'
+      i++
+    } else if (ch === '|') {
+      out.push(cell)
+      cell = ''
+    } else {
+      cell += ch
+    }
+  }
+  out.push(cell)
+  return out.map((c) => c.trim())
 }
 
 /**
