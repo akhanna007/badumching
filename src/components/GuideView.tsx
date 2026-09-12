@@ -75,6 +75,39 @@ interface Special extends Group {
 
 const SPECIAL: Special[] = [
   {
+    title: 'Starving goals',
+    blurb:
+      'Adds up the estimates behind the to-dos you finished, goal by goal, and says where the time went, what wasn’t on any goal, and which goals got nothing planned at all, with when each was last touched. The Monday review says the same about last week.',
+    tools: ['goal_balance', 'get_review'],
+    prompts: [
+      'Which goals got nothing this week?',
+      'Where did my finished time go this week?',
+      'How did last week split across my goals?',
+    ],
+  },
+  {
+    title: 'Plan a goal',
+    blurb:
+      'Reads one goal in full: what this week holds for it, what is waiting under it, what past weeks did for it, and how many free hours each weekday has. From that the agent proposes a few next actions with a day and an estimate, shows you the list, and adds them, linked to the goal, only once you say yes.',
+    tools: ['goal_context', 'plan_goal'],
+    prompts: [
+      'What should I do for the migration this week?',
+      'Suggest three next steps for hiring and put them on days with room.',
+      'What’s next for the writing goal? Leave them under the goal for now.',
+    ],
+  },
+  {
+    title: 'Stale-item triage',
+    blurb:
+      'Lists the open to-dos that have rolled over week after week, longest first, with where each sits, its estimate and goal, and how much room today has. The agent then walks you through them one at a time: do it today, pick a day, park it in the Icebox, or drop it, and changes nothing until you answer.',
+    tools: ['get_stale', 'move_item', 'complete_item', 'delete_item'],
+    prompts: [
+      'Walk me through the stuff I keep pushing.',
+      'What have I carried for more than two weeks?',
+      'Let’s clear the things I keep pushing, one at a time.',
+    ],
+  },
+  {
     title: 'Workback',
     blurb:
       'Plans a board backwards from a date onto a timeline. Every card becomes a task sized by its estimate in working days, placed so whatever it depends on finishes first, with the last tasks ending on the due date. Cards in a Done column are left out, and asking again for the same board rebuilds the page.',

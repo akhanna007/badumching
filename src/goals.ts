@@ -139,3 +139,112 @@ export function weekAlignment(week: Week): { linked: number; total: number } {
   for (const day of PLANNED) walk(week.days[day] ?? [])
   return { linked, total }
 }
+
+/* ---------- where the time went ---------- */
+
+export interface GoalShare {
+  goal: Goal
+  /** Estimated minutes behind the done to-dos on the week, and how many there were. */
+  doneMinutes: number
+  doneCount: number
+  openMinutes: number
+  openCount: number
+  /** Nothing planned on the week at all. */
+  starving: boolean
+  /** For a starving goal: the start of the most recent earlier week that had something for it. */
+  lastTouched?: string
+}
+
+export interface Balance {
+  goals: GoalShare[]
+  /** Finished time and items that were not on any goal. */
+  unlinkedDoneMinutes: number
+  unlinkedDoneCount: number
+  totalDoneMinutes: number
+  totalDoneCount: number
+}
+
+/** How a week's finished work split across the goals. `earlier` are the weeks before it, newest first. */
+export function goalBalance(all: Goal[], week: Week, earlier: Week[]): Balance {
+  const shares: GoalShare[] = all.map((goal) => {
+    const links = weekLinks(week, goal.id)
+    const share: GoalShare = { goal, doneMinutes: 0, doneCount: 0, openMinutes: 0, openCount: 0, starving: links.length === 0 }
+    for (const { block } of links) {
+      if (block.type !== 'todo') continue
+      const { minutes } = blockMinutes(block)
+      if (block.done) {
+        share.doneMinutes += minutes
+        share.doneCount++
+      } else {
+        share.openMinutes += minutes
+        share.openCount++
+      }
+    }
+    if (share.starving) share.lastTouched = earlier.find((w) => weekLinks(w, goal.id).length > 0)?.start
+    return share
+  })
+  const ids = new Set(all.map((g) => g.id))
+  let unlinkedDoneMinutes = 0
+  let unlinkedDoneCount = 0
+  const walk = (blocks: Block[]) => {
+    for (const b of blocks) {
+      if (b.type === 'todo' && b.done && !b.eventId && !(b.goalId && ids.has(b.goalId))) {
+        unlinkedDoneMinutes += blockMinutes(b).minutes
+        unlinkedDoneCount++
+      }
+      if (b.children?.length) walk(b.children)
+    }
+  }
+  for (const day of PLANNED) walk(week.days[day] ?? [])
+  const totalDoneMinutes = shares.reduce((n, s) => n + s.doneMinutes, 0) + unlinkedDoneMinutes
+  const totalDoneCount = shares.reduce((n, s) => n + s.doneCount, 0) + unlinkedDoneCount
+  return { goals: shares, unlinkedDoneMinutes, unlinkedDoneCount, totalDoneMinutes, totalDoneCount }
+}
+
+const pct = (part: number, whole: number) => `${Math.round((part / whole) * 100)}%`
+
+/** "a, b, and c" */
+function list(parts: string[]): string {
+  if (parts.length <= 1) return parts.join('')
+  return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`
+}
+
+/**
+ * The balance in two sentences: where the finished time went ("60% of your finished time went to
+ * hiring, the migration got 45m, and mentoring got nothing"), then which goals had nothing planned.
+ */
+export function describeBalance(b: Balance, when = 'this week'): string {
+  if (!b.goals.length) return 'There are no goals yet.'
+  const lines: string[] = []
+  const withTime = [...b.goals].filter((s) => s.doneMinutes > 0).sort((x, y) => y.doneMinutes - x.doneMinutes)
+  const countOnly = b.goals.filter((s) => s.doneMinutes === 0 && s.doneCount > 0)
+  const nothingDone = b.goals.filter((s) => s.doneCount === 0)
+  if (b.totalDoneMinutes > 0) {
+    const parts = withTime.map((s, i) =>
+      i === 0
+        ? `${pct(s.doneMinutes, b.totalDoneMinutes)} of your finished time went to ${s.goal.name} (${formatMinutes(s.doneMinutes)}, ${s.doneCount} done)`
+        : `${s.goal.name} got ${formatMinutes(s.doneMinutes)} (${s.doneCount} done)`,
+    )
+    for (const s of countOnly) parts.push(`${s.goal.name} had ${s.doneCount} done with no estimate`)
+    for (const s of nothingDone) parts.push(`${s.goal.name} got nothing`)
+    lines.push(list(parts) + '.')
+    if (b.unlinkedDoneMinutes > 0) {
+      lines.push(`${pct(b.unlinkedDoneMinutes, b.totalDoneMinutes)} (${formatMinutes(b.unlinkedDoneMinutes)}, ${b.unlinkedDoneCount} done) wasn't on any goal.`)
+    }
+  } else if (b.totalDoneCount > 0) {
+    const parts = countOnly.map((s) => `${s.goal.name} ${s.doneCount}`)
+    if (b.unlinkedDoneCount) parts.push(`not on a goal ${b.unlinkedDoneCount}`)
+    lines.push(`Finished ${when} by count, since none of it had an estimate: ${parts.join(', ')}.`)
+  } else {
+    lines.push(`Nothing was finished ${when}.`)
+  }
+  const starving = b.goals.filter((s) => s.starving)
+  if (starving.length) {
+    lines.push(
+      `Nothing planned ${when} for ${list(starving.map((s) => `${s.goal.name} (${s.lastTouched ? `last touched ${formatWeekShort(s.lastTouched)}` : 'never'})`))}.`,
+    )
+  } else {
+    lines.push(`Every goal had something on the week.`)
+  }
+  return lines.join(' ')
+}

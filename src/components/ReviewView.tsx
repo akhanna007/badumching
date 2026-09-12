@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Block, DayKey, List } from '../types'
 import { useStore, type BlockRef, type Loc } from '../store'
 import { carryCount, formatWeekRange, formatWeekTitle, reviewStats, weekNumber } from '../week'
+import { describeBalance, goalBalance, goals } from '../goals'
 import { snoozeReview } from '../review'
 
 const DAY_LABEL: Record<DayKey, string> = {
@@ -222,12 +223,19 @@ export function ReviewView() {
   const open = useStore((s) => s.reviewOpen)
   const setReviewOpen = useStore((s) => s.setReviewOpen)
   const week = useStore((s) => s.data.archive[0])
+  const archive = useStore((s) => s.data.archive)
+  const goalList = useStore((s) => goals(s.data))
   const notes = useStore((s) => s.data.week.days.notes)
   const lists = useStore((s) => s.data.lists)
   const markReviewed = useStore((s) => s.markReviewed)
   const notify = useStore((s) => s.notify)
 
   const stats = useMemo(() => (week ? reviewStats(week) : null), [week])
+  // Where last week's finished time went, goal by goal, and which goals got nothing.
+  const goalText = useMemo(
+    () => (week && goalList.length ? describeBalance(goalBalance(goalList, week, archive.slice(1)), 'last week') : null),
+    [week, goalList, archive],
+  )
   const items = useMemo(
     () => [...triageItems(notes)].sort((a, b) => carryCount(b.block) - carryCount(a.block)),
     [notes],
@@ -330,6 +338,7 @@ export function ReviewView() {
           </div>
         </div>
       </section>
+      {goalText && <p className="review-goals">{goalText}</p>}
 
       <div className="review-cols">
         <section className="day-card review-card" aria-label="To triage">

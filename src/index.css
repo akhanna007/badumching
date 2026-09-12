@@ -4645,3 +4645,14 @@ kbd.key {
   line-height: 1.55;
   color: var(--muted);
 }
+
+/* The review's line on goals: where the finished time went. */
+.review-goals {
+  margin: -2px 0 14px;
+  font-family: var(--body-serif);
+  font-style: italic;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--muted);
+  text-wrap: pretty;
+}

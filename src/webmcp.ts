@@ -6,7 +6,7 @@ import { carryCount, formatWeekRange, formatWeekShort, parseISODate, reviewStats
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
-import { goalById, goals as goalsOf, goalStats, readout, weekAlignment, weekLinks, type Goal } from './goals'
+import { describeBalance, goalBalance, goalById, goals as goalsOf, goalStats, readout, weekAlignment, weekLinks, type Goal } from './goals'
 
 /**
  * WebMCP tools: the planner's actions exposed to browser agents through document.modelContext.
@@ -659,6 +659,195 @@ export const TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'goal_balance',
+    description:
+      'Where a week\'s finished work went, goal by goal: the share of estimated time behind done to-dos for each goal, what was finished without a goal, what is still open per goal, and which goals are starving (nothing planned on the week at all, with when each was last touched). Answers "which goals got nothing this week?" and "where did my time go?". Notes doesn\'t count as planned.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        week: { type: 'string', description: '"this" (default), "last", or a date inside a past week as YYYY-MM-DD.' },
+      },
+    },
+    annotations: { readOnlyHint: true },
+    execute: ({ week }) => {
+      const { data } = useStore.getState()
+      const goalList = goalsOf(data)
+      if (!goalList.length) {
+        return data.settings.goalsPageId
+          ? 'The goals page has no Goal blocks yet, so there is nothing to balance.'
+          : 'No goals page yet. Open a page and press "Use for goals" in its header; its Goal blocks become the goals.'
+      }
+      const q = str(week).trim().toLowerCase()
+      let w: Week
+      let earlier: Week[]
+      let when: string
+      if (!q || q === 'this' || q === 'this week' || q === 'current') {
+        w = data.week
+        earlier = data.archive
+        when = 'this week'
+      } else {
+        w = q === 'last' || q === 'last week' ? archivedWeek('') : archivedWeek(q)
+        const at = data.archive.findIndex((x) => x.id === w.id)
+        earlier = data.archive.slice(at + 1)
+        when = `the week of ${formatWeekShort(w.start)}`
+      }
+      const b = goalBalance(goalList, w, earlier)
+      const rows = b.goals.map((s) => {
+        if (s.starving) return `◎ ${s.goal.name} — nothing planned${s.lastTouched ? ` · last touched ${formatWeekShort(s.lastTouched)}` : ' · never touched'}`
+        const share = b.totalDoneMinutes && s.doneMinutes ? ` · ${Math.round((s.doneMinutes / b.totalDoneMinutes) * 100)}% of finished time` : ''
+        return `◎ ${s.goal.name} — finished ${formatMinutes(s.doneMinutes)} (${s.doneCount} done)${share} · open ${formatMinutes(s.openMinutes)} (${s.openCount})`
+      })
+      return `${describeBalance(b, when)}\n\n${rows.join('\n')}${b.unlinkedDoneCount ? `\nNot on a goal — finished ${formatMinutes(b.unlinkedDoneMinutes)} (${b.unlinkedDoneCount} done)` : ''}`
+    },
+  },
+  {
+    name: 'goal_context',
+    description:
+      'Everything an agent needs to propose next steps for one goal: what is on the week for it (done and open, with estimates), what is waiting under it on the goals page, what past weeks did for it, and how many free hours each weekday still has. Read this, then propose a few concrete next actions with a day and an estimate each, show them to the user, and add them with plan_goal only after they agree.',
+    inputSchema: {
+      type: 'object',
+      properties: { goal: { type: 'string', description: 'The goal, by name.' } },
+      required: ['goal'],
+    },
+    annotations: { readOnlyHint: true },
+    execute: ({ goal }) => {
+      const g = resolveGoal(str(goal))
+      const { data } = useStore.getState()
+      const lines: string[] = [`◎ ${g.name} (id ${shortId(g.id)})`]
+      const item = (b: Block) => `${describe(b).replace(/ \[goal:[^\]]*\]$/, '')} (id ${shortId(b.id)})`
+
+      const links = weekLinks(data.week, g.id)
+      lines.push(`This week: ${readout(goalStats(data.week, data.archive, g.id))}`)
+      for (const l of links) lines.push(`  ${DAY_LABEL[l.day]}: ${item(l.block)}`)
+
+      const waiting = g.block.children ?? []
+      lines.push(waiting.length ? `Waiting under the goal (not on a day yet):` : 'Nothing is waiting under the goal.')
+      for (const b of waiting) lines.push(`  ${item(b)}`)
+
+      const past = data.archive.map((w) => ({ w, links: weekLinks(w, g.id) })).filter((x) => x.links.length).slice(0, 6)
+      if (!past.length) lines.push('No past week has anything for this goal yet.')
+      else {
+        lines.push('Past weeks:')
+        for (const { w, links: ls } of past) {
+          lines.push(`  Week of ${formatWeekShort(w.start)}: ${ls.map((l) => describe(l.block).replace(/ \[goal:[^\]]*\]$/, '')).join('; ')}`)
+        }
+      }
+
+      const capacity = (data.settings.dayHours ?? DEFAULT_DAY_HOURS) * 60
+      const room = (['mon', 'tue', 'wed', 'thu', 'fri'] as DayKey[]).map((d) => {
+        const used = totalMinutes(dayLoad(data.week.days[d]))
+        const free = capacity - used
+        return `${DAY_SHORT[d]} ${free > 0 ? `${formatMinutes(free)} free` : free === 0 ? 'full' : `over by ${formatMinutes(-free)}`}`
+      })
+      lines.push(`Room this week (of ${formatMinutes(capacity)} a day): ${room.join(', ')}.`)
+      lines.push(
+        'Next: propose 3–5 concrete next actions for this goal, each with a day that has room (or "under the goal" to leave it waiting) and an estimate. Show them to the user as a list and ask. Only when they say yes, call plan_goal with exactly those items and confirmed: true.',
+      )
+      return lines.join('\n')
+    },
+  },
+  {
+    name: 'plan_goal',
+    description:
+      'Add an agreed set of next actions for a goal, each linked to it: on a day of this week, or under the goal on the goals page to wait there. Call this only after the user has seen the exact items (text, day, estimate) and agreed; the call is refused otherwise.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', description: 'The goal, by name.' },
+        items: {
+          type: 'array',
+          description: 'The actions the user agreed to, in order. At most 8.',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'The action, as agreed.' },
+              where: { type: 'string', description: 'A day (Monday…Friday, Weekend, today, tomorrow), or "goal" to leave it waiting under the goal. Defaults to "goal".' },
+              estimate: { type: 'string', description: 'How long it will take, such as 30m, 2h, or 1h30. Optional.' },
+            },
+            required: ['text'],
+          },
+        },
+        confirmed: { type: 'boolean', description: 'true only after the user has seen this exact list and said yes. Never set it on your own.' },
+      },
+      required: ['goal', 'items', 'confirmed'],
+    },
+    annotations: { consequentialHint: true },
+    execute: ({ goal, items, confirmed }) => {
+      if (confirmed !== true) {
+        throw new ToolError('Not added. Show the user the exact items first (text, day, estimate), ask, and call again with confirmed: true once they agree.')
+      }
+      const g = resolveGoal(str(goal))
+      const { data } = useStore.getState()
+      const pageId = data.settings.goalsPageId
+      if (!pageId) throw new ToolError('There is no goals page any more; press "Use for goals" on a page first.')
+      const list = Array.isArray(items) ? (items as Args[]) : []
+      if (!list.length) throw new ToolError('Give at least one item: { text, where?, estimate? }.')
+      if (list.length > 8) throw new ToolError('At most 8 items in one plan; agree on the first 8 and add the rest separately.')
+      const added: string[] = []
+      for (const it of list) {
+        const text = str(it.text).trim()
+        if (!text) throw new ToolError('Every item needs text.')
+        const w = str(it.where).trim().toLowerCase()
+        const est = str(it.estimate).trim()
+        const minutes = est ? parseMinutes(est) : undefined
+        if (est && !minutes) throw new ToolError(`"${est}" is not a length of time; use 30m, 2h, or 1h30.`)
+        const extra = { goalId: g.id, ...(minutes ? { minutes } : {}) }
+        if (!w || w === 'goal' || w === 'under the goal' || w === 'waiting') {
+          useStore.getState().addBlock({ kind: 'list', listId: pageId }, esc(text), 'todo', g.id, extra)
+          added.push(`"${text}" under the goal${minutes ? ` (${formatMinutes(minutes)})` : ''}`)
+          continue
+        }
+        const place = resolvePlace(w)
+        if (place.loc?.kind !== 'day') throw new ToolError(`"${it.where}" is not a day of this week. Use Monday…Friday, Weekend, today, tomorrow, or "goal".`)
+        useStore.getState().addBlock(place.loc, esc(text), 'todo', undefined, extra)
+        added.push(`"${text}" on ${place.label}${minutes ? ` (${formatMinutes(minutes)})` : ''}`)
+      }
+      return `Added for "${g.name}": ${added.join('; ')}.`
+    },
+  },
+  {
+    name: 'get_stale',
+    description:
+      'The items that keep getting pushed: open to-dos on the week that have rolled over at least once, longest-carried first, each with where it sits, its estimate, its goal and its id, plus how much room today has. Made for a walk-through: for each one, do it today (move_item to today, or complete_item), pick a day (move_item), park it (move_item to Icebox or a page), or drop it (delete_item).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        weeks: { type: 'number', description: 'Only items carried at least this many weeks. Defaults to 1.' },
+        limit: { type: 'number', description: 'How many to list. Defaults to 20.' },
+      },
+    },
+    annotations: { readOnlyHint: true },
+    execute: ({ weeks, limit }) => {
+      const min = Math.max(1, Math.floor(Number(weeks) || 1))
+      const max = Math.max(1, Math.floor(Number(limit) || 20))
+      const { data } = useStore.getState()
+      const stale = allItems()
+        .filter((f) => f.block.type === 'todo' && !f.block.done && carryCount(f.block) >= min)
+        .sort((a, b) => carryCount(b.block) - carryCount(a.block))
+      if (!stale.length) {
+        return min === 1 ? 'Nothing on the week has been carried over. Nothing to triage.' : `Nothing on the week has been carried ${min} weeks or more.`
+      }
+      const today = dayKeyForToday()
+      const capacity = (data.settings.dayHours ?? DEFAULT_DAY_HOURS) * 60
+      const free = capacity - totalMinutes(dayLoad(data.week.days[today]))
+      const room = today === 'weekend' ? 'It is the weekend, so nothing is timed today.' : `${DAY_LABEL[today]} has ${free > 0 ? `${formatMinutes(free)} free` : free === 0 ? 'no room left' : `no room left (over by ${formatMinutes(-free)})`}.`
+      const lines = [`${stale.length} item${stale.length === 1 ? '' : 's'} you keep pushing (carried ${min === 1 ? 'at least once' : `${min}+ weeks`}), longest first:`]
+      stale.slice(0, max).forEach((f, i) => {
+        const b = f.block
+        const goal = goalById(data, b.goalId)
+        const { minutes } = blockMinutes(b)
+        const bits = [weeksLabel(carryCount(b)), f.where, minutes ? formatMinutes(minutes) : null, goal ? `goal: ${goal.name}` : null].filter(Boolean)
+        lines.push(`${i + 1}. "${plain(b.text)}" · ${bits.join(' · ')} (id ${shortId(b.id)})`)
+      })
+      if (stale.length > max) lines.push(`… and ${stale.length - max} more; raise limit to see them.`)
+      lines.push(room)
+      lines.push(
+        'Go one at a time: say what it is and how long it has waited, then ask. Do it today → move_item to today (complete_item if it is already done); pick a day → move_item; park it → move_item to Icebox or a page; drop it → delete_item. Never change anything without an answer.',
+      )
+      return lines.join('\n')
+    },
+  },
+  {
     name: 'set_appearance',
     description:
       'Change how the planner looks: light, auto or dark theme; the accent colour (iris, teal, green, amber, rose, graphite, or any hex colour); and sans or serif body text. Set one or several at once.',
@@ -1034,6 +1223,11 @@ export const TOOL_SPECS: ToolSpec[] = [
           (s.bestDay ? ` · best day ${DAY_LABEL[s.bestDay]}` : ''),
       )
       lines.push('By day: ' + s.days.map((d) => `${DAY_SHORT[d.key]} ${d.done}/${d.total}`).join(', '))
+      const goalList = goalsOf(useStore.getState().data)
+      if (goalList.length) {
+        const at = archive.findIndex((x) => x.id === w.id)
+        lines.push('Goals: ' + describeBalance(goalBalance(goalList, w, archive.slice(at + 1)), 'that week'))
+      }
       const done = s.doneByDay.flatMap((g) => g.blocks.map((b) => `${plain(b.text)} (${DAY_SHORT[g.key]})`))
       if (done.length) lines.push(`Done: ${done.slice(0, 8).join('; ')}${done.length > 8 ? `; +${done.length - 8} more` : ''}`)
       if (isLast) {
