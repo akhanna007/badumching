@@ -25,6 +25,10 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
 - Weekly review: get_review (how a past week went and what is waiting in Notes, with ids),
   finish_review (marks last week reviewed; anything left in Notes stays there)
 - Appearance: set_appearance
+- Routines: get_routines, add_routine (every weekday, with an estimate and goal), edit_routine, remove_routine;
+  edit_item takes repeat: true/false for a weekday to-do
+- Meetings: prep_meetings (a "Prep: …" to-do per imported meeting, day before or same day; lists its plan until confirmed)
+- Search: search (this week, every archived week and the pages; by words, goal, done/open and date range, newest first)
 - End of day: close_day (check off what got done, roll the rest to tomorrow or Notes, open the journal; describes
   its plan until confirmed)
 - Safety net: undo_last (takes back the last tool change, whole; stops if hand edits came after unless forced), redo_last

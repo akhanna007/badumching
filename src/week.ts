@@ -50,7 +50,15 @@ export const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri'] as const
 
 /** A fresh instance of a routine for one day; with a seed (the week and day), the same one on every device. */
 export function routineInstance(r: Routine, seed?: string): Block {
-  return { id: seed ? stableId(`routine:${r.id}:${seed}`) : uid(), type: 'todo', text: r.text, done: false, routineId: r.id }
+  return {
+    id: seed ? stableId(`routine:${r.id}:${seed}`) : uid(),
+    type: 'todo',
+    text: r.text,
+    done: false,
+    routineId: r.id,
+    ...(r.minutes ? { minutes: r.minutes } : {}),
+    ...(r.goalId ? { goalId: r.goalId } : {}),
+  }
 }
 
 /** Give every weekday an instance of each routine it doesn't have yet. */

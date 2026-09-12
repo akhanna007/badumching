@@ -37,6 +37,8 @@ export interface Block {
   hue?: number
   /** The goal this item serves, by the goal block's id. Optional; most items have none. */
   goalId?: string
+  /** Prep to-dos: the meeting (its eventId) this one prepares for, so it is never added twice. */
+  prepFor?: string
 }
 
 /**
@@ -217,6 +219,10 @@ export interface Routine {
   id: string
   text: string
   repeat: 'weekdays'
+  /** Every instance takes this long; absent → no estimate. */
+  minutes?: number
+  /** Every instance serves this goal. */
+  goalId?: string
 }
 
 export interface AppData {

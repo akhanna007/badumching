@@ -1,8 +1,8 @@
-import type { Block, BlockType, DayKey, GanttTask, List, Theme, Week } from './types'
+import type { Block, BlockType, DayKey, GanttTask, List, Routine, Theme, Week } from './types'
 import { DAY_KEYS } from './types'
 import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
-import { carryCount, formatWeekRange, formatWeekShort, parseISODate, reviewStats, toISODate } from './week'
+import { carryCount, dayDate, formatWeekRange, formatWeekShort, parseISODate, reviewStats, toISODate } from './week'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
@@ -384,6 +384,19 @@ function notesToTriage(): Block[] {
 
 const weeksLabel = (n: number) => (n === 1 ? '1 week' : `${n} weeks`)
 
+/** A routine by its text (or id prefix); misses list what exists. */
+function findRoutine(query: string): Routine {
+  const q = query.trim().toLowerCase()
+  const { routines } = useStore.getState().data
+  if (!q) throw new ToolError(routines.length ? `Say which routine: ${routines.map((r) => `"${plain(r.text)}"`).join(', ')}.` : 'There are no routines yet.')
+  const byId = routines.filter((r) => r.id.startsWith(q))
+  const exact = routines.filter((r) => plain(r.text).toLowerCase() === q)
+  const hits = byId.length ? byId : exact.length ? exact : routines.filter((r) => plain(r.text).toLowerCase().includes(q))
+  if (hits.length === 1) return hits[0]
+  if (hits.length > 1) throw new ToolError(`"${query}" matches ${hits.length} routines: ${hits.map((r) => `"${plain(r.text)}"`).join(', ')}. Use more of the text.`)
+  throw new ToolError(`No routine matching "${query}". Routines: ${routines.map((r) => `"${plain(r.text)}"`).join(', ') || '(none)'}.`)
+}
+
 interface Prepared {
   loc: Loc
   parentId?: string
@@ -569,17 +582,31 @@ const RAW_SPECS: ToolSpec[] = [
         text: { type: 'string', description: 'New text for the item.' },
         type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'New kind of item.' },
         estimate: { type: 'string', description: 'How long it will take, such as 30m, 2h, or 1h30; "none" clears it.' },
+        repeat: { type: 'boolean', description: 'true makes a weekday to-do repeat every weekday (a routine); false stops it.' },
       },
       required: ['item'],
     },
-    execute: ({ item, where, text, type, estimate }) => {
+    execute: ({ item, where, text, type, estimate, repeat }) => {
       const f = findItem(str(item), str(where) || undefined)
       const newText = str(text).trim()
       const newType = str(type).trim().toLowerCase()
       const est = str(estimate).trim()
-      if (!newText && !newType && !est) throw new ToolError('Give new text, a new type, an estimate, or a mix of them.')
+      if (!newText && !newType && !est && typeof repeat !== 'boolean') throw new ToolError('Give new text, a new type, an estimate, repeat, or a mix of them.')
       const store = useStore.getState()
       const changes: string[] = []
+      if (typeof repeat === 'boolean') {
+        const { loc, parentId } = f.ref
+        if (loc.kind !== 'day' || loc.day === 'notes' || parentId || f.block.type !== 'todo' || f.block.eventId) {
+          throw new ToolError('Only a top-level to-do on a weekday can repeat. Move it to a day first.')
+        }
+        if (repeat && !f.block.routineId) {
+          store.setRepeat(loc, f.ref.id, true)
+          changes.push('it now repeats every weekday')
+        } else if (!repeat && f.block.routineId) {
+          store.setRepeat(loc, f.ref.id, false)
+          changes.push('it no longer repeats')
+        }
+      }
       if (est) {
         if (/^(none|clear|0)$/i.test(est)) {
           store.updateBlock(f.ref.loc, f.ref.id, { minutes: undefined }, f.ref.parentId)
@@ -934,6 +961,318 @@ const RAW_SPECS: ToolSpec[] = [
       lines.push(
         'Go one at a time: say what it is and how long it has waited, then ask. Do it today → move_item to today (complete_item if it is already done); pick a day → move_item; park it → move_item to Icebox or a page; drop it → delete_item. Never change anything without an answer.',
       )
+      return lines.join('\n')
+    },
+  },
+  {
+    name: 'get_routines',
+    description: 'The routines: to-dos that come back every weekday, each with its estimate, its goal, and how many of this week\'s instances are done.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    execute: () => {
+      const { data } = useStore.getState()
+      if (!data.routines.length) return 'No routines yet. add_routine makes one, or edit_item with repeat: true turns a weekday to-do into one.'
+      return data.routines
+        .map((r) => {
+          const goal = goalById(data, r.goalId)
+          const instances = (['mon', 'tue', 'wed', 'thu', 'fri'] as DayKey[]).flatMap((d) => data.week.days[d].filter((b) => b.routineId === r.id))
+          const done = instances.filter((b) => b.done).length
+          return `↻ ${plain(r.text)}${r.minutes ? ` (${formatMinutes(r.minutes)})` : ''}${goal ? ` [goal: ${goal.name}]` : ''} · every weekday · this week ${done} of ${instances.length} done (id ${shortId(r.id)})`
+        })
+        .join('\n')
+    },
+  },
+  {
+    name: 'add_routine',
+    description: 'Make a to-do that comes back every weekday, with an instance on each weekday of this week and of every week after. Give it an estimate so it counts toward each day\'s hours, and a goal if it serves one.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The routine, as the user phrased it.' },
+        estimate: { type: 'string', description: 'How long it takes each day, such as 20m or 1h. Optional.' },
+        goal: { type: 'string', description: 'A goal it serves, by name. Optional.' },
+      },
+      required: ['text'],
+    },
+    execute: ({ text, estimate, goal }) => {
+      const t = str(text).trim()
+      if (!t) throw new ToolError('Give the routine some text.')
+      const est = str(estimate).trim()
+      const minutes = est ? parseMinutes(est) : undefined
+      if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 20m, 1h, or 1h30.')
+      const g = str(goal).trim() ? resolveGoal(str(goal)) : undefined
+      const { data } = useStore.getState()
+      const dup = data.routines.find((r) => plain(r.text).toLowerCase() === t.toLowerCase())
+      if (dup) throw new ToolError(`"${t}" already repeats every weekday. edit_routine changes it; remove_routine stops it.`)
+      const id = useStore.getState().addRoutine(esc(t), { ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) })
+      return `"${t}" now repeats every weekday${minutes ? `, ${formatMinutes(minutes)} each` : ''}${g ? `, for the goal "${g.name}"` : ''}: it is on this week's Monday to Friday and comes back each Monday (id ${shortId(id)}).`
+    },
+  },
+  {
+    name: 'edit_routine',
+    description: 'Change a routine and every instance of it this week: its text, its estimate ("none" clears it), or its goal ("none" unlinks).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        routine: { type: 'string', description: 'The routine, by text or id.' },
+        text: { type: 'string', description: 'New text.' },
+        estimate: { type: 'string', description: 'New estimate, such as 20m; "none" clears it.' },
+        goal: { type: 'string', description: 'A goal by name, or "none".' },
+      },
+      required: ['routine'],
+    },
+    execute: ({ routine, text, estimate, goal }) => {
+      const r = findRoutine(str(routine))
+      const patch: Partial<Pick<Routine, 'text' | 'minutes' | 'goalId'>> = {}
+      const changes: string[] = []
+      const t = str(text).trim()
+      if (t) {
+        patch.text = esc(t)
+        changes.push(`it is now "${t}"`)
+      }
+      const est = str(estimate).trim()
+      if (est) {
+        if (/^(none|clear|0)$/i.test(est)) {
+          patch.minutes = undefined
+          changes.push('the estimate is cleared')
+        } else {
+          const minutes = parseMinutes(est)
+          if (!minutes) throw new ToolError('estimate should be a length of time, such as 20m or 1h, or none to clear it.')
+          patch.minutes = minutes
+          changes.push(`it takes ${formatMinutes(minutes)} each day`)
+        }
+      }
+      const gq = str(goal).trim()
+      if (gq) {
+        if (/^(none|no goal|clear|off)$/i.test(gq)) {
+          patch.goalId = undefined
+          changes.push('it is off its goal')
+        } else {
+          const g = resolveGoal(gq)
+          patch.goalId = g.id
+          changes.push(`it serves "${g.name}"`)
+        }
+      }
+      if (!changes.length) throw new ToolError('Give new text, an estimate, a goal, or a mix of them.')
+      useStore.getState().updateRoutine(r.id, patch)
+      return `Updated the routine "${plain(r.text)}": ${changes.join('; ')}.`
+    },
+  },
+  {
+    name: 'remove_routine',
+    description: 'Stop a routine. Its open instances this week go; any already done stay as ordinary to-dos.',
+    inputSchema: {
+      type: 'object',
+      properties: { routine: { type: 'string', description: 'The routine, by text or id.' } },
+      required: ['routine'],
+    },
+    annotations: { consequentialHint: true },
+    execute: ({ routine }) => {
+      const r = findRoutine(str(routine))
+      useStore.getState().removeRoutine(r.id)
+      return `"${plain(r.text)}" no longer repeats; this week's open copies are gone and the done ones stay.`
+    },
+  },
+  {
+    name: 'prep_meetings',
+    description:
+      'Give this week\'s meetings a prep to-do each: for every imported calendar event, a short "Prep: …" item on the day before (or the same day) with an estimate, linked to the meeting\'s goal if it has one. Meetings that already have prep or have already happened are skipped. Only this week is on the board; next week\'s meetings arrive with Monday\'s rollover and import, so ask again then. Without confirmed it only lists what it would add: read that back, ask, then call again with confirmed: true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        meetings: { type: 'array', items: { type: 'string' }, description: 'Which meetings, each by its text. Leave out for every meeting from today on.' },
+        estimate: { type: 'string', description: 'How long each prep takes, such as 15m or 30m. Defaults to 15m.' },
+        when: { type: 'string', enum: ['day before', 'same day'], description: 'Where the prep goes. Defaults to the day before; a Monday meeting\'s prep stays on Monday, since the week starts there.' },
+        confirmed: { type: 'boolean', description: 'true to add them. Leave it out to get the plan read back first.' },
+      },
+    },
+    annotations: { consequentialHint: true },
+    execute: ({ meetings, estimate, when, confirmed }) => {
+      const { data } = useStore.getState()
+      const est = str(estimate).trim()
+      const minutes = est ? parseMinutes(est) : 15
+      if (!minutes) throw new ToolError('estimate should be a length of time, such as 15m or 30m.')
+      const mode = str(when).trim().toLowerCase() || 'day before'
+      if (mode !== 'day before' && mode !== 'same day') throw new ToolError('when must be "day before" or "same day".')
+      const ORDER: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend']
+      const todayIdx = ORDER.indexOf(dayKeyForToday())
+      const dayOf = (f: Found): DayKey | null => (f.ref.loc.kind === 'day' && f.ref.loc.day !== 'notes' ? f.ref.loc.day : null)
+      const everything = allItems()
+      const all = everything.filter((f) => f.block.eventId && dayOf(f))
+      if (!all.length) return 'There are no meetings on this week. Import them (the ⋯ menu on the week) or add them, then ask again.'
+      const asked = Array.isArray(meetings) ? (meetings as unknown[]).map((q) => str(q)).filter((q) => q.trim()) : []
+      // Named meetings are matched among the meetings only, so a "Prep: …" item never shadows the meeting it is for.
+      const meetingByText = (q: string): Found => {
+        const lower = q.trim().toLowerCase()
+        const byId = all.filter((f) => f.block.id === q || f.block.id.startsWith(lower))
+        const exact = all.filter((f) => plain(f.block.text).toLowerCase() === lower)
+        const hits = byId.length ? byId : exact.length ? exact : all.filter((f) => plain(f.block.text).toLowerCase().includes(lower))
+        if (hits.length === 1) return hits[0]
+        if (hits.length > 1) throw new ToolError(`"${q}" matches ${hits.length} meetings: ${hits.map((f) => `"${plain(f.block.text)}" (${f.where})`).join('; ')}. Use more of the text or the id.`)
+        const other = everything.find((f) => plain(f.block.text).toLowerCase().includes(lower))
+        throw new ToolError(
+          other
+            ? `"${plain(other.block.text)}" is not an imported meeting; add_item can add prep for it by hand.`
+            : `No meeting matching "${q}" this week. Meetings: ${all.map((f) => `"${plain(f.block.text)}" (${f.where})`).join('; ')}.`,
+        )
+      }
+      const chosen = asked.length ? asked.map(meetingByText) : all.filter((f) => ORDER.indexOf(dayOf(f)!) >= todayIdx)
+      const prepped = new Set(everything.map((f) => f.block.prepFor).filter(Boolean))
+      const title = (b: Block) => plain(b.text).replace(/^\d{1,2}(?::\d{2})?\s*(?:am|pm)?\s*/i, '').trim() || 'meeting'
+      const capacity = (data.settings.dayHours ?? DEFAULT_DAY_HOURS) * 60
+      const room = (d: DayKey) => (d === 'weekend' ? 'no hours set' : (() => { const free = capacity - totalMinutes(dayLoad(data.week.days[d])); return free > 0 ? `${formatMinutes(free)} free` : free === 0 ? 'full' : `over by ${formatMinutes(-free)}` })())
+
+      interface Plan { f: Found; day: DayKey; target: DayKey; title: string; note: string }
+      const plans: Plan[] = []
+      const skipped: string[] = []
+      for (const f of chosen) {
+        const day = dayOf(f)!
+        const t = title(f.block)
+        const idx = ORDER.indexOf(day)
+        if (idx < todayIdx) {
+          skipped.push(`"${t}" on ${DAY_LABEL[day]} has already happened`)
+          continue
+        }
+        if (prepped.has(f.block.eventId!)) {
+          skipped.push(`"${t}" already has a prep item`)
+          continue
+        }
+        let target = day
+        let note = ''
+        if (mode === 'day before') {
+          if (idx === 0) note = ' (the week starts on Monday, so it stays on the day)'
+          else if (idx - 1 < todayIdx) note = ' (the day before has passed, so it goes on the day)'
+          else target = ORDER[idx - 1]
+        }
+        plans.push({ f, day, target, title: t, note })
+      }
+      if (!plans.length) {
+        return `Nothing to add${skipped.length ? `: ${skipped.join('; ')}` : ''}.`
+      }
+      const going = confirmed === true
+      const lines = [`${going ? 'Added' : 'Would add'} ${plans.length} prep item${plans.length === 1 ? '' : 's'}, ${formatMinutes(minutes)} each:`]
+      for (const p of plans) {
+        lines.push(`- "Prep: ${p.title}" on ${DAY_LABEL[p.target]} for ${DAY_LABEL[p.day]}'s ${plain(p.f.block.text)}${p.note} · ${DAY_LABEL[p.target]} ${room(p.target)}`)
+      }
+      if (skipped.length) lines.push(`Skipped: ${skipped.join('; ')}.`)
+      if (!going) {
+        lines.push('Read this back and ask. Call again with confirmed: true to add them; undo_last takes them all back.')
+        return lines.join('\n')
+      }
+      const byDay = new Map<DayKey, Block[]>()
+      for (const p of plans) {
+        const block: Block = {
+          ...newBlock('todo', esc(`Prep: ${p.title}`)),
+          minutes,
+          prepFor: p.f.block.eventId,
+          ...(p.f.block.goalId ? { goalId: p.f.block.goalId } : {}),
+        }
+        const xs = byDay.get(p.target)
+        if (xs) xs.push(block)
+        else byDay.set(p.target, [block])
+      }
+      const store = useStore.getState()
+      for (const [d, blocks] of byDay) store.insertBlocks({ kind: 'day', day: d }, undefined, blocks, undefined, false)
+      return lines.join('\n')
+    },
+  },
+  {
+    name: 'search',
+    description:
+      'Find items anywhere: this week, every archived week, and the pages (items, journal entries, board cards, social posts). Match by words in the text, by goal, by done or open, and by a date range (weeks and journal entries carry dates; page items don\'t, so a date range leaves them out). Newest first, so the first hit answers "when did I last touch X?"; goal + done + a date range answers "what did I finish for hiring in August?".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Words to look for in the text; all of them must appear. Optional when a goal is given.' },
+        goal: { type: 'string', description: 'Only items linked to this goal, by name.' },
+        status: { type: 'string', enum: ['any', 'done', 'open'], description: 'Only done or only open to-dos. Defaults to any.' },
+        from: { type: 'string', description: 'Earliest date, as YYYY-MM-DD. Weeks that touch the range count.' },
+        to: { type: 'string', description: 'Latest date, as YYYY-MM-DD.' },
+        where: { type: 'string', enum: ['all', 'week', 'archive', 'pages'], description: 'Where to look. Defaults to all.' },
+        limit: { type: 'number', description: 'How many hits to list. Defaults to 25.' },
+      },
+    },
+    annotations: { readOnlyHint: true },
+    execute: ({ query, goal, status, from, to, where, limit }) => {
+      const words = str(query).toLowerCase().split(/\s+/).filter(Boolean)
+      const g = str(goal).trim() ? resolveGoal(str(goal)) : undefined
+      if (!words.length && !g) throw new ToolError('Give some words to look for, a goal, or both.')
+      const want = str(status).trim().toLowerCase() || 'any'
+      if (!['any', 'done', 'open'].includes(want)) throw new ToolError('status must be any, done or open.')
+      const lo = str(from).trim()
+      const hi = str(to).trim()
+      if ((lo && !isIsoDate(lo)) || (hi && !isIsoDate(hi))) throw new ToolError('from and to must be dates written as YYYY-MM-DD.')
+      const scope = str(where).trim().toLowerCase() || 'all'
+      if (!['all', 'week', 'archive', 'pages'].includes(scope)) throw new ToolError('where must be all, week, archive or pages.')
+      const max = Math.max(1, Math.floor(Number(limit) || 25))
+      const { data } = useStore.getState()
+
+      const dated = !!(lo || hi)
+      const inRange = (start: string, end = start) => (!lo || end >= lo) && (!hi || start <= hi)
+      const matches = (b: Block) => {
+        if (g && b.goalId !== g.id) return false
+        if (want === 'done' && !(b.type === 'todo' && b.done)) return false
+        if (want === 'open' && !(b.type === 'todo' && !b.done)) return false
+        if (words.length) {
+          const t = plain(b.text).toLowerCase()
+          if (!words.every((w) => t.includes(w))) return false
+        }
+        return true
+      }
+      interface Hit { place: string; block: Block }
+      const hits: Hit[] = []
+      let inWeek = 0
+      let inArchive = 0
+      let onPages = 0
+      const collect = (blocks: Block[], place: string, bump: () => void) => {
+        for (const b of blocks) {
+          if (matches(b)) {
+            hits.push({ place, block: b })
+            bump()
+          }
+          if (b.children?.length) collect(b.children, place, bump)
+        }
+      }
+      const weekEnd = (w: Week) => toISODate(dayDate(w.start, 6))
+      if (scope === 'all' || scope === 'week') {
+        if (inRange(data.week.start, weekEnd(data.week))) {
+          for (const d of DAY_KEYS) collect(data.week.days[d], `This week · ${DAY_LABEL[d]}`, () => inWeek++)
+        }
+      }
+      if (scope === 'all' || scope === 'archive') {
+        for (const w of data.archive) {
+          if (!inRange(w.start, weekEnd(w))) continue
+          for (const d of DAY_KEYS) collect(w.days[d], `Week of ${formatWeekShort(w.start)} · ${DAY_LABEL[d]}`, () => inArchive++)
+        }
+      }
+      if ((scope === 'all' || scope === 'pages')) {
+        for (const l of data.lists) {
+          const bump = () => onPages++
+          if (!dated) {
+            collect(l.items, l.name, bump)
+            if (l.template) collect(l.template, `${l.name} › template`, bump)
+            for (const c of l.columns ?? []) collect(c.blocks, `${l.name} › ${c.name}`, bump)
+          }
+          for (const e of l.entries ?? []) if (inRange(e.date)) collect(e.blocks, `${l.name} · ${e.date}`, bump)
+          for (const [date, bs] of Object.entries(l.schedule ?? {})) if (inRange(date)) collect(bs, `${l.name} · ${date}`, bump)
+        }
+      }
+
+      const what = [words.length ? `"${words.join(' ')}"` : null, g ? `goal "${g.name}"` : null, want !== 'any' ? want : null].filter(Boolean).join(', ')
+      const span = lo || hi ? ` between ${lo || 'the start'} and ${hi || 'now'}` : ''
+      if (!hits.length) return `Nothing matches ${what}${span}${dated && scope !== 'archive' && scope !== 'week' ? ' (page items have no dates, so a date range skips them)' : ''}.`
+      const lines = [`${hits.length} hit${hits.length === 1 ? '' : 's'} for ${what}${span}: ${inWeek} this week, ${inArchive} in past weeks, ${onPages} on pages.`]
+      const newest = hits.find((h) => h.place.startsWith('This week') || h.place.startsWith('Week of'))
+      if (newest) lines.push(`Last touched: ${newest.place} — ${describe(newest.block)}.`)
+      let last = ''
+      for (const h of hits.slice(0, max)) {
+        if (h.place !== last) {
+          lines.push(`${h.place}:`)
+          last = h.place
+        }
+        lines.push(`  ${describe(h.block)} (id ${shortId(h.block.id)})`)
+      }
+      if (hits.length > max) lines.push(`… and ${hits.length - max} more; raise limit or narrow the search.`)
       return lines.join('\n')
     },
   },

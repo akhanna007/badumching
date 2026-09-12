@@ -14,6 +14,7 @@ import type {
   List,
   Meeting,
   PageKind,
+  Routine,
   Theme,
   Week,
 } from './types'
@@ -426,6 +427,12 @@ interface Store {
   deleteBlock(loc: Loc, id: string, parentId?: string): void
   /** Make a day's to-do repeat every weekday (or stop it repeating). */
   setRepeat(loc: Loc, id: string, on: boolean): void
+  /** A new routine, with an instance on each weekday of this week; returns its id. */
+  addRoutine(text: string, extra?: Pick<Routine, 'minutes' | 'goalId'>): string
+  /** Change a routine and every instance of it this week. `minutes`/`goalId` set to undefined clear them. */
+  updateRoutine(id: string, patch: Partial<Pick<Routine, 'text' | 'minutes' | 'goalId'>>): void
+  /** Stop a routine: its open instances this week go; done ones stay as plain to-dos. */
+  removeRoutine(id: string): void
   /** Move a top-level block into a container, at `index` or the end; within its own list, a reorder. */
   moveBlock(from: Loc, id: string, to: Loc, index?: number): void
   /** Tab: nest the block under its previous sibling. */
@@ -726,7 +733,13 @@ export const useStore = create<Store>((set, get) => {
         if (!block) return d
         if (on) {
           if (block.routineId) return d
-          const routine = { id: uid(), text: block.text, repeat: 'weekdays' as const }
+          const routine: Routine = {
+            id: uid(),
+            text: block.text,
+            repeat: 'weekdays',
+            ...(block.minutes ? { minutes: block.minutes } : {}),
+            ...(block.goalId ? { goalId: block.goalId } : {}),
+          }
           const days = {
             ...d.week.days,
             [loc.day]: d.week.days[loc.day].map((b) => (b.id === id ? { ...b, routineId: routine.id } : b)),
@@ -750,6 +763,46 @@ export const useStore = create<Store>((set, get) => {
           ]),
         ) as Week['days']
         return { ...d, routines: d.routines.filter((r) => r.id !== routineId), week: { ...d.week, days } }
+      })
+    },
+
+    addRoutine: (text, extra) => {
+      const routine: Routine = { id: uid(), text, repeat: 'weekdays', ...extra }
+      update((d) => ({ ...d, routines: [...d.routines, routine], week: stampRoutines(d.week, [routine]) }))
+      return routine.id
+    },
+
+    updateRoutine: (id, patch) => {
+      update((d) => {
+        const routine = d.routines.find((r) => r.id === id)
+        if (!routine) return d
+        const next: Routine = { ...routine, ...patch }
+        const onInstance = (b: Block): Block => {
+          if (b.routineId !== id) return b
+          const out: Block = { ...b }
+          if (patch.text !== undefined) out.text = patch.text
+          if ('minutes' in patch) out.minutes = patch.minutes
+          if ('goalId' in patch) out.goalId = patch.goalId
+          return out
+        }
+        const days = Object.fromEntries(DAY_KEYS.map((k) => [k, d.week.days[k].map(onInstance)])) as Week['days']
+        return { ...d, routines: d.routines.map((r) => (r.id === id ? next : r)), week: { ...d.week, days } }
+      })
+    },
+
+    removeRoutine: (id) => {
+      update((d) => {
+        if (!d.routines.some((r) => r.id === id)) return d
+        const days = Object.fromEntries(
+          DAY_KEYS.map((k) => [
+            k,
+            d.week.days[k].flatMap((b) => {
+              if (b.routineId !== id) return [b]
+              return b.done ? [{ ...b, routineId: undefined }] : []
+            }),
+          ]),
+        ) as Week['days']
+        return { ...d, routines: d.routines.filter((r) => r.id !== id), week: { ...d.week, days } }
       })
     },
 

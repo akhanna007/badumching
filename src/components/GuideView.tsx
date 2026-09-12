@@ -119,6 +119,40 @@ const SPECIAL: Special[] = [
     ],
   },
   {
+    title: 'Routines',
+    blurb:
+      'A to-do that comes back every weekday, with an estimate that counts toward each day’s hours and a goal if it serves one. It lands on this week’s Monday to Friday at once and on every week after. Any weekday to-do can be turned into one, and stopping a routine keeps the copies you already ticked off.',
+    tools: ['add_routine', 'edit_routine', 'remove_routine', 'get_routines'],
+    prompts: [
+      'Every weekday, twenty minutes of inbox.',
+      'Make the stand-up notes repeat every weekday.',
+      'The inbox routine is thirty minutes now, and it’s for the hiring goal.',
+      'Stop the inbox routine.',
+    ],
+  },
+  {
+    title: 'Meeting prep',
+    blurb:
+      'Gives each imported meeting a short “Prep: …” to-do with an estimate, on the day before or the same day, linked to the meeting’s goal if it has one. Meetings that already have prep or have passed are skipped. Only this week is on the board, so for next week ask again on Monday once its meetings are in.',
+    tools: ['prep_meetings'],
+    prompts: [
+      'Make sure I have time to prep for my meetings this week, the day before.',
+      'Add half an hour of prep for the roadmap review, same day.',
+      'Prep for Thursday’s meetings.',
+    ],
+  },
+  {
+    title: 'Look back',
+    blurb:
+      'Searches this week, every archived week and the pages at once, by words, by goal, by done or open, and by date range, newest first. The top hit is the last time something was touched; a goal plus “done” plus a month is what you finished for it.',
+    tools: ['search'],
+    prompts: [
+      'When did I last touch the migration?',
+      'What did I finish for hiring in August?',
+      'Find everything about the offsite.',
+    ],
+  },
+  {
     title: 'Wrap up the day',
     blurb:
       'One call closes the day: it checks off what you say got done, moves the rest of the day’s open to-dos to tomorrow (or to Notes on a Friday), leaves meetings and repeating to-dos alone, and opens today’s journal entry with a line if you gave one. It reads the plan back first, and one “put that back” undoes all of it.',
