@@ -3,6 +3,22 @@ import { DAY_KEYS } from './types'
 
 const uid = () => crypto.randomUUID()
 
+/**
+ * An id derived from a seed, for blocks the app makes on its own (rollover copies, routine
+ * instances). Two devices that derive the same block get the same id, so sync merges them
+ * instead of keeping one of each.
+ */
+export function stableId(seed: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x9747b28c
+  for (let i = 0; i < seed.length; i++) {
+    const c = seed.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = Math.imul(h2 ^ c, 0x01000193)
+  }
+  return `s${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`
+}
+
 export function toISODate(d: Date): string {
   const y = d.getFullYear()
   const m = String(d.getMonth() + 1).padStart(2, '0')
@@ -32,9 +48,9 @@ export function emptyWeek(start: string): Week {
 
 export const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri'] as const
 
-/** A fresh instance of a routine for one day. */
-export function routineInstance(r: Routine): Block {
-  return { id: uid(), type: 'todo', text: r.text, done: false, routineId: r.id }
+/** A fresh instance of a routine for one day; with a seed (the week and day), the same one on every device. */
+export function routineInstance(r: Routine, seed?: string): Block {
+  return { id: seed ? stableId(`routine:${r.id}:${seed}`) : uid(), type: 'todo', text: r.text, done: false, routineId: r.id }
 }
 
 /** Give every weekday an instance of each routine it doesn't have yet. */
@@ -47,7 +63,7 @@ export function stampRoutines(week: Week, routines: Routine[]): Week {
     // After the calendar events, ahead of the day's other to-dos.
     let cut = 0
     while (cut < days[k].length && days[k][cut].eventId) cut++
-    days[k] = [...days[k].slice(0, cut), ...missing.map(routineInstance), ...days[k].slice(cut)]
+    days[k] = [...days[k].slice(0, cut), ...missing.map((r) => routineInstance(r, `${week.start}:${k}`)), ...days[k].slice(cut)]
   }
   return { ...week, days }
 }
@@ -106,12 +122,15 @@ export function migrate(data: AppData): AppData {
  * rollover. Events belong to their week and recurring to-dos regenerate, so
  * neither is carried.
  */
-function unfinishedTodos(blocks: Block[]): Block[] {
+function unfinishedTodos(blocks: Block[], seed: string): Block[] {
   return blocks.flatMap((b) => {
-    const nested = b.children?.length ? unfinishedTodos(b.children) : []
+    const nested = b.children?.length ? unfinishedTodos(b.children, seed) : []
     if (b.eventId || b.routineId) return nested
     if (b.type === 'todo' && !b.done) {
-      return [{ ...b, id: uid(), children: undefined, carried: true, carries: (b.carries ?? 0) + 1 }, ...nested]
+      return [
+        { ...b, id: stableId(`carry:${b.id}:${seed}`), children: undefined, carried: true, carries: (b.carries ?? 0) + 1 },
+        ...nested,
+      ]
     }
     return nested
   })
@@ -121,14 +140,14 @@ function unfinishedTodos(blocks: Block[]): Block[] {
  * Fresh copies with completed to-dos removed; other block types survive, and
  * the to-dos still open have sat through one more rollover.
  */
-function pruneDone(blocks: Block[]): Block[] {
+function pruneDone(blocks: Block[], seed: string): Block[] {
   return blocks
     .filter((b) => !(b.type === 'todo' && b.done))
     .map((b) => ({
       ...b,
-      id: uid(),
+      id: stableId(`keep:${b.id}:${seed}`),
       carries: b.type === 'todo' ? (b.carries ?? 0) + 1 : b.carries,
-      children: b.children && pruneDone(b.children),
+      children: b.children && pruneDone(b.children, seed),
     }))
 }
 
@@ -136,16 +155,19 @@ function pruneDone(blocks: Block[]): Block[] {
  * If the stored week is older than the current one: archive it untouched,
  * start a fresh week, and copy unfinished weekday to-dos into Notes for
  * triage (marked `carried`). Notes keeps everything except completed to-dos.
+ * Everything the rollover creates gets an id derived from what it came from,
+ * so two devices rolling the same week over produce the same blocks and sync
+ * merges them rather than doubling them.
  */
 export function rolloverIfNeeded(data: AppData): AppData {
   const current = weekStart()
   if (data.week.start >= current) return data
 
   const carried = DAY_KEYS.filter((k) => k !== 'notes').flatMap((k) =>
-    unfinishedTodos(data.week.days[k]),
+    unfinishedTodos(data.week.days[k], current),
   )
-  const fresh = stampRoutines(emptyWeek(current), data.routines ?? [])
-  fresh.days.notes = [...pruneDone(data.week.days.notes), ...carried]
+  const fresh = stampRoutines({ ...emptyWeek(current), id: stableId(`week:${current}`) }, data.routines ?? [])
+  fresh.days.notes = [...pruneDone(data.week.days.notes, current), ...carried]
 
   return { ...data, week: fresh, archive: [data.week, ...data.archive] }
 }
@@ -238,7 +260,7 @@ export function reviewStats(week: Week): ReviewStats {
   })).filter((g) => g.blocks.length > 0)
   const done = doneByDay.reduce((n, g) => n + g.blocks.length, 0)
   const doneOnDays = days.reduce((n, d) => n + d.done, 0)
-  const carried = dayKeys.flatMap((k) => unfinishedTodos(week.days[k])).length
+  const carried = dayKeys.flatMap((k) => unfinishedTodos(week.days[k], week.start)).length
   const planned = doneOnDays + carried
   const best = days.reduce<DayStat | null>((b, d) => (d.done > 0 && (!b || d.done > b.done) ? d : b), null)
   return {

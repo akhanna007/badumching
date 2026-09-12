@@ -2,17 +2,25 @@ import { create } from 'zustand'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import type { AppData } from './types'
 import { supabase } from './supabase'
+import { storage } from './storage'
 import { useStore } from './store'
 import { migrate, rolloverIfNeeded } from './week'
-import { migrateCovers, withoutEmbeddedImages } from './covers'
+import { isDataUrl, migrateCovers, withoutEmbeddedImages } from './covers'
+import { deepEqual, mergeDocs } from './merge'
 
 /**
  * Keeps the planner document in sync with Supabase for a signed-in user.
  *
- * The model is deliberately simple: one JSON document per user, newest `updatedAt`
- * wins. localStorage stays the source on this device (the app works offline and
- * signed out exactly as before); every local change is pushed after a short pause,
- * and Realtime brings other devices' saves back here.
+ * One JSON document per user. localStorage stays the source on this device (the app works
+ * offline and signed out exactly as before). Every local change is pushed after a short pause,
+ * and other devices' saves come back through Realtime, a cheap periodic check, and whenever
+ * the window is looked at again.
+ *
+ * Nothing is ever replaced wholesale: this device remembers the copy it last synced (`base`),
+ * and a push only lands if the cloud still holds that copy. If another device wrote first, its
+ * document and this one are merged block by block against the base (see merge.ts) and the
+ * merged result is pushed instead. Realtime events for a document over 1 MiB arrive without
+ * the document, so they trigger a fetch rather than being dropped.
  */
 
 export type SyncStatus = 'unconfigured' | 'signed-out' | 'syncing' | 'synced' | 'error'
@@ -23,6 +31,8 @@ interface SyncState {
   error: string | null
   /** When the last push or pull finished (ms since epoch). */
   syncedAt: number | null
+  /** True while this device holds changes the cloud copy doesn't have yet. */
+  pending: boolean
 }
 
 export const useSync = create<SyncState>(() => ({
@@ -30,22 +40,85 @@ export const useSync = create<SyncState>(() => ({
   email: null,
   error: null,
   syncedAt: null,
+  pending: false,
 }))
 
 const TABLE = 'planners'
-/** localStorage ring of this device's documents from just before sync replaced them (newest first). */
+/** localStorage ring of this device's documents from just before a merge changed them (newest first). */
 export const BACKUPS_KEY = 'badumching:backups'
 const MAX_BACKUPS = 3
 /** Set once a device has synced with an account; until then the cloud copy is the truth. */
 const joinedKey = (uid: string) => `badumching:synced:${uid}`
+/** IndexedDB key of the document this device last knew the cloud to hold. */
+const baseKey = (uid: string) => `base:${uid}`
 /** How long after the last edit to push (ms). Typing produces many edits; one upload is plenty. */
 const PUSH_DELAY = 800
+/** How often an open window asks whether the cloud copy moved on. A tiny request; Realtime is the fast path. */
+const CHECK_EVERY = 30_000
+const RETRY_MIN = 5_000
+const RETRY_MAX = 60_000
+/** Conflict rounds one push goes through before giving the other device a moment. */
+const MAX_ROUNDS = 5
 
 let userId: string | null = null
-let pushTimer: number | undefined
 let channel: RealtimeChannel | null = null
-/** True while a remote document is being applied, so the store listener doesn't push it straight back. */
+let pushTimer: number | undefined
+let retryTimer: number | undefined
+let retryDelay = RETRY_MIN
+let rebuildTimer: number | undefined
+let rebuildDelay = RETRY_MIN
+let lastCheck = 0
+/** True while a document from elsewhere is being applied, so the store listener doesn't push it straight back. */
 let applyingRemote = false
+/** The document as the cloud last had it, as far as this device knows. Merges are measured against it. */
+let base: AppData | null = null
+/** Cloud steps run one after another, so a pull never lands in the middle of a push. */
+let queue: Promise<void> = Promise.resolve()
+
+/* ---------- a little IndexedDB, for the base document (too big for localStorage) ---------- */
+
+const DB_NAME = 'badumching-sync'
+const DB_STORE = 'kv'
+let db: Promise<IDBDatabase> | null = null
+
+function openDb(): Promise<IDBDatabase> {
+  db ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, 1)
+    req.onupgradeneeded = () => req.result.createObjectStore(DB_STORE)
+    req.onsuccess = () => resolve(req.result)
+    req.onerror = () => reject(req.error)
+  })
+  return db
+}
+
+async function kvGet<T>(key: string): Promise<T | null> {
+  try {
+    const d = await openDb()
+    return await new Promise<T | null>((resolve, reject) => {
+      const req = d.transaction(DB_STORE).objectStore(DB_STORE).get(key)
+      req.onsuccess = () => resolve((req.result as T | undefined) ?? null)
+      req.onerror = () => reject(req.error)
+    })
+  } catch {
+    return null
+  }
+}
+
+async function kvSet(key: string, value: unknown): Promise<void> {
+  try {
+    const d = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = d.transaction(DB_STORE, 'readwrite')
+      tx.objectStore(DB_STORE).put(value, key)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+  } catch {
+    // Without IndexedDB the base lives in memory only; the next start reconciles by union instead.
+  }
+}
+
+/* ---------- documents ---------- */
 
 /** The document as stored remotely: API keys the user pasted stay on this device. */
 function forRemote(data: AppData): AppData {
@@ -64,6 +137,22 @@ function withLocalOnly(remote: AppData, local: AppData): AppData {
 }
 
 const stamp = (d: AppData) => d.updatedAt ?? 0
+
+/** The stamp for a document that supersedes `over`, even when that device's clock ran ahead. */
+const after = (over: AppData) => Math.max(Date.now(), stamp(over) + 1)
+
+/** Whether two documents say the same thing, stamps and device-only keys aside. */
+function sameContent(a: AppData, b: AppData): boolean {
+  const norm = (d: AppData) => {
+    const { updatedAt: _s, ...rest } = forRemote(d)
+    void _s
+    return rest
+  }
+  return deepEqual(norm(a), norm(b))
+}
+
+const isDoc = (x: unknown): x is AppData =>
+  typeof x === 'object' && x !== null && 'week' in x && 'lists' in x && 'archive' in x
 
 /** How much the user has actually written: blocks on the week, archived weeks, page items, journal text. */
 export function contentCount(d: AppData): number {
@@ -91,12 +180,18 @@ export function listBackups(): Backup[] {
   }
 }
 
-/** Keep a copy of a document before sync replaces it. Embedded covers and photos are left out to fit in storage. */
+/** Keep a copy of a document before sync changes it. Embedded covers and photos are left out to fit in storage. */
 function saveBackup(data: AppData) {
   if (contentCount(data) === 0) return
   const settings = { ...data.settings }
-  if (settings.cover?.startsWith('data:')) delete settings.cover
-  const slim = withoutEmbeddedImages({ ...data, settings })
+  if (isDataUrl(settings.cover)) delete settings.cover
+  const lists = data.lists.map((l) => {
+    if (!isDataUrl(l.cover)) return l
+    const { cover: _c, ...rest } = l
+    void _c
+    return rest
+  })
+  const slim = withoutEmbeddedImages({ ...data, settings, lists })
   const next = [{ at: Date.now(), data: slim }, ...listBackups()].slice(0, MAX_BACKUPS)
   try {
     localStorage.setItem(BACKUPS_KEY, JSON.stringify(next))
@@ -111,143 +206,306 @@ export function restoreBackup(backup: Backup) {
   useStore.getState().replaceData({ ...backup.data, updatedAt: Date.now() })
 }
 
-/** Whether the cloud copy held real content the last time we saw it. */
-let remoteHadContent = false
+/* ---------- state ---------- */
+
+const hasLocalChanges = () => base !== null && stamp(useStore.getState().data) !== stamp(base)
+
+function refreshPending() {
+  const pending = hasLocalChanges()
+  if (useSync.getState().pending !== pending) useSync.setState({ pending })
+}
+
+function setBase(doc: AppData | null) {
+  base = doc
+  if (userId) void kvSet(baseKey(userId), doc)
+  refreshPending()
+}
 
 function fail(message: string) {
   useSync.setState({ status: 'error', error: message })
+  refreshPending()
 }
 
-async function push(): Promise<void> {
+/** A step that couldn't reach the cloud: say so, and try again after a growing pause. */
+function failLater(message: string) {
+  fail(navigator.onLine === false ? 'Offline. Changes stay on this device until the connection is back.' : message)
+  clearTimeout(retryTimer)
+  retryTimer = window.setTimeout(() => void run(doCheck), retryDelay)
+  retryDelay = Math.min(retryDelay * 2, RETRY_MAX)
+}
+
+function settle(problem?: string | null) {
+  retryDelay = RETRY_MIN
+  clearTimeout(retryTimer)
+  retryTimer = undefined
+  if (problem) fail(problem)
+  else useSync.setState({ status: 'synced', syncedAt: Date.now(), error: null })
+  refreshPending()
+}
+
+function run(step: () => Promise<void>): Promise<void> {
+  const next = queue
+    .then(step)
+    .catch((e: unknown) => failLater(e instanceof Error ? e.message : String(e)))
+  queue = next
+  return next
+}
+
+/** Make `doc` this device's document. A rollover it needs on top is a local change, so it pushes. */
+function apply(doc: AppData) {
+  const local = useStore.getState().data
+  const next = migrate(withLocalOnly(doc, local))
+  const rolled = rolloverIfNeeded(next)
+  applyingRemote = true
+  try {
+    useStore.getState().replaceData(rolled === next ? next : { ...rolled, updatedAt: after(next) })
+  } finally {
+    applyingRemote = false
+  }
+  refreshPending()
+}
+
+/** Adopt a cloud document that says what this one already says: only the stamp moves, and undo history stays. */
+function adopt(remote: AppData) {
+  const data = { ...useStore.getState().data, updatedAt: remote.updatedAt }
+  applyingRemote = true
+  try {
+    useStore.setState({ data })
+  } finally {
+    applyingRemote = false
+  }
+  void storage.save(data).catch(() => {})
+  refreshPending()
+}
+
+/**
+ * Take in a cloud document that differs from the one this device last synced. With no local
+ * changes since then, the cloud copy is simply taken. Otherwise the two are merged against the
+ * last synced copy; the merged result becomes the local document and, being newer than the
+ * cloud, is pushed by the caller.
+ */
+function reconcile(remote: AppData) {
+  const local = useStore.getState().data
+  if (sameContent(local, remote)) {
+    adopt(remote)
+    setBase(remote)
+    return
+  }
+  const untouched = base !== null && stamp(local) === stamp(base)
+  // An empty planner never deletes anything: it takes the cloud copy instead.
+  if (untouched || (contentCount(local) === 0 && contentCount(remote) > 0)) {
+    apply(remote)
+    setBase(remote)
+    return
+  }
+  saveBackup(local)
+  const merged = mergeDocs(base, local, remote)
+  setBase(remote)
+  apply(sameContent(merged, remote) ? remote : { ...merged, updatedAt: after(remote) })
+}
+
+/* ---------- cloud steps (always through `run`) ---------- */
+
+async function fetchRemote(): Promise<{ remote: AppData | null; error: string | null }> {
+  if (!supabase || !userId) return { remote: null, error: null }
+  const { data: row, error } = await supabase.from(TABLE).select('data').eq('user_id', userId).maybeSingle()
+  if (error) return { remote: null, error: error.message }
+  const remote = (row as { data?: AppData } | null)?.data ?? null
+  return { remote: remote && isDoc(remote) ? remote : null, error: null }
+}
+
+/** Uploaded covers and photos travel as hosted images, not as base64 inside the document. */
+async function hosted(data: AppData): Promise<{ data: AppData; problem: string | null }> {
+  try {
+    const moved = await migrateCovers(data)
+    if (!moved) return { data, problem: null }
+    applyingRemote = true
+    try {
+      useStore.getState().replaceData(moved)
+    } finally {
+      applyingRemote = false
+    }
+    return { data: moved, problem: null }
+  } catch (e) {
+    return { data, problem: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+const coverNote = (problem: string | null) =>
+  problem &&
+  `Synced, but the cover is still embedded in the document. ${problem}. Run supabase/storage.sql once and it will upload on the next change.`
+
+async function doPush(round = 0): Promise<void> {
   if (!supabase || !userId) return
   clearTimeout(pushTimer)
   pushTimer = undefined
-  let data = useStore.getState().data
-  // An empty planner never replaces a cloud copy that has work in it.
-  if (contentCount(data) === 0 && remoteHadContent) {
+  // Never synced here since merging arrived: find out what the cloud has before writing anything.
+  if (base === null) return doPull()
+  if (stamp(useStore.getState().data) === stamp(base)) return settle()
+  if (contentCount(useStore.getState().data) === 0 && contentCount(base) > 0) {
     return fail('Not replacing your synced planner with an empty one. Restore a backup, or add something first.')
   }
   useSync.setState({ status: 'syncing' })
+  const { data, problem } = await hosted(useStore.getState().data)
 
-  // Uploaded covers travel as hosted images, not as base64 inside the document.
-  let coverProblem: string | null = null
-  try {
-    const hosted = await migrateCovers(data)
-    if (hosted) {
-      applyingRemote = true
-      try {
-        useStore.getState().replaceData(hosted)
-      } finally {
-        applyingRemote = false
-      }
-      data = hosted
-    }
-  } catch (e) {
-    coverProblem = e instanceof Error ? e.message : String(e)
+  // Only the version this device last saw gets replaced. If another device wrote since, its
+  // work is merged in first and the push goes round again.
+  const row = { user_id: userId, data: forRemote(data), updated_at: new Date().toISOString() }
+  const filter = supabase.from(TABLE).update(row).eq('user_id', userId)
+  const { data: rows, error } = await (base.updatedAt == null
+    ? filter.is('data->>updatedAt', null)
+    : filter.eq('data->>updatedAt', String(base.updatedAt))
+  ).select('user_id')
+  if (error) return failLater(error.message)
+  if (!rows?.length) {
+    const { remote, error: fetchError } = await fetchRemote()
+    if (fetchError) return failLater(fetchError)
+    if (!remote) return doInsert(data)
+    reconcile(remote)
+    if (!hasLocalChanges()) return settle(coverNote(problem))
+    if (round >= MAX_ROUNDS) return failLater('Another device kept saving; trying again shortly.')
+    return doPush(round + 1)
   }
+  setBase(data)
+  settle(coverNote(problem))
+}
 
+/** The first document on an account. If another device got there first, start from its copy. */
+async function doInsert(local: AppData): Promise<void> {
+  if (!supabase || !userId) return
+  useSync.setState({ status: 'syncing' })
+  const { data, problem } = await hosted(local)
   const { error } = await supabase
     .from(TABLE)
-    .upsert({ user_id: userId, data: forRemote(data), updated_at: new Date().toISOString() })
-  if (error) return fail(error.message)
-  remoteHadContent = contentCount(data) > 0
-  if (coverProblem) {
-    return fail(`Synced, but the cover is still embedded in the document. ${coverProblem}. Run supabase/storage.sql once and it will upload on the next change.`)
+    .insert({ user_id: userId, data: forRemote(data), updated_at: new Date().toISOString() })
+  if (error?.code === '23505') {
+    const { remote, error: fetchError } = await fetchRemote()
+    if (fetchError) return failLater(fetchError)
+    if (remote) {
+      reconcile(remote)
+      if (hasLocalChanges()) return doPush()
+    }
+    return settle()
   }
-  useSync.setState({ status: 'synced', syncedAt: Date.now(), error: null })
+  if (error) return failLater(error.message)
+  setBase(data)
+  settle(coverNote(problem))
+}
+
+async function doPull(): Promise<void> {
+  if (!supabase || !userId) return
+  const uid = userId
+  useSync.setState({ status: 'syncing', error: null })
+  const { remote, error } = await fetchRemote()
+  if (error) return failLater(error)
+  const local = useStore.getState().data
+  const joined = localStorage.getItem(joinedKey(uid)) === '1'
+  if (!remote) {
+    // Nothing in the cloud yet: this device seeds it.
+    await doInsert(local)
+  } else if (!joined) {
+    // First sign-in on this device: the cloud copy is the truth, whatever this device's clock says.
+    // What was here is kept as a backup, and only fills a cloud copy that is empty.
+    const localHas = contentCount(local) > 0
+    if (localHas) saveBackup(local)
+    setBase(remote)
+    if (contentCount(remote) > 0 || !localHas) apply(remote)
+    else await doPush()
+  } else {
+    reconcile(remote)
+    if (hasLocalChanges()) await doPush()
+  }
+  localStorage.setItem(joinedKey(uid), '1')
+  if (useSync.getState().status !== 'error') settle()
+}
+
+/** A cheap look at the cloud copy's stamp; a full pull only when it moved on. */
+async function doCheck(): Promise<void> {
+  if (!supabase || !userId) return
+  if (base === null) return doPull()
+  const { data: row, error } = await supabase
+    .from(TABLE)
+    .select('data->>updatedAt')
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (error) return failLater(error.message)
+  const cloud = (row as { updatedAt?: string | null } | null)?.updatedAt
+  const moved = !row || (cloud == null ? base.updatedAt != null : Number(cloud) !== stamp(base))
+  if (moved) return doPull()
+  if (hasLocalChanges()) return doPush()
+  settle()
 }
 
 function schedulePush() {
   clearTimeout(pushTimer)
-  pushTimer = window.setTimeout(() => void push(), PUSH_DELAY)
+  pushTimer = window.setTimeout(() => void run(() => doPush()), PUSH_DELAY)
 }
 
-/** Take a remote document as our own; a rollover it triggers is a local change, so it pushes. */
-function applyRemote(remote: AppData) {
-  const local = useStore.getState().data
-  const merged = migrate(withLocalOnly(remote, local))
-  const rolled = rolloverIfNeeded(merged)
-  applyingRemote = true
-  try {
-    useStore.getState().replaceData(rolled)
-  } finally {
-    applyingRemote = false
-  }
-  if (rolled !== merged) schedulePush()
-}
-
-async function pull(): Promise<void> {
-  if (!supabase || !userId) return
-  useSync.setState({ status: 'syncing', error: null })
-  const { data: row, error } = await supabase
-    .from(TABLE)
-    .select('data')
-    .eq('user_id', userId)
-    .maybeSingle()
-  if (error) return fail(error.message)
-  const remote = (row?.data ?? null) as AppData | null
-  const local = useStore.getState().data
-  const joined = localStorage.getItem(joinedKey(userId)) === '1'
-  remoteHadContent = !!remote && contentCount(remote) > 0
-  const localHasContent = contentCount(local) > 0
-
-  if (!remote) {
-    // First device on this account seeds the cloud copy.
-    await push()
-  } else if (!joined) {
-    // First sign-in on this device: the cloud copy is the truth, whatever this device's clock says.
-    // What was here is kept as a backup. Only when the cloud is empty and this device isn't does local win.
-    if (localHasContent) saveBackup(local)
-    if (remoteHadContent || !localHasContent) applyRemote(remote)
-    else await push()
-  } else if (!remoteHadContent && localHasContent) {
-    // A device already in sync never takes an emptied cloud copy over real work; it puts the work back.
-    await push()
-  } else if (stamp(remote) > stamp(local)) {
-    saveBackup(local)
-    applyRemote(remote)
-  } else if (stamp(local) > stamp(remote)) {
-    await push()
-  }
-  localStorage.setItem(joinedKey(userId), '1')
-  if (useSync.getState().status !== 'error') useSync.setState({ status: 'synced', syncedAt: Date.now() })
-}
+/* ---------- Realtime ---------- */
 
 function listen() {
   if (!supabase || !userId) return
-  channel = supabase
-    .channel(`planner-${userId}`)
+  const uid = userId
+  const ch = supabase
+    .channel(`planner-${uid}`)
     .on(
       'postgres_changes',
-      { event: '*', schema: 'public', table: TABLE, filter: `user_id=eq.${userId}` },
+      { event: '*', schema: 'public', table: TABLE, filter: `user_id=eq.${uid}` },
       (payload) => {
+        if (channel !== ch) return
         const remote = (payload.new as { data?: AppData } | undefined)?.data
-        if (!remote) return
-        const local = useStore.getState().data
-        // Another device emptied the cloud copy while this one has work: put the work back.
-        if (contentCount(remote) === 0 && contentCount(local) > 0) {
-          void push()
+        // Rows over 1 MiB arrive without their columns (Realtime's limit): go and look instead.
+        if (!remote || !isDoc(remote)) {
+          void run(doPull)
           return
         }
-        remoteHadContent = contentCount(remote) > 0
-        // Our own saves come back too; they carry the stamp we already have.
-        if (stamp(remote) > stamp(local)) {
-          saveBackup(local)
-          applyRemote(remote)
-        }
+        // Our own saves come back too, carrying the stamp we already hold.
+        if (base && stamp(remote) === stamp(base)) return
+        void run(async () => {
+          if (channel !== ch || (base && stamp(remote) === stamp(base))) return
+          reconcile(remote)
+          if (hasLocalChanges()) await doPush()
+          else settle()
+        })
       },
     )
-    .subscribe()
+  channel = ch
+  ch.subscribe((status) => {
+    if (channel !== ch) return
+    if (status === 'SUBSCRIBED') {
+      clearTimeout(rebuildTimer)
+      rebuildTimer = undefined
+      rebuildDelay = RETRY_MIN
+      // Catch up on anything that happened while the channel was down.
+      void run(doCheck)
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+      // supabase-js rejoins on its own after a dropped connection; a channel that stays dead is rebuilt.
+      if (rebuildTimer !== undefined) return
+      rebuildTimer = window.setTimeout(() => {
+        rebuildTimer = undefined
+        if (channel !== ch) return
+        channel = null
+        void supabase?.removeChannel(ch)
+        listen()
+      }, rebuildDelay)
+      rebuildDelay = Math.min(rebuildDelay * 2, RETRY_MAX)
+    }
+  })
 }
 
 function teardown() {
   clearTimeout(pushTimer)
   pushTimer = undefined
-  if (channel) {
-    void supabase?.removeChannel(channel)
-    channel = null
-  }
+  clearTimeout(retryTimer)
+  retryTimer = undefined
+  clearTimeout(rebuildTimer)
+  rebuildTimer = undefined
+  const ch = channel
+  channel = null
+  if (ch) void supabase?.removeChannel(ch)
 }
+
+/* ---------- session ---------- */
 
 async function onSession(session: Session | null) {
   const uid = session?.user.id ?? null
@@ -257,13 +515,20 @@ async function onSession(session: Session | null) {
   }
   teardown()
   userId = uid
+  base = null
   if (!uid) {
-    useSync.setState({ status: 'signed-out', email: null, error: null, syncedAt: null })
+    useSync.setState({ status: 'signed-out', email: null, error: null, syncedAt: null, pending: false })
     return
   }
   useSync.setState({ email: session?.user.email ?? null })
-  await pull()
-  listen()
+  await run(async () => {
+    if (userId !== uid) return
+    const saved = await kvGet<unknown>(baseKey(uid))
+    if (userId !== uid) return
+    base = isDoc(saved) ? saved : null
+    await doPull()
+  })
+  if (userId === uid) listen()
 }
 
 /** Call once at startup. Does nothing until Supabase is configured. */
@@ -278,13 +543,31 @@ export function startSync() {
 
   useStore.subscribe((s, prev) => {
     if (s.data === prev.data || applyingRemote || !userId) return
+    refreshPending()
     schedulePush()
   })
 
-  // Leaving the tab with an edit still waiting: push it now rather than lose the window.
+  const check = () => {
+    if (!userId || Date.now() - lastCheck < 5_000) return
+    lastCheck = Date.now()
+    void run(doCheck)
+  }
+  // Leaving the window with an edit waiting: push now rather than lose the moment. Coming back: look for news.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && pushTimer !== undefined) void push()
+    if (!userId) return
+    if (document.hidden) {
+      if (pushTimer !== undefined || hasLocalChanges()) void run(() => doPush())
+    } else check()
   })
+  window.addEventListener('focus', check)
+  window.addEventListener('online', () => {
+    lastCheck = 0
+    check()
+  })
+  // A window left open for days still hears about other devices, even when Realtime has gone quiet.
+  window.setInterval(() => {
+    if (!document.hidden) check()
+  }, CHECK_EVERY)
 }
 
 /** Email a magic sign-in link; resolves once the email is sent. */

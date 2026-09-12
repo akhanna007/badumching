@@ -12,7 +12,7 @@ function since(ms: number | null): string {
 
 /** Sign in with a magic link to keep the planner in sync through Supabase. */
 export function AccountSettings({ onClose }: { onClose: () => void }) {
-  const { status, email, error, syncedAt } = useSync()
+  const { status, email, error, syncedAt, pending } = useSync()
   const [address, setAddress] = useState('')
   const [sent, setSent] = useState(false)
   const [sending, setSending] = useState(false)
@@ -93,6 +93,12 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
               {status === 'syncing' && 'Syncing…'}
               {status === 'synced' && `Synced ${since(syncedAt)}`}
               {status === 'error' && `Sync failed: ${error}`}
+              {pending && status !== 'syncing' && (
+                <>
+                  <br />
+                  Changes made here are waiting to go up; they are kept on this device until they do.
+                </>
+              )}
             </p>
           </div>
         )}
@@ -101,8 +107,8 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
           <div className="field">
             <label>Backups on this device</label>
             <p className="field-help">
-              Kept automatically whenever sync replaced what was here. Restoring makes that copy the live one
-              everywhere.
+              Kept automatically before another device’s changes are merged into what was here. Restoring makes
+              that copy the live one everywhere.
             </p>
             <div className="backup-list">
               {backups.map((b) => (
