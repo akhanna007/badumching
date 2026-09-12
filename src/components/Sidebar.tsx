@@ -188,6 +188,7 @@ type IconName =
   | 'gear'
   | 'search'
   | 'chevron'
+    | 'book'
 
 /** 16px stroke icons for the nav; all share one line weight so they read as a set. */
 function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: string }) {
@@ -304,6 +305,13 @@ function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: st
       return (
         <svg {...shared} width="12" height="12">
           <path d="M6 3.5 10.5 8 6 12.5" />
+        </svg>
+      )
+    case 'book':
+      return (
+        <svg {...shared}>
+          <path d="M2.5 3.2A1.2 1.2 0 0 1 3.7 2H8v11.5H3.7a1.2 1.2 0 0 1-1.2-1.2z" />
+          <path d="M13.5 3.2A1.2 1.2 0 0 0 12.3 2H8v11.5h4.3a1.2 1.2 0 0 0 1.2-1.2z" />
         </svg>
       )
   }
@@ -592,6 +600,8 @@ export function Sidebar() {
   const setTheme = useStore((s) => s.setTheme)
   const setBody = useStore((s) => s.setBody)
   const setGoalMarker = useStore((s) => s.setGoalMarker)
+  const openView = useStore((s) => s.setView)
+  const currentView = useStore((s) => s.view)
   const setDayHours = useStore((s) => s.setDayHours)
   const setPalette = useStore((s) => s.setPalette)
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -821,6 +831,20 @@ export function Sidebar() {
                 }}
               />
             </label>
+          </div>
+          <div className="settings-group">
+            <div className="panel-title">Help</div>
+        <button
+          className="nav-item quiet cal-link"
+          onClick={() => {
+            // Closing the guide goes back to whatever was open; a guide opened from the guide keeps the first origin.
+            openView({ name: 'guide', from: currentView.name === 'guide' ? currentView.from : currentView })
+            closeSettings()
+          }}
+        >
+          <Icon name="book" />
+          <span className="nav-text">How this works</span>
+        </button>
           </div>
           <div className="settings-group">
             <div className="panel-title">Connections</div>

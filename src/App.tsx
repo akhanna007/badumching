@@ -11,6 +11,7 @@ import { SelectionBar } from './components/SelectionBar'
 import { Marquee } from './components/Marquee'
 import { WebMcpTools } from './components/WebMcpTools'
 import { Toast } from './components/Toast'
+import { GuideView } from './components/GuideView'
 import { importWeekMeetings } from './calendar'
 import { pendingReview } from './week'
 import { isReviewSnoozed } from './review'
@@ -138,6 +139,7 @@ export default function App() {
         {view.name === 'week' && <WeekView />}
         {view.name === 'list' && <ListView key={view.listId} listId={view.listId} />}
         {view.name === 'archive' && <ArchiveView key={view.weekId} weekId={view.weekId} />}
+        {view.name === 'guide' && <GuideView />}
       </main>
       <FormatToolbar />
       <SelectionBar />

@@ -1,0 +1,247 @@
+import { useEffect } from 'react'
+import { TOOL_SPECS } from '../webmcp'
+import { useStore, type View } from '../store'
+
+/** Example prompts, grouped the way the tools are; a tool nobody wrote an example for still gets listed. */
+interface Group {
+  title: string
+  tools: string[]
+  prompts: string[]
+}
+
+const GROUPS: Group[] = [
+  {
+    title: 'The week',
+    tools: ['get_items', 'add_item', 'complete_item', 'edit_item', 'move_item', 'delete_item'],
+    prompts: [
+      'What’s on my week?',
+      'Add “call the dentist” to Tuesday, half an hour.',
+      'Move the RFC draft to Thursday.',
+      'Check off the stand-up notes.',
+      'What’s still open on Friday, and how long will it take?',
+    ],
+  },
+  {
+    title: 'Goals',
+    tools: ['get_goals', 'set_goal'],
+    prompts: [
+      'How is the week going against my goals?',
+      'Add “write the conflict tests” under the sync goal.',
+      'Put “outline the post” on Wednesday for the writing goal, one hour.',
+      'Take the dentist off its goal.',
+      'Which goals have nothing this week?',
+    ],
+  },
+  {
+    title: 'Boards',
+    tools: ['set_card_field', 'add_column'],
+    prompts: [
+      'Add a card “hire a designer” to the board, in To do.',
+      'Set the estimate on “build the prototype” to five days.',
+      'Add a column called Blocked.',
+    ],
+  },
+  {
+    title: 'Journals',
+    tools: ['add_journal_entry'],
+    prompts: ['Start today’s gratitude entry.', 'Add “the rain finally stopped” to today’s journal.'],
+  },
+  {
+    title: 'Timelines',
+    tools: ['add_task', 'edit_task', 'delete_task'],
+    prompts: ['Add “design review” to the Gantt from the 14th to the 18th.', 'Push the launch task out a week.'],
+  },
+  {
+    title: 'Pages',
+    tools: ['create_page', 'delete_page', 'open_view'],
+    prompts: ['Make a page called Reading.', 'Open the Icebox.'],
+  },
+  {
+    title: 'The Monday review',
+    tools: ['get_review', 'finish_review'],
+    prompts: ['How did last week go?', 'Finish the review.'],
+  },
+  {
+    title: 'Appearance',
+    tools: ['set_appearance'],
+    prompts: ['Switch to dark mode.', 'Make the accent amber.'],
+  },
+]
+
+/** Prompts that do more than one thing: a plan, not an edit. Each gets a line on what happens. */
+interface Special extends Group {
+  blurb: string
+}
+
+const SPECIAL: Special[] = [
+  {
+    title: 'Workback',
+    blurb:
+      'Plans a board backwards from a date onto a timeline. Every card becomes a task sized by its estimate in working days, placed so whatever it depends on finishes first, with the last tasks ending on the due date. Cards in a Done column are left out, and asking again for the same board rebuilds the page.',
+    tools: ['create_workback'],
+    prompts: [
+      'Work back from October 15 for the board.',
+      'The launch moved to November 1: work the board back again.',
+      'Plan the hiring board back from the end of the quarter and call it “Hiring plan”.',
+    ],
+  },
+]
+
+const SPEC = new Map(TOOL_SPECS.map((t) => [t.name, t]))
+
+function Tools({ names }: { names: string[] }) {
+  const present = names.filter((n) => SPEC.has(n))
+  if (!present.length) return null
+  return (
+    <p className="guide-tools">
+      {present.map((n, i) => (
+        <span key={n}>
+          {i > 0 && ', '}
+          <code title={SPEC.get(n)!.description}>{n}</code>
+        </span>
+      ))}
+    </p>
+  )
+}
+
+function Prompts({ prompts }: { prompts: string[] }) {
+  return (
+    <ul className="guide-prompts">
+      {prompts.map((p) => (
+        <li key={p}>“{p}”</li>
+      ))}
+    </ul>
+  )
+}
+
+const typing = (el: EventTarget | null) =>
+  el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')
+
+/** A page of its own, reached from Settings: how goals work, and what an agent can be asked for. */
+export function GuideView() {
+  const view = useStore((s) => s.view)
+  const setView = useStore((s) => s.setView)
+  const from: View = (view.name === 'guide' && view.from) || { name: 'week' }
+  const dismiss = () => setView(from)
+
+  // Escape closes the guide, unless something in front of it (a dialog, the settings drawer) wants the key.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || typing(e.target)) return
+      if (document.querySelector('.modal-overlay, .settings-drawer, .palette')) return
+      dismiss()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+
+  const known = new Set([...GROUPS, ...SPECIAL].flatMap((g) => g.tools))
+  const others = TOOL_SPECS.filter((t) => !known.has(t.name))
+
+  return (
+    <div className="view list-view guide">
+      <header className="view-head">
+        <div className="view-heading">
+          <span className="eyebrow">Guide</span>
+          <h1 className="view-title">How this works</h1>
+          <p className="guide-sub">Goals, and what you can ask for.</p>
+        </div>
+        <div className="view-tools">
+          <button className="more-btn guide-close" aria-label="Close the guide" title="Close (Esc)" onClick={dismiss}>
+            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+              <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <nav className="guide-nav" aria-label="Sections">
+        <a href="#guide-goals">How goals work</a>
+        <a href="#guide-prompts">Prompts available</a>
+        <a href="#guide-special">Special prompts</a>
+      </nav>
+
+      <section id="guide-goals" className="day-card big-list guide-section">
+        <h2 className="guide-h">How goals work</h2>
+        <p>
+          Goals are optional. Most items never need one, and a week with nothing on a goal looks exactly as it
+          always has.
+        </p>
+        <ul className="guide-list">
+          <li>
+            <b>Pick a goals page.</b> Open any page and press <b>Use for goals</b> in its header. Its Goal blocks
+            become the goals; headings, bullets and notes stay alongside them. <b>Stop using for goals</b> turns
+            it back into an ordinary page, and nothing is deleted.
+          </li>
+          <li>
+            <b>Make a goal.</b> Type <kbd>/goal</kbd> on that page, or pick Goal from the toolbar’s style menu. A
+            goal shows a colour dot (the handle menu’s Colour row changes it), a readout of this week’s time and
+            items, this week’s items with their day, and its own list underneath.
+          </li>
+          <li>
+            <b>A goal’s own list.</b> “Add under this goal” keeps the item on the goals page, linked to the goal.
+            Nothing reaches the week on its own: drag it to a day, use the handle’s Move to, or ask for it. It
+            keeps its link when it moves.
+          </li>
+          <li>
+            <b>Link anything.</b> Type <kbd>#</kbd> in any item and start the goal’s name; Enter links it and
+            removes what you typed. The handle menu has a Goal section with No goal, and clicking a label opens
+            that same menu.
+          </li>
+          <li>
+            <b>Labels.</b> Settings › Goal labels: Tag, Plain, Dot or Eyebrow. Unlinked items look the same in all
+            four.
+          </li>
+          <li>
+            <b>What counts.</b> Readouts count items on Monday to Friday and the weekend. Notes is the unplanned
+            pile, so it stays out. Links survive the Monday rollover and sync like everything else.
+          </li>
+        </ul>
+      </section>
+
+      <section id="guide-prompts" className="day-card big-list guide-section">
+        <h2 className="guide-h">Prompts available</h2>
+        <p>
+          These work through an agent that can see the page: a browser’s built-in assistant or an extension that
+          speaks WebMCP, typed or by voice. The planner describes its tools to the agent; the agent does the
+          asking. Say things the way you would to a person, and name items and pages the way you call them.
+        </p>
+        <div className="guide-groups">
+          {GROUPS.map((g) => (
+            <div key={g.title} className="guide-group">
+              <h3>{g.title}</h3>
+              <Prompts prompts={g.prompts} />
+              <Tools names={g.tools} />
+            </div>
+          ))}
+          {others.length > 0 && (
+            <div className="guide-group">
+              <h3>Also</h3>
+              <ul className="guide-prompts plain">
+                {others.map((t) => (
+                  <li key={t.name}>{t.description}</li>
+                ))}
+              </ul>
+              <Tools names={others.map((t) => t.name)} />
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section id="guide-special" className="day-card big-list guide-section">
+        <h2 className="guide-h">Special prompts</h2>
+        <p>Asks that make a plan rather than a single change. Each says what it will do before you use it.</p>
+        <div className="guide-specials">
+          {SPECIAL.map((s) => (
+            <div key={s.title} className="guide-group guide-special">
+              <h3>{s.title}</h3>
+              <p className="guide-blurb">{s.blurb}</p>
+              <Prompts prompts={s.prompts} />
+              <Tools names={s.tools} />
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  )
+}

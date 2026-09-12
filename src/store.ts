@@ -47,6 +47,8 @@ export type View =
   | { name: 'week' }
   | { name: 'list'; listId: string }
   | { name: 'archive'; weekId: string }
+  /** The guide: how goals work, and what an agent can be asked for. Reached from Settings; closing returns to `from`. */
+  | { name: 'guide'; from?: View }
 
 /** Address of a block anywhere in the app, for multi-block operations. */
 export interface BlockRef {
