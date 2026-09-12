@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { contentCount, listBackups, restoreBackup, signIn, signOut, useSync, verifyCode, type Backup } from '../sync'
+import { contentCount, listBackups, restoreBackup, signIn, signInWithEmailToken, signOut, useSync, type Backup } from '../sync'
 
 function since(ms: number | null): string {
   if (!ms) return ''
@@ -40,7 +40,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
     setVerifying(true)
     setVerifyError(null)
     try {
-      await verifyCode(address.trim(), code)
+      await signInWithEmailToken(address.trim(), code)
     } catch (e) {
       setVerifyError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -93,17 +93,22 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
           <div className="field">
             <label>Check your email</label>
             <p className="field-help">
-              A sign-in link is on its way to <strong>{address.trim()}</strong>. Open it on this device and
-              you’ll come straight back here, signed in. Or type the code from the same email below: that is
-              the way in when the link can’t open inside the app, such as on an iPhone’s home screen.
+              A sign-in link is on its way to <strong>{address.trim()}</strong>. In a browser, opening it brings
+              you straight back here, signed in.
+            </p>
+            <p className="field-help">
+              In the app on a phone, the link opens Safari instead, so bring it here by hand: long-press the link
+              in the email, choose <strong>Copy Link</strong>, and paste it below. A link works once, so copy it
+              rather than tapping it. If the email shows a code, that works here too.
             </p>
             <input
               className="text-field"
-              inputMode="numeric"
               autoComplete="one-time-code"
-              autoFocus
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
               value={code}
-              placeholder="Code from the email"
+              placeholder="Paste the link, or type the code"
               onChange={(e) => setCode(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && code.trim()) void verify()
@@ -183,7 +188,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
           )}
           {status === 'signed-out' && sent && (
             <button className="primary-btn" disabled={!code.trim() || verifying} onClick={() => void verify()}>
-              {verifying ? 'Checking…' : 'Sign in with code'}
+              {verifying ? 'Signing in…' : 'Sign in'}
             </button>
           )}
         </div>

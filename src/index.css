@@ -4285,3 +4285,217 @@ kbd.key {
 
   .week-intention { font-size: 16px; }
 }
+
+/* ————— goals ————— */
+/* The text and whatever marks it: wraps, so a goal tag sits after a short line and drops under a long one. */
+.block-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 6px;
+}
+
+.block-body > .block-text { flex: 1 1 auto; }
+
+.goal-tag {
+  flex: none;
+  max-width: 11em;
+  padding: 0 7px;
+  border-radius: 99px;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: color-mix(in srgb, var(--goal) 80%, var(--text));
+  background: color-mix(in srgb, var(--goal) 12%, transparent);
+}
+
+.goal-tag.plain {
+  line-height: 15px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border);
+}
+
+.goal-tag:hover { text-decoration: underline; text-underline-offset: 2px; }
+.block.done > .block-row .goal-tag { opacity: 0.55; }
+
+.goal-eyebrow {
+  flex-basis: 100%;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  margin-top: 2px;
+  text-align: left;
+}
+
+.goal-eyebrow:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* A dot in the gutter, where the handle appears on hover. */
+.goal-dot-mark {
+  position: absolute;
+  left: -12px;
+  top: 10px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transition: opacity 0.12s ease;
+}
+
+.block-row:hover .goal-dot-mark { opacity: 0; }
+
+/* Goal blocks, on the goals page. */
+.block.type-goal > .block-row { padding: 8px 0 2px; }
+
+.goal-caret { margin-top: 3px; }
+
+.goal-dot {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
+  flex-shrink: 0;
+}
+
+.goal-dot::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--goal);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--goal) 18%, transparent);
+}
+
+.block-text.goal {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.goal-readout {
+  flex: none;
+  margin-left: auto;
+  padding-top: 3px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.goal-body { margin: 0 0 4px 48px; }
+
+.goal-why {
+  margin: 0;
+  font-family: var(--body-serif);
+  font-style: italic;
+  font-size: 14.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  text-wrap: pretty;
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+  cursor: text;
+}
+
+.goal-why:empty::before {
+  content: attr(data-placeholder);
+  color: var(--faint);
+}
+
+.goal-why:focus { color: var(--text); }
+
+.goal-links {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid color-mix(in srgb, var(--goal) 30%, transparent);
+}
+
+.goal-link {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2.5px 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.goal-link-day {
+  width: 30px;
+  flex-shrink: 0;
+  padding-top: 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.goal-link-text {
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.goal-link-text:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+.goal-link.done .goal-link-text {
+  color: var(--faint);
+  text-decoration: line-through;
+}
+
+.goal-empty {
+  margin: 4px 0 0;
+  padding-left: 12px;
+  border-left: 2px solid color-mix(in srgb, var(--goal) 30%, transparent);
+  font-family: var(--body-serif);
+  font-style: italic;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.goal-add {
+  width: 100%;
+  padding: 3px 0 0 44px;
+  font-size: 12.5px;
+}
+
+/* Pickers: the rows in the handle menu and under the text, and the colour swatches. */
+.slash-menu .goal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.goal-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.slash-menu .goal-colours button {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+
+.slash-menu .goal-colours button.sel { border-color: var(--text); }
+
+.menu-hint-row {
+  padding: 5px 9px 3px;
+  font-size: 11px;
+  color: var(--faint);
+  white-space: nowrap;
+}

@@ -7,6 +7,7 @@ import { BoardBody } from './BoardView'
 import { GanttBody, GanttNotes } from './GanttView'
 import { SocialBody } from './SocialView'
 import { DocToolbar } from './DocToolbar'
+import { weekAlignment } from '../goals'
 
 const KIND_LABEL: Record<PageKind, string> = {
   list: 'Page',
@@ -25,10 +26,16 @@ export function ListView({ listId }: { listId: string }) {
   const setPageCoverPos = useStore((s) => s.setPageCoverPos)
   const setPageCoverHidden = useStore((s) => s.setPageCoverHidden)
   const addJournalEntry = useStore((s) => s.addJournalEntry)
+  const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
+  const setGoalsPage = useStore((s) => s.setGoalsPage)
+  const week = useStore((s) => s.data.week)
   if (!list) return null
 
   const kind: PageKind = list.kind ?? 'list'
+  const isDoc = kind === 'list' || kind === 'doc'
+  const isGoals = isDoc && list.id === goalsPageId
   const open = list.items.filter((b) => b.type === 'todo' && !b.done).length
+  const aligned = isGoals ? weekAlignment(week) : null
 
   return (
     <div
@@ -56,7 +63,7 @@ export function ListView({ listId }: { listId: string }) {
       )}
       <header className="view-head">
         <div className="view-heading">
-          <span className="eyebrow">{KIND_LABEL[kind]}</span>
+          <span className="eyebrow">{isGoals ? 'Goals' : KIND_LABEL[kind]}</span>
           <input
             className="view-title title-input"
             value={list.name}
@@ -66,8 +73,23 @@ export function ListView({ listId }: { listId: string }) {
           />
         </div>
         <div className="view-tools">
-          {kind !== 'journal' && kind !== 'gantt' && kind !== 'social' && open > 0 && (
-            <span className="view-meta">{open} open</span>
+          {aligned && aligned.total > 0 ? (
+            <span className="view-meta" title="To-dos on the week with a goal, over all of them">
+              This week · {aligned.linked} of {aligned.total} items on a goal
+            </span>
+          ) : (
+            kind !== 'journal' && kind !== 'gantt' && kind !== 'social' && open > 0 && (
+              <span className="view-meta">{open} open</span>
+            )
+          )}
+          {isDoc && (
+            <button
+              className="ghost-btn subtle"
+              title={isGoals ? 'Items elsewhere link to the Goal blocks on this page' : 'Make this the page whose Goal blocks items can link to'}
+              onClick={() => setGoalsPage(isGoals ? undefined : list.id)}
+            >
+              {isGoals ? 'Stop using for goals' : 'Use for goals'}
+            </button>
           )}
           {list.coverHidden && (
             <button className="ghost-btn subtle" onClick={() => setPageCoverHidden(list.id, false)}>

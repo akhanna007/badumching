@@ -1,4 +1,4 @@
-export type BlockType = 'todo' | 'bullet' | 'number' | 'toggle' | 'h1' | 'h2' | 'text' | 'image' | 'table'
+export type BlockType = 'todo' | 'bullet' | 'number' | 'toggle' | 'h1' | 'h2' | 'text' | 'image' | 'table' | 'goal'
 
 /** Where a line's text sits; absent → left. */
 export type Align = 'center' | 'right'
@@ -33,6 +33,12 @@ export interface Block {
   /** Tables: the first row is a header. */
   header?: boolean
   align?: Align
+  /** Goals only: one line under the name on why it matters. */
+  why?: string
+  /** Goals only: index into the tag palette; absent → a colour derived from the id. */
+  hue?: number
+  /** The goal this item serves, by the goal block's id. Optional; most items have none. */
+  goalId?: string
 }
 
 /**
@@ -167,6 +173,16 @@ export interface CoverCredit {
 }
 export type BodyFont = 'sans' | 'serif'
 
+/** How an item shows the goal it is linked to. */
+export type GoalMarker = 'tag' | 'plain' | 'dot' | 'eyebrow'
+
+export const GOAL_MARKERS: { id: GoalMarker; label: string }[] = [
+  { id: 'tag', label: 'Tag' },
+  { id: 'plain', label: 'Plain' },
+  { id: 'dot', label: 'Dot' },
+  { id: 'eyebrow', label: 'Eyebrow' },
+]
+
 export interface Settings {
   /** A preset id from ACCENTS, or a custom #rrggbb from the color picker. */
   accent: string
@@ -187,6 +203,10 @@ export interface Settings {
   coverCredit?: CoverCredit
   /** Hours of work a weekday holds, for the capacity readout; absent → 8. */
   dayHours?: number
+  /** The page whose goal blocks items can link to; absent → goals are off. */
+  goalsPageId?: string
+  /** How a linked item shows its goal; absent → tag. */
+  goalMarker?: GoalMarker
 }
 
 export interface Folder {

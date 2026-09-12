@@ -581,15 +581,51 @@ export async function signIn(email: string): Promise<void> {
 }
 
 /**
- * Sign in with the code from that same email instead of its link: the way in when the link can't
- * open inside the app, such as the app installed on an iPhone's home screen, whose storage is
- * separate from Safari's. The code is only in the email when the Supabase "Magic Link" template
- * includes {{ .Token }}.
+ * What the user pasted or typed from the sign-in email: the link itself (its `token` query
+ * parameter is the token hash the link would have verified), or a code, when the Supabase
+ * "Magic Link" template includes {{ .Token }}. Null when it is neither.
  */
-export async function verifyCode(email: string, code: string): Promise<void> {
+export function parseEmailToken(input: string): { tokenHash: string; type: string } | { code: string } | null {
+  const text = input.trim()
+  if (!text) return null
+  const link = /https?:\/\/\S+/.exec(text)?.[0]
+  if (link) {
+    let url: URL
+    try {
+      url = new URL(link)
+    } catch {
+      return null
+    }
+    const tokenHash = url.searchParams.get('token') ?? url.searchParams.get('token_hash')
+    if (!tokenHash) return null
+    const kind = url.searchParams.get('type')
+    return { tokenHash, type: kind === 'email' || kind === 'signup' || kind === 'recovery' ? kind : 'magiclink' }
+  }
+  const code = text.replace(/[\s-]/g, '')
+  return /^\d{4,10}$/.test(code) ? { code } : null
+}
+
+/**
+ * Sign in with what the email carried, brought here by hand: the link (long-press it in Mail,
+ * Copy Link, paste it) or the code. This is the way in when the link can't open inside the app,
+ * such as the app on an iPhone's home screen, whose storage is separate from Safari's. A link
+ * works once, so it has to be copied rather than opened.
+ */
+export async function signInWithEmailToken(email: string, input: string): Promise<void> {
   if (!supabase) throw new Error('Supabase is not configured')
-  const { error } = await supabase.auth.verifyOtp({ email, token: code.replace(/\s/g, ''), type: 'email' })
-  if (error) throw error
+  const parsed = parseEmailToken(input)
+  if (!parsed) throw new Error('Paste the whole sign-in link from the email, or its code.')
+  const { error } =
+    'code' in parsed
+      ? await supabase.auth.verifyOtp({ email, token: parsed.code, type: 'email' })
+      : await supabase.auth.verifyOtp({ token_hash: parsed.tokenHash, type: parsed.type })
+  if (error) {
+    throw new Error(
+      /expired|invalid/i.test(error.message)
+        ? `${error.message}. A link only works once: if it was opened in Safari already, send a new one and copy that instead.`
+        : error.message,
+    )
+  }
 }
 
 /** Sign out on this device; the local copy of the planner stays. */

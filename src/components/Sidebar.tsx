@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { BodyFont, Folder, List, PageKind, Theme } from '../types'
+import { GOAL_MARKERS } from '../types'
 import { sidebarOrder, useStore, type Loc, type View } from '../store'
 import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
@@ -590,6 +591,7 @@ export function Sidebar() {
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
   const setBody = useStore((s) => s.setBody)
+  const setGoalMarker = useStore((s) => s.setGoalMarker)
   const setDayHours = useStore((s) => s.setDayHours)
   const setPalette = useStore((s) => s.setPalette)
   const [archiveOpen, setArchiveOpen] = useState(false)
@@ -787,6 +789,20 @@ export function Sidebar() {
             </button>
           ))}
         </div>
+          </div>
+          <div className="settings-group">
+            <div className="panel-title">Goal labels</div>
+            <div className="theme-seg" role="group" aria-label="How items show their goal">
+              {GOAL_MARKERS.map((m) => (
+                <button
+                  key={m.id}
+                  className={(settings.goalMarker ?? 'tag') === m.id ? 'active' : ''}
+                  onClick={() => setGoalMarker(m.id)}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="settings-group">
             <div className="panel-title">Capacity</div>

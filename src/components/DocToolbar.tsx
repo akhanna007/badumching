@@ -26,7 +26,10 @@ const STYLES: { type: BlockType; label: string }[] = [
   { type: 'toggle', label: 'Toggle list' },
 ]
 
-const LABELS: Partial<Record<BlockType, string>> = { image: 'Image', table: 'Table' }
+const LABELS: Partial<Record<BlockType, string>> = { image: 'Image', table: 'Table', goal: 'Goal' }
+
+/** Offered only on the goals page. */
+const GOAL_STYLE = { type: 'goal' as BlockType, label: 'Goal' }
 
 const NONE: FormatState = { bold: false, italic: false, underline: false, strike: false, code: false, link: false }
 
@@ -54,6 +57,8 @@ export function DocToolbar({ list }: { list: List }) {
   const block = useStore((s) => (ref ? findBlock(s.data, ref) : undefined))
   const selected = useStore((s) => s.selected)
   const convertBlock = useStore((s) => s.convertBlock)
+  const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
+  const styles = list.id === goalsPageId ? [...STYLES, GOAL_STYLE] : STYLES
   const convertMany = useStore((s) => s.convertMany)
   const updateBlock = useStore((s) => s.updateBlock)
   const spliceAfter = useStore((s) => s.spliceAfter)
@@ -205,7 +210,7 @@ export function DocToolbar({ list }: { list: List }) {
         </button>
         {menu === 'style' && (
           <div className="slash-menu tb-menu" role="menu" onMouseDown={keep}>
-            {STYLES.map((s) => (
+            {styles.map((s) => (
               <button key={s.type} className={s.type === block?.type ? 'sel' : ''} onClick={() => setStyle(s.type)}>
                 {s.label}
               </button>

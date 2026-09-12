@@ -10,6 +10,7 @@ import type {
   GanttTask,
   JournalEntry,
   Folder,
+  GoalMarker,
   List,
   Meeting,
   PageKind,
@@ -477,6 +478,10 @@ interface Store {
   setAccent(accent: string): void
   setTheme(theme: Theme): void
   setBody(body: 'sans' | 'serif'): void
+  /** How linked items show their goal. */
+  setGoalMarker(marker: GoalMarker): void
+  /** Which page holds the goals; undefined turns goals off. */
+  setGoalsPage(listId?: string): void
   /** Hours of work a weekday holds, for the capacity readout; undefined goes back to the default. */
   setDayHours(hours?: number): void
   /** The week's intention, the line under the title; blank clears it. */
@@ -674,7 +679,7 @@ export const useStore = create<Store>((set, get) => {
     updateBlock: (loc, id, patch, parentId) => {
       // Keystrokes into the same block fold into one undo step; checking off or collapsing stays discrete.
       const key =
-        patch.text !== undefined ? `text:${id}` : patch.fields !== undefined ? `fields:${id}` : patch.rows !== undefined ? `rows:${id}` : undefined
+        patch.text !== undefined ? `text:${id}` : patch.fields !== undefined ? `fields:${id}` : patch.rows !== undefined ? `rows:${id}` : patch.why !== undefined ? `why:${id}` : undefined
       update(
         (d) =>
           withBlocks(
@@ -1291,6 +1296,8 @@ export const useStore = create<Store>((set, get) => {
 
     setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
     setBody: (body) => update((d) => ({ ...d, settings: { ...d.settings, body } })),
+    setGoalMarker: (goalMarker) => update((d) => ({ ...d, settings: { ...d.settings, goalMarker } })),
+    setGoalsPage: (goalsPageId) => update((d) => ({ ...d, settings: { ...d.settings, goalsPageId } })),
     setDayHours: (dayHours) => update((d) => ({ ...d, settings: { ...d.settings, dayHours } }), 'day-hours'),
     setIntention: (text) =>
       update((d) => ({ ...d, week: { ...d.week, intention: text.trim() || undefined } }), 'intention'),

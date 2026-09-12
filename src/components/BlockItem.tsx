@@ -5,16 +5,19 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
 import { WEEKDAYS, type Align, type Block, type BlockType, type DayKey } from '../types'
-import { newBlock, sameLoc, useStore, type Loc } from '../store'
+import { newBlock, sameLoc, TAG_COLORS, useStore, type Loc } from '../store'
+import { goalHue, goals as goalsOf, goalStats, readout, type Goal } from '../goals'
+import { GoalBody } from './GoalBody'
 import { fileToDataUrl, imageFiles } from '../images'
 import { TableBlock } from './TableBlock'
 import { carryCount } from '../week'
 import { formatMinutes, stripDuration } from '../capacity'
-import { isBlankHtml, looksLikeUrl, normalizeUrl, textLength } from '../text'
+import { isBlankHtml, looksLikeUrl, normalizeUrl, plainText, textLength } from '../text'
 import { parseClipboard, type Pasted } from '../paste'
 import { caretAtEnd, caretAtStart, caretOnEdgeLine, moveCaretVertically, placeCaret, splitAtCaret } from '../caret'
 
@@ -92,6 +95,17 @@ export const TYPE_OPTIONS: { type: BlockType; label: string; keywords: string }[
   { type: 'h2', label: 'Heading 2', keywords: 'h2 heading subtitle' },
   { type: 'text', label: 'Text', keywords: 'text plain paragraph' },
 ]
+
+/** Offered only on the goals page. */
+const GOAL_OPTION = { type: 'goal' as BlockType, label: 'Goal', keywords: 'goal objective aim' }
+
+/** "#query" just before the caret: the goal picker's filter, or null when there is none. */
+function goalQueryIn(plain: string): string | null {
+  const m = /(^|\s)#([^\s#]*)$/.exec(plain)
+  // A lone "#" at the start is the heading shortcut, not a goal.
+  if (!m || (m.index === 0 && m[2] === '')) return null
+  return m[2].toLowerCase()
+}
 
 // Typed at the start of a block, followed by a space.
 const MD_SHORTCUTS: [RegExp, BlockType][] = [
@@ -320,10 +334,21 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const [menuQuery, setMenuQuery] = useState<string | null>(null)
   const [menuIndex, setMenuIndex] = useState(0)
   const [typeMenu, setTypeMenu] = useState(false)
+  const [goalQuery, setGoalQuery] = useState<string | null>(null)
+  const [goalIndex, setGoalIndex] = useState(0)
   const editorRef = useRef<HTMLDivElement>(null)
   const doc = useContext(DocContext)
+  const goalMarker = useStore((s) => s.data.settings.goalMarker ?? 'tag')
+  const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
+  const allGoals = useStore((s) => goalsOf(s.data))
+  const goalReadout = useStore((s) => (block.type === 'goal' ? readout(goalStats(s.data.week, s.data.archive, block.id)) : ''))
 
   const readOnly = !loc
+  const goal = block.goalId ? allGoals.find((g) => g.id === block.goalId) : undefined
+  const onGoalsPage = loc?.kind === 'list' && loc.listId === goalsPageId
+  const typeOptions = onGoalsPage ? [...TYPE_OPTIONS, GOAL_OPTION] : TYPE_OPTIONS
+  /** Anything but a goal can point at one, once there are goals to point at. */
+  const canLink = !readOnly && allGoals.length > 0 && block.type !== 'goal'
   const isSelected = selected.some((r) => r.id === block.id)
   const weeks = carryCount(block)
   const carriedTitle = weeks > 1 ? `Carried over ${weeks} weeks running` : 'Carried over from last week'
@@ -368,9 +393,32 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const menuOptions =
     menuQuery === null
       ? []
-      : TYPE_OPTIONS.filter(
+      : typeOptions.filter(
           (o) => o.label.toLowerCase().includes(menuQuery) || o.keywords.includes(menuQuery),
         )
+  const goalOptions = goalQuery === null ? [] : allGoals.filter((g) => g.name.toLowerCase().includes(goalQuery))
+
+  /** Point this item at a goal (or at none). From the picker under the text, the "#query" typed for it goes. */
+  const linkGoal = (g: Goal | null, typed = false) => {
+    if (!loc) return
+    const el = editorRef.current!
+    const patch: Partial<Block> = { goalId: g?.id }
+    let caret: number | null = null
+    if (typed) {
+      // The "#query" sits just before the caret; it goes, and the caret stays where it was.
+      const { before, after } = splitAtCaret(el)
+      // The space before it goes too, unless it is the only thing keeping two words apart.
+      const bare = before.replace(/#[^\s#<&]*$/, '')
+      const head = isBlankHtml(after) || /^(?:\s|&nbsp;|<)/.test(after) ? bare.replace(/(?:&nbsp;|\s)+$/, '') : bare
+      el.innerHTML = head + after
+      patch.text = el.innerHTML
+      caret = textLength(head)
+    }
+    updateBlock(loc, block.id, patch, parentId)
+    setGoalQuery(null)
+    setTypeMenu(false)
+    if (caret !== null) placeCaret(el, caret)
+  }
 
   // From the slash menu: the block is new, so drop the "/query" text.
   const applyType = (type: BlockType) => {
@@ -415,6 +463,13 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     } else if (menuQuery !== null) {
       setMenuQuery(null)
     }
+    const q = canLink ? goalQueryIn(plainText(splitAtCaret(el).before)) : null
+    if (q !== null) {
+      if (q !== goalQuery) setGoalIndex(0)
+      setGoalQuery(q)
+    } else if (goalQuery !== null) {
+      setGoalQuery(null)
+    }
     updateBlock(loc, block.id, { text: el.innerHTML }, parentId)
   }
 
@@ -422,6 +477,28 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     if (!loc) return
     const el = editorRef.current!
     const plain = el.textContent ?? ''
+
+    if (goalQuery !== null && goalOptions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        setGoalIndex((i) => (i + 1) % goalOptions.length)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        setGoalIndex((i) => (i - 1 + goalOptions.length) % goalOptions.length)
+        return
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault()
+        linkGoal(goalOptions[goalIndex] ?? goalOptions[0], true)
+        return
+      }
+      if (e.key === 'Escape') {
+        setGoalQuery(null)
+        return
+      }
+    }
 
     if (menuQuery !== null && menuOptions.length > 0) {
       if (e.key === 'ArrowDown') {
@@ -671,11 +748,15 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     <div
       ref={editorRef}
       className={'block-text ' + block.type + (block.type === 'image' ? ' caption' : '') + alignClass}
+      style={block.type === 'goal' ? ({ '--goal': goalHue(block) } as CSSProperties) : undefined}
       contentEditable={!readOnly}
       suppressContentEditableWarning
       onInput={onInput}
       onKeyDown={onKeyDown}
-      onBlur={() => setMenuQuery(null)}
+      onBlur={() => {
+        setMenuQuery(null)
+        setGoalQuery(null)
+      }}
       onClick={openLinkOnClick}
       onPaste={onPaste}
     />
@@ -749,6 +830,29 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
             ⋮⋮
           </span>
         )}
+        {goal && goalMarker === 'dot' && (
+          <button
+            className="goal-dot-mark"
+            style={{ background: goal.hue }}
+            title={`Goal: ${goal.name}`}
+            aria-label={`Goal: ${goal.name}`}
+            onClick={() => setTypeMenu(true)}
+          />
+        )}
+        {block.type === 'goal' && (
+          <>
+            <button
+              className={'toggle-caret goal-caret' + (block.collapsed ? '' : ' open')}
+              aria-label={block.collapsed ? 'Expand' : 'Collapse'}
+              onClick={() => loc && updateBlock(loc, block.id, { collapsed: !block.collapsed }, parentId)}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+                <path d="M4.2 2.2 9.3 6l-5.1 3.8z" />
+              </svg>
+            </button>
+            <span className="goal-dot" style={{ '--goal': goalHue(block) } as CSSProperties} aria-hidden="true" />
+          </>
+        )}
         {block.type === 'todo' && (
           <button
             className="check"
@@ -802,7 +906,25 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
             {editor}
           </div>
         ) : (
-          editor
+          <div className={'block-body' + (block.type === 'goal' ? ' goal-head' : '')}>
+            {goal && goalMarker === 'eyebrow' && (
+              <button className="goal-eyebrow" style={{ color: goal.hue }} title={`Goal: ${goal.name}`} onClick={() => setTypeMenu(true)}>
+                {goal.name}
+              </button>
+            )}
+            {editor}
+            {goal && (goalMarker === 'tag' || goalMarker === 'plain') && (
+              <button
+                className={'goal-tag' + (goalMarker === 'plain' ? ' plain' : '')}
+                style={goalMarker === 'tag' ? ({ '--goal': goal.hue } as CSSProperties) : undefined}
+                title={`Goal: ${goal.name}`}
+                onClick={() => setTypeMenu(true)}
+              >
+                {goal.name}
+              </button>
+            )}
+            {block.type === 'goal' && <span className="goal-readout">{goalReadout}</span>}
+          </div>
         )}
         {block.carried && (
           <span className="carried" title={carriedTitle} aria-label={carriedTitle}>
@@ -832,7 +954,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
             <div className="menu-label">
               {isSelected && selected.length > 1 ? `Turn ${selected.length} into` : 'Turn into'}
             </div>
-            {TYPE_OPTIONS.map((o) => (
+            {typeOptions.map((o) => (
               <button
                 key={o.type}
                 className={o.type === block.type && !(isSelected && selected.length > 1) ? 'sel' : ''}
@@ -841,6 +963,41 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
                 {o.label}
               </button>
             ))}
+            {canLink && !(isSelected && selected.length > 1) && (
+              <>
+                <div className="menu-label">Goal</div>
+                {allGoals.map((g) => (
+                  <button
+                    key={g.id}
+                    className={'goal-row' + (block.goalId === g.id ? ' sel' : '')}
+                    onClick={() => linkGoal(block.goalId === g.id ? null : g)}
+                  >
+                    <span className="goal-swatch" style={{ background: g.hue }} aria-hidden="true" />
+                    {g.name}
+                  </button>
+                ))}
+                {block.goalId && <button onClick={() => linkGoal(null)}>No goal</button>}
+              </>
+            )}
+            {block.type === 'goal' && (
+              <>
+                <div className="menu-label">Colour</div>
+                <div className="menu-row goal-colours">
+                  {TAG_COLORS.map((c, i) => (
+                    <button
+                      key={c}
+                      className={goalHue(block) === c ? 'sel' : ''}
+                      style={{ background: c }}
+                      aria-label={`Colour ${i + 1}`}
+                      onClick={() => {
+                        updateBlock(loc!, block.id, { hue: i }, parentId)
+                        setTypeMenu(false)
+                      }}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
             <div className="menu-label">Move to</div>
             {destinations(loc!).map((d) => (
               <button key={d.label + JSON.stringify(d.loc)} onClick={() => moveTo(d.loc, d.label)}>
@@ -889,6 +1046,24 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
             )}
           </div>
         )}
+        {goalQuery !== null && goalOptions.length > 0 && (
+          <div className="slash-menu goal-pick">
+            {goalOptions.map((g, i) => (
+              <button
+                key={g.id}
+                className={'goal-row' + (i === goalIndex ? ' sel' : '')}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  linkGoal(g, true)
+                }}
+              >
+                <span className="goal-swatch" style={{ background: g.hue }} aria-hidden="true" />
+                {g.name}
+              </button>
+            ))}
+            <div className="menu-hint-row">Enter links it · Esc keeps typing</div>
+          </div>
+        )}
         {menuQuery !== null && menuOptions.length > 0 && (
           <div className="slash-menu">
             {menuOptions.map((o, i) => (
@@ -907,6 +1082,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         )}
       </div>
       {footer}
+      {block.type === 'goal' && loc && !block.collapsed && <GoalBody block={block} loc={loc} parentId={parentId} />}
       {!hideChildren &&
         (block.type === 'toggle'
           ? !block.collapsed && (loc !== undefined || children.length > 0)

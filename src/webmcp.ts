@@ -6,6 +6,7 @@ import { carryCount, formatWeekRange, formatWeekShort, parseISODate, reviewStats
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
+import { goalById, goals as goalsOf, goalStats, readout, weekAlignment, weekLinks, type Goal } from './goals'
 
 /**
  * WebMCP tools: the planner's actions exposed to browser agents through document.modelContext.
@@ -56,6 +57,7 @@ const BLOCK_TYPE: Record<string, BlockType> = {
   heading: 'h2', h2: 'h2',
   title: 'h1', h1: 'h1',
   text: 'text', paragraph: 'text',
+  goal: 'goal', objective: 'goal',
 }
 
 const MAX_OUTPUT = 1400
@@ -243,9 +245,25 @@ function findTask(query: string, page?: string) {
 function describe(b: Block): string {
   const t = plain(b.text) || '(empty)'
   const mark =
-    b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'number' ? '1.' : b.type === 'h1' || b.type === 'h2' ? '#' : b.type === 'image' ? '[image]' : b.type === 'table' ? '[table]' : '–'
+    b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'number' ? '1.' : b.type === 'h1' || b.type === 'h2' ? '#' : b.type === 'image' ? '[image]' : b.type === 'table' ? '[table]' : b.type === 'goal' ? '◎' : '–'
   const { minutes, assumed } = blockMinutes(b)
-  return `${mark} ${t}${minutes ? ` (${assumed ? '~' : ''}${formatMinutes(minutes)})` : ''}`
+  const goal = goalById(useStore.getState().data, b.goalId)
+  return `${mark} ${t}${minutes ? ` (${assumed ? '~' : ''}${formatMinutes(minutes)})` : ''}${goal ? ` [goal: ${goal.name}]` : ''}`
+}
+
+/** A goal by what the user called it; misses list what exists, and none at all says how to start. */
+function resolveGoal(name: string): Goal {
+  const q = name.trim().toLowerCase()
+  const all = goalsOf(useStore.getState().data)
+  if (!all.length) {
+    throw new ToolError('There are no goals yet. Open a page, press "Use for goals" in its header, and add Goal blocks to it (type / then Goal).')
+  }
+  if (!q) throw new ToolError(`Say which goal: ${all.map((g) => `"${g.name}"`).join(', ')}.`)
+  const exact = all.filter((g) => g.name.toLowerCase() === q)
+  const hits = exact.length ? exact : all.filter((g) => g.name.toLowerCase().includes(q))
+  if (hits.length === 1) return hits[0]
+  if (hits.length > 1) throw new ToolError(`"${name}" matches ${hits.length} goals: ${hits.map((g) => `"${g.name}"`).join(', ')}. Use more of the name.`)
+  throw new ToolError(`No goal matching "${name}". Goals: ${all.map((g) => `"${g.name}"`).join(', ')}.`)
 }
 
 /** " (5h of 8h, over by 1h: 3h meetings, 2h to-dos)" for a day with hours on it. */
@@ -404,10 +422,11 @@ export const TOOL_SPECS: ToolSpec[] = [
         column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
         date: { type: 'string', description: 'Journal pages only: which entry, as YYYY-MM-DD. Defaults to today; created if missing.' },
         estimate: { type: 'string', description: 'How long a to-do will take, such as 30m, 2h, or 1h30. Counts toward the day\'s hours.' },
+        goal: { type: 'string', description: 'A goal from the goals page this item serves, by name. Optional; most items have none.' },
       },
       required: ['text', 'where'],
     },
-    execute: ({ text, where, type, column, date, estimate }) => {
+    execute: ({ text, where, type, column, date, estimate, goal }) => {
       const t = str(text).trim()
       if (!t) throw new ToolError('Give the item some text.')
       const kind = BLOCK_TYPE[str(type).trim().toLowerCase() || 'todo']
@@ -417,9 +436,11 @@ export const TOOL_SPECS: ToolSpec[] = [
       const est = str(estimate).trim()
       const minutes = est ? parseMinutes(est) : undefined
       if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
-      useStore.getState().addBlock(place.loc, esc(t), kind, undefined, minutes ? { minutes } : undefined)
+      const g = str(goal).trim() ? resolveGoal(str(goal)) : undefined
+      const extra = { ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
+      useStore.getState().addBlock(place.loc, esc(t), kind, undefined, Object.keys(extra).length ? extra : undefined)
       const added = blocksAt(place.loc).at(-1)
-      return `Added "${t}" to ${place.label}${minutes ? `, ${formatMinutes(minutes)}` : ''}${added ? ` (id ${shortId(added.id)})` : ''}.`
+      return `Added "${t}" to ${place.label}${minutes ? `, ${formatMinutes(minutes)}` : ''}${g ? `, for the goal "${g.name}"` : ''}${added ? ` (id ${shortId(added.id)})` : ''}.`
     },
   },
   {
@@ -583,6 +604,54 @@ export const TOOL_SPECS: ToolSpec[] = [
       if (!created) throw new ToolError('The task could not be created.')
       updateTask(list.id, created.id, { name: n, start: s, end: e })
       return `Added task "${n}" to ${list.name}, ${s} → ${e}.`
+    },
+  },
+  {
+    name: 'get_goals',
+    description:
+      'Read the goals: each goal on the goals page with why it matters, how much of this week is on it (hours, open and done items), the items themselves with their day and id, and how much of the week is on any goal at all. Goals are optional; a week with none on them is fine.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    execute: () => {
+      const { data } = useStore.getState()
+      const all = goalsOf(data)
+      if (!all.length) {
+        return data.settings.goalsPageId
+          ? 'The goals page has no Goal blocks yet. Add one with add_item (type goal) or by typing / then Goal on the page.'
+          : 'No goals page yet. Open a page and press "Use for goals" in its header; its Goal blocks become the goals.'
+      }
+      const lines = all.map((g) => {
+        const links = weekLinks(data.week, g.id)
+        const items = links.map((l) => `    ${DAY_LABEL[l.day]}: ${describe(l.block).replace(/ \[goal:[^\]]*\]$/, '')} (id ${shortId(l.block.id)})`)
+        return `◎ ${g.name} (id ${shortId(g.id)})${g.why ? ` — ${g.why}` : ''}\n  ${readout(goalStats(data.week, data.archive, g.id))}${items.length ? '\n' + items.join('\n') : ''}`
+      })
+      const a = weekAlignment(data.week)
+      return `${lines.join('\n')}\n\nThis week: ${a.linked} of ${a.total} to-dos are on a goal.`
+    },
+  },
+  {
+    name: 'set_goal',
+    description: 'Point an item at one of the goals, or take it off its goal. Find the item by text or id, naming the day or page if needed.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        item: { type: 'string', description: 'The item, by text or id.' },
+        where: { type: 'string', description: 'Day or page to look in. Optional.' },
+        goal: { type: 'string', description: 'The goal by name, or "none" to unlink.' },
+      },
+      required: ['item', 'goal'],
+    },
+    execute: ({ item, where, goal }) => {
+      const f = findItem(str(item), str(where) || undefined)
+      if (f.block.type === 'goal') throw new ToolError('That item is a goal itself; goals point at nothing.')
+      const g = str(goal).trim()
+      if (/^(none|no goal|clear|off)$/i.test(g)) {
+        useStore.getState().updateBlock(f.ref.loc, f.ref.id, { goalId: undefined }, f.ref.parentId)
+        return `"${plain(f.block.text)}" on ${f.where} is no longer on a goal.`
+      }
+      const target = resolveGoal(g)
+      useStore.getState().updateBlock(f.ref.loc, f.ref.id, { goalId: target.id }, f.ref.parentId)
+      return `"${plain(f.block.text)}" on ${f.where} now serves "${target.name}".`
     },
   },
   {
