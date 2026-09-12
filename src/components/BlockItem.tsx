@@ -12,7 +12,7 @@ import {
 import { WEEKDAYS, type Align, type Block, type BlockType, type DayKey } from '../types'
 import { newBlock, sameLoc, TAG_COLORS, useStore, type Loc } from '../store'
 import { goalHue, goals as goalsOf, goalStats, readout, type Goal } from '../goals'
-import { GoalBody } from './GoalBody'
+import { GoalAdd, GoalBody } from './GoalBody'
 import { fileToDataUrl, imageFiles } from '../images'
 import { TableBlock } from './TableBlock'
 import { carryCount } from '../week'
@@ -344,7 +344,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const goalReadout = useStore((s) => (block.type === 'goal' ? readout(goalStats(s.data.week, s.data.archive, block.id)) : ''))
 
   const readOnly = !loc
-  const goal = block.goalId ? allGoals.find((g) => g.id === block.goalId) : undefined
+  // A goal's own items sit right under it, so they don't repeat its name.
+  const goal = block.goalId && parentId !== block.goalId ? allGoals.find((g) => g.id === block.goalId) : undefined
   const onGoalsPage = loc?.kind === 'list' && loc.listId === goalsPageId
   const typeOptions = onGoalsPage ? [...TYPE_OPTIONS, GOAL_OPTION] : TYPE_OPTIONS
   /** Anything but a goal can point at one, once there are goals to point at. */
@@ -1082,17 +1083,18 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         )}
       </div>
       {footer}
-      {block.type === 'goal' && loc && !block.collapsed && <GoalBody block={block} loc={loc} parentId={parentId} />}
+      {block.type === 'goal' && loc && !block.collapsed && <GoalBody block={block} />}
       {!hideChildren &&
-        (block.type === 'toggle'
+        (block.type === 'toggle' || block.type === 'goal'
           ? !block.collapsed && (loc !== undefined || children.length > 0)
           : children.length > 0) && (
-        <div className={block.type === 'toggle' ? 'toggle-children' : 'nest-children'}>
+        <div className={block.type === 'toggle' ? 'toggle-children' : block.type === 'goal' ? 'nest-children goal-children' : 'nest-children'}>
           <ul className="todos">
             {children.map((c) => (
               <BlockItem key={c.id} block={c} siblings={children} loc={loc} parentId={block.id} />
             ))}
           </ul>
+          {loc && block.type === 'goal' && <GoalAdd block={block} loc={loc} />}
           {loc && block.type === 'toggle' &&
             (doc ? (
               <AddLine loc={loc} parentId={block.id} placeholder={children.length ? '' : 'Empty toggle'} />

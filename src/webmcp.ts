@@ -438,9 +438,12 @@ export const TOOL_SPECS: ToolSpec[] = [
       if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
       const g = str(goal).trim() ? resolveGoal(str(goal)) : undefined
       const extra = { ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
-      useStore.getState().addBlock(place.loc, esc(t), kind, undefined, Object.keys(extra).length ? extra : undefined)
-      const added = blocksAt(place.loc).at(-1)
-      return `Added "${t}" to ${place.label}${minutes ? `, ${formatMinutes(minutes)}` : ''}${g ? `, for the goal "${g.name}"` : ''}${added ? ` (id ${shortId(added.id)})` : ''}.`
+      // On the goals page itself, an item for a goal goes under that goal; it reaches the week only when moved there.
+      const onGoalsPage = !!g && place.loc.kind === 'list' && place.loc.listId === useStore.getState().data.settings.goalsPageId
+      const parent = onGoalsPage ? g.id : undefined
+      useStore.getState().addBlock(place.loc, esc(t), kind, parent, Object.keys(extra).length ? extra : undefined)
+      const added = parent ? goalById(useStore.getState().data, parent)?.block.children?.at(-1) : blocksAt(place.loc).at(-1)
+      return `Added "${t}" ${onGoalsPage ? `under "${g.name}" on ${place.label}` : `to ${place.label}`}${minutes ? `, ${formatMinutes(minutes)}` : ''}${g && !onGoalsPage ? `, for the goal "${g.name}"` : ''}${added ? ` (id ${shortId(added.id)})` : ''}.`
     },
   },
   {
@@ -609,7 +612,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   {
     name: 'get_goals',
     description:
-      'Read the goals: each goal on the goals page with why it matters, how much of this week is on it (hours, open and done items), the items themselves with their day and id, and how much of the week is on any goal at all. Goals are optional; a week with none on them is fine.',
+      'Read the goals: each goal on the goals page, how much of this week is on it (hours, open and done items), the items on the week with their day and id, the goal\'s own items still waiting on the goals page, and how much of the week is on any goal at all. Nothing moves onto the week on its own; use move_item or add_item for that. Goals are optional; a week with none on them is fine.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     execute: () => {
@@ -623,7 +626,8 @@ export const TOOL_SPECS: ToolSpec[] = [
       const lines = all.map((g) => {
         const links = weekLinks(data.week, g.id)
         const items = links.map((l) => `    ${DAY_LABEL[l.day]}: ${describe(l.block).replace(/ \[goal:[^\]]*\]$/, '')} (id ${shortId(l.block.id)})`)
-        return `◎ ${g.name} (id ${shortId(g.id)})${g.why ? ` — ${g.why}` : ''}\n  ${readout(goalStats(data.week, data.archive, g.id))}${items.length ? '\n' + items.join('\n') : ''}`
+        const waiting = (g.block.children ?? []).map((b) => `    waiting: ${describe(b).replace(/ \[goal:[^\]]*\]$/, '')} (id ${shortId(b.id)})`)
+        return `◎ ${g.name} (id ${shortId(g.id)})\n  ${readout(goalStats(data.week, data.archive, g.id))}${items.length ? '\n' + items.join('\n') : ''}${waiting.length ? '\n' + waiting.join('\n') : ''}`
       })
       const a = weekAlignment(data.week)
       return `${lines.join('\n')}\n\nThis week: ${a.linked} of ${a.total} to-dos are on a goal.`

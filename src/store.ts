@@ -679,7 +679,7 @@ export const useStore = create<Store>((set, get) => {
     updateBlock: (loc, id, patch, parentId) => {
       // Keystrokes into the same block fold into one undo step; checking off or collapsing stays discrete.
       const key =
-        patch.text !== undefined ? `text:${id}` : patch.fields !== undefined ? `fields:${id}` : patch.rows !== undefined ? `rows:${id}` : patch.why !== undefined ? `why:${id}` : undefined
+        patch.text !== undefined ? `text:${id}` : patch.fields !== undefined ? `fields:${id}` : patch.rows !== undefined ? `rows:${id}` : undefined
       update(
         (d) =>
           withBlocks(

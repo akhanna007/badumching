@@ -4389,26 +4389,6 @@ kbd.key {
 
 .goal-body { margin: 0 0 4px 48px; }
 
-.goal-why {
-  margin: 0;
-  font-family: var(--body-serif);
-  font-style: italic;
-  font-size: 14.5px;
-  line-height: 1.4;
-  color: var(--muted);
-  text-wrap: pretty;
-  white-space: pre-wrap;
-  word-break: break-word;
-  outline: none;
-  cursor: text;
-}
-
-.goal-why:empty::before {
-  content: attr(data-placeholder);
-  color: var(--faint);
-}
-
-.goal-why:focus { color: var(--text); }
 
 .goal-links {
   list-style: none;
@@ -4462,9 +4442,14 @@ kbd.key {
   color: var(--muted);
 }
 
+/* A goal's own items, indented to sit under its name. */
+.goal-children {
+  margin-left: 32px;
+  padding-left: 16px;
+}
+
 .goal-add {
   width: 100%;
-  padding: 3px 0 0 44px;
   font-size: 12.5px;
 }
 

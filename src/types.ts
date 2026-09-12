@@ -33,8 +33,6 @@ export interface Block {
   /** Tables: the first row is a header. */
   header?: boolean
   align?: Align
-  /** Goals only: one line under the name on why it matters. */
-  why?: string
   /** Goals only: index into the tag palette; absent → a colour derived from the id. */
   hue?: number
   /** The goal this item serves, by the goal block's id. Optional; most items have none. */

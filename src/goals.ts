@@ -15,7 +15,6 @@ export interface Goal {
   block: Block
   /** The goal's name as plain text. */
   name: string
-  why?: string
   /** The goal's colour, from the tag palette. */
   hue: string
 }
@@ -35,7 +34,7 @@ export const goalHue = (b: Block): string => TAG_COLORS[(b.hue ?? hueIndex(b.id)
 function collect(blocks: Block[], out: Goal[]) {
   for (const b of blocks) {
     if (b.type === 'goal') {
-      out.push({ id: b.id, block: b, name: plainText(b.text).trim() || 'Untitled goal', why: b.why, hue: goalHue(b) })
+      out.push({ id: b.id, block: b, name: plainText(b.text).trim() || 'Untitled goal', hue: goalHue(b) })
     }
     if (b.children?.length) collect(b.children, out)
   }
@@ -72,10 +71,13 @@ function linkedIn(blocks: Block[], goalId: string, day: DayKey, parentId: string
   }
 }
 
-/** This week's items that serve a goal, in day order. */
+/** The days that count as planned: Notes is the unplanned pile, so it stays out of every goal readout. */
+const PLANNED: DayKey[] = DAY_KEYS.filter((d) => d !== 'notes')
+
+/** This week's planned items that serve a goal, in day order. */
 export function weekLinks(week: Week, goalId: string): Linked[] {
   const out: Linked[] = []
-  for (const day of DAY_KEYS) linkedIn(week.days[day] ?? [], goalId, day, undefined, out)
+  for (const day of PLANNED) linkedIn(week.days[day] ?? [], goalId, day, undefined, out)
   return out
 }
 
@@ -121,7 +123,7 @@ export function readout(stats: GoalStats): string {
   return parts.filter(Boolean).join(' · ')
 }
 
-/** How much of the week is on a goal: to-dos with a link, over all to-dos. */
+/** How much of the week is on a goal: planned to-dos with a link, over all planned to-dos. */
 export function weekAlignment(week: Week): { linked: number; total: number } {
   let linked = 0
   let total = 0
@@ -134,6 +136,6 @@ export function weekAlignment(week: Week): { linked: number; total: number } {
       if (b.children?.length) walk(b.children)
     }
   }
-  for (const day of DAY_KEYS) walk(week.days[day] ?? [])
+  for (const day of PLANNED) walk(week.days[day] ?? [])
   return { linked, total }
 }
