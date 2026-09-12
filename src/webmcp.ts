@@ -1,6 +1,6 @@
 import type { Block, BlockType, DayKey, GanttTask, List, Theme, Week } from './types'
 import { DAY_KEYS } from './types'
-import { nextHue, useStore, type BlockRef, type Loc } from './store'
+import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
 import { carryCount, formatWeekRange, formatWeekShort, parseISODate, reviewStats, toISODate } from './week'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
@@ -384,7 +384,50 @@ function notesToTriage(): Block[] {
 
 const weeksLabel = (n: number) => (n === 1 ? '1 week' : `${n} weeks`)
 
-export const TOOL_SPECS: ToolSpec[] = [
+interface Prepared {
+  loc: Loc
+  parentId?: string
+  block: Block
+  label: string
+  goalName?: string
+  /** Filed under its goal on the goals page rather than on a day or page. */
+  underGoal: boolean
+}
+
+/** Check one item's fields and work out where it goes; nothing is added yet. */
+function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
+  const t = str(a.text).trim()
+  if (!t) throw new ToolError('Give the item some text.')
+  const kind = BLOCK_TYPE[str(a.type).trim().toLowerCase() || 'todo']
+  if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text.')
+  const place = resolvePlace(str(a.where).trim() || fallbackWhere, str(a.column) || undefined, str(a.date) || undefined)
+  if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
+  const est = str(a.estimate).trim()
+  const minutes = est ? parseMinutes(est) : undefined
+  if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
+  const g = str(a.goal).trim() ? resolveGoal(str(a.goal)) : undefined
+  // On the goals page itself, an item for a goal goes under that goal; it reaches the week only when moved there.
+  const underGoal = !!g && place.loc.kind === 'list' && place.loc.listId === useStore.getState().data.settings.goalsPageId
+  const block: Block = { ...newBlock(kind, esc(t)), ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
+  return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.name, underGoal }
+}
+
+const describeAdded = (p: Prepared) =>
+  `"${plain(p.block.text)}"${p.block.minutes ? ` (${formatMinutes(p.block.minutes)})` : ''}${p.goalName && !p.underGoal ? ` [goal: ${p.goalName}]` : ''} (id ${shortId(p.block.id)})`
+
+/** A change made through a tool, as the undo stack saw it: how many steps it took and where the stack stood after. */
+interface Action {
+  tool: string
+  summary: string
+  steps: number
+  lengthAfter: number
+}
+
+/** Tool calls that changed the document, newest last; `undo_last` pops them, `redo_last` puts them back. */
+const actions: Action[] = []
+const undone: Action[] = []
+
+const RAW_SPECS: ToolSpec[] = [
   {
     name: 'get_items',
     description:
@@ -426,24 +469,71 @@ export const TOOL_SPECS: ToolSpec[] = [
       },
       required: ['text', 'where'],
     },
-    execute: ({ text, where, type, column, date, estimate, goal }) => {
-      const t = str(text).trim()
-      if (!t) throw new ToolError('Give the item some text.')
-      const kind = BLOCK_TYPE[str(type).trim().toLowerCase() || 'todo']
-      if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text.')
-      const place = resolvePlace(str(where), str(column) || undefined, str(date) || undefined)
-      if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
-      const est = str(estimate).trim()
-      const minutes = est ? parseMinutes(est) : undefined
-      if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
-      const g = str(goal).trim() ? resolveGoal(str(goal)) : undefined
-      const extra = { ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
-      // On the goals page itself, an item for a goal goes under that goal; it reaches the week only when moved there.
-      const onGoalsPage = !!g && place.loc.kind === 'list' && place.loc.listId === useStore.getState().data.settings.goalsPageId
-      const parent = onGoalsPage ? g.id : undefined
-      useStore.getState().addBlock(place.loc, esc(t), kind, parent, Object.keys(extra).length ? extra : undefined)
-      const added = parent ? goalById(useStore.getState().data, parent)?.block.children?.at(-1) : blocksAt(place.loc).at(-1)
-      return `Added "${t}" ${onGoalsPage ? `under "${g.name}" on ${place.label}` : `to ${place.label}`}${minutes ? `, ${formatMinutes(minutes)}` : ''}${g && !onGoalsPage ? `, for the goal "${g.name}"` : ''}${added ? ` (id ${shortId(added.id)})` : ''}.`
+    execute: (args) => {
+      const p = prepareAdd(args)
+      useStore.getState().insertBlocks(p.loc, undefined, [p.block], p.parentId, false)
+      return `Added ${describeAdded(p)} ${p.underGoal ? `under "${p.goalName}" on ${p.label}` : `to ${p.label}`}.`
+    },
+  },
+  {
+    name: 'add_items',
+    description:
+      'Add several items at once, each to its own day or page: a brain dump sorted into the week in one call instead of one call per item. Every item takes the same fields as add_item. All of them are checked first, so either they all land or none do and the answer says which one was the problem.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        items: {
+          type: 'array',
+          description: 'Up to 30 items, in the order they should appear.',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string', description: 'The item, as the user phrased it.' },
+              where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Falls back to the call\'s where.' },
+              type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
+              column: { type: 'string', description: 'Board pages only: the column.' },
+              date: { type: 'string', description: 'Journal pages only: the entry, as YYYY-MM-DD.' },
+              estimate: { type: 'string', description: 'How long it will take, such as 30m, 2h, or 1h30.' },
+              goal: { type: 'string', description: 'A goal this item serves, by name.' },
+            },
+            required: ['text'],
+          },
+        },
+        where: { type: 'string', description: 'Where items without a where of their own go. Defaults to Notes.' },
+      },
+      required: ['items'],
+    },
+    execute: ({ items, where }) => {
+      const list = Array.isArray(items) ? (items as Args[]) : []
+      if (!list.length) throw new ToolError('Give at least one item: { text, where?, type?, estimate?, goal? }.')
+      if (list.length > 30) throw new ToolError('At most 30 items in one call; send the rest in another.')
+      const fallback = str(where).trim() || 'Notes'
+      const prepared = list.map((it, i) => {
+        try {
+          return prepareAdd(it, fallback)
+        } catch (e) {
+          const what = str(it.text).trim()
+          throw new ToolError(`Item ${i + 1}${what ? ` ("${what}")` : ''}: ${e instanceof Error ? e.message : String(e)} Nothing was added.`)
+        }
+      })
+      // One insert per landing spot keeps the order the items were given in.
+      const groups = new Map<string, Prepared[]>()
+      for (const p of prepared) {
+        const key = JSON.stringify([p.loc, p.parentId ?? ''])
+        const g = groups.get(key)
+        if (g) g.push(p)
+        else groups.set(key, [p])
+      }
+      const store = useStore.getState()
+      for (const ps of groups.values()) store.insertBlocks(ps[0].loc, undefined, ps.map((p) => p.block), ps[0].parentId, false)
+      const byLabel = new Map<string, string[]>()
+      for (const p of prepared) {
+        const label = p.underGoal ? `${p.label} › under "${p.goalName}"` : p.label
+        const xs = byLabel.get(label)
+        if (xs) xs.push(describeAdded(p))
+        else byLabel.set(label, [describeAdded(p)])
+      }
+      return `Added ${prepared.length} items.\n` + [...byLabel].map(([label, xs]) => `${label}: ${xs.join('; ')}`).join('\n')
     },
   },
   {
@@ -845,6 +935,114 @@ export const TOOL_SPECS: ToolSpec[] = [
         'Go one at a time: say what it is and how long it has waited, then ask. Do it today → move_item to today (complete_item if it is already done); pick a day → move_item; park it → move_item to Icebox or a page; drop it → delete_item. Never change anything without an answer.',
       )
       return lines.join('\n')
+    },
+  },
+  {
+    name: 'close_day',
+    description:
+      'Wrap up a day in one go: check off what the user says got done, move the day\'s remaining open to-dos to tomorrow (or Notes), and open today\'s journal entry, with a line in it if given. Meetings and repeating to-dos stay where they are. Without confirmed it only describes what it would do: read that back, ask, then call again with confirmed: true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        done: { type: 'array', items: { type: 'string' }, description: 'What got done, each by text or id, all on that day. Optional.' },
+        rest: { type: 'string', enum: ['tomorrow', 'notes', 'keep'], description: 'Where the rest of the day\'s open to-dos go. Defaults to tomorrow; on Friday and at the weekend that means Notes.' },
+        day: { type: 'string', description: 'The day to close: Monday…Friday, Weekend, today, tomorrow. Defaults to today.' },
+        journal: { type: 'string', description: 'A line for today\'s journal entry. Optional; the entry opens either way when there is a journal page.' },
+        confirmed: { type: 'boolean', description: 'true to go ahead. Leave it out to get the plan read back first.' },
+      },
+    },
+    annotations: { consequentialHint: true },
+    execute: ({ done, rest, day, journal, confirmed }) => {
+      const { data } = useStore.getState()
+      const today = dayKeyForToday()
+      const place = str(day).trim() ? resolvePlace(str(day)) : { label: DAY_LABEL[today], loc: { kind: 'day', day: today } as Loc }
+      if (place.loc?.kind !== 'day' || place.loc.day === 'notes') throw new ToolError('Say a day of the week: Monday…Friday, Weekend, today or tomorrow.')
+      const dayKey = place.loc.day
+      const label = DAY_LABEL[dayKey]
+      const mode = str(rest).trim().toLowerCase() || 'tomorrow'
+      if (!['tomorrow', 'notes', 'keep'].includes(mode)) throw new ToolError('rest must be tomorrow, notes or keep.')
+
+      const finished = (Array.isArray(done) ? done : []).map((q) => findItem(str(q), label))
+      for (const f of finished) if (f.block.type !== 'todo') throw new ToolError(`"${plain(f.block.text)}" is not a to-do, so it cannot be checked off.`)
+      const doneIds = new Set(finished.map((f) => f.ref.id))
+      const todos = allItems(place).filter((f) => f.block.type === 'todo' && !f.block.done && !doneIds.has(f.ref.id))
+      const stays = todos.filter((f) => f.block.eventId || f.block.routineId)
+      const open = todos.filter((f) => !f.block.eventId && !f.block.routineId)
+      const weekEnds = dayKey === 'fri' || dayKey === 'weekend'
+      const toKey: DayKey | null = mode === 'keep' ? null : mode === 'notes' || weekEnds ? 'notes' : nextDay(dayKey)
+      const journalPage = data.lists.find((l) => l.kind === 'journal')
+      const line = str(journal).trim()
+      const going = confirmed === true
+      const names = (fs: Found[]) => fs.map((f) => `"${plain(f.block.text)}"`).join(', ')
+
+      const lines = [`${going ? 'Wrapped up' : 'Wrapping up'} ${label}:`]
+      lines.push(finished.length ? `- ${going ? 'Checked off' : 'Check off'} ${names(finished)}` : '- Nothing new to check off')
+      if (!open.length) lines.push('- Nothing left to move')
+      else if (toKey) lines.push(`- ${going ? 'Moved' : 'Move'} ${open.length} to ${DAY_LABEL[toKey]}: ${names(open)}${weekEnds && mode === 'tomorrow' ? ' (the week is ending, so they wait in Notes)' : ''}`)
+      else lines.push(`- ${open.length} open to-do${open.length === 1 ? ' stays' : 's stay'} on ${label}: ${names(open)}`)
+      if (stays.length) lines.push(`- ${stays.length} meeting${stays.length === 1 ? '' : 's'} or repeating to-do${stays.length === 1 ? '' : 's'} stay put`)
+      if (journalPage) lines.push(`- ${going ? 'Opened' : 'Open'} today's entry in ${journalPage.name}${line ? ` with "${line}"` : ''}`)
+      else if (line) lines.push('- There is no journal page to write in (create_page can make one)')
+      if (!going) {
+        lines.push('Read this back and ask. Call again with confirmed: true to do it; undo_last takes the whole thing back.')
+        return lines.join('\n')
+      }
+
+      const store = useStore.getState()
+      if (finished.length) store.setDoneMany(finished.map((f) => f.ref), true)
+      if (toKey && open.length) store.moveMany(open.map((f) => f.ref), { kind: 'day', day: toKey })
+      if (journalPage) {
+        const entry = resolvePlace(journalPage.name, undefined, toISODate(new Date()))
+        if (line && entry.loc) useStore.getState().addBlock(entry.loc, esc(line), 'text')
+        useStore.getState().setView({ name: 'list', listId: journalPage.id })
+      }
+      return lines.join('\n')
+    },
+  },
+  {
+    name: 'undo_last',
+    description:
+      'Put back the last change made through these tools, whole: an add, a batch, a move, a plan. Say what was undone. If things were changed by hand since, undoing would take those changes too, so it stops and says so unless force is true. Call again to undo the change before that.',
+    inputSchema: {
+      type: 'object',
+      properties: { force: { type: 'boolean', description: 'true to undo even though later hand-made changes go with it. Only after the user says so.' } },
+    },
+    execute: ({ force }) => {
+      const store = useStore.getState()
+      const last = actions[actions.length - 1]
+      if (!last) return 'Nothing to put back: no change has been made through these tools yet.'
+      const target = last.lengthAfter - last.steps
+      const now = store.historyLength()
+      if (now < last.lengthAfter) {
+        actions.pop()
+        return now <= target
+          ? `"${last.tool}" was already undone by hand (⌘Z), so there is nothing more to put back.`
+          : 'The history has moved since that change (a sync, a new week, or ⌘Z), so it cannot be put back exactly. Change it by hand instead.'
+      }
+      const later = now - last.lengthAfter
+      if (later > 0 && force !== true) {
+        throw new ToolError(`${later} change${later === 1 ? '' : 's'} made by hand since would be undone too. Ask, then call again with force: true to go ahead, or change it by hand instead.`)
+      }
+      let taken = 0
+      while (useStore.getState().historyLength() > target && useStore.getState().undo()) taken++
+      actions.pop()
+      undone.push({ ...last, lengthAfter: useStore.getState().historyLength() + last.steps })
+      return `Put back: ${last.summary.split('\n')[0].replace(/[.:]$/, '')}${later > 0 ? ` (and ${later} later hand-made change${later === 1 ? '' : 's'})` : ''}. ${taken} step${taken === 1 ? '' : 's'} undone.`
+    },
+  },
+  {
+    name: 'redo_last',
+    description: 'Do the last undone tool change again, whole. Only works right after undo_last, before anything else changes.',
+    inputSchema: { type: 'object', properties: {} },
+    execute: () => {
+      const last = undone[undone.length - 1]
+      if (!last) return 'Nothing to redo.'
+      let taken = 0
+      for (let i = 0; i < last.steps && useStore.getState().redo(); i++) taken++
+      undone.pop()
+      if (!taken) return 'That change cannot be redone any more: something else changed since it was undone.'
+      actions.push({ ...last, lengthAfter: useStore.getState().historyLength() })
+      return `Done again: ${last.summary.split('\n')[0].replace(/[.:]$/, '')}.`
     },
   },
   {
@@ -1267,3 +1465,23 @@ export const TOOL_SPECS: ToolSpec[] = [
     },
   },
 ]
+
+const UNTRACKED = new Set(['undo_last', 'redo_last'])
+
+/** Every tool, with changes to the document remembered so undo_last can take a whole call back. */
+export const TOOL_SPECS: ToolSpec[] = RAW_SPECS.map((spec) => {
+  if (spec.annotations?.readOnlyHint || UNTRACKED.has(spec.name)) return spec
+  return {
+    ...spec,
+    execute: async (args) => {
+      const before = useStore.getState().historyLength()
+      const result = await spec.execute(args)
+      const after = useStore.getState().historyLength()
+      if (after > before) {
+        actions.push({ tool: spec.name, summary: result, steps: after - before, lengthAfter: after })
+        undone.length = 0
+      }
+      return result
+    },
+  }
+})

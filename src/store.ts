@@ -509,6 +509,8 @@ interface Store {
   redo(): boolean
   /** True while the latest change was typing or dragging, so a focused field's own undo should win. */
   lastChangeWasTyping(): boolean
+  /** How many steps undo could take right now; drops to zero when a synced or rolled-over document arrives. */
+  historyLength(): number
   /** The ⌘K search palette (session-only). */
   palette: boolean
   setPalette(open: boolean): void
@@ -593,6 +595,7 @@ export const useStore = create<Store>((set, get) => {
       return true
     },
     lastChangeWasTyping: () => lastKey != null,
+    historyLength: () => past.length,
 
     palette: false,
     setPalette: (palette) => set({ palette }),

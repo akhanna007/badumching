@@ -108,6 +108,35 @@ const SPECIAL: Special[] = [
     ],
   },
   {
+    title: 'Brain dump',
+    blurb:
+      'Say a whole list in one breath. The agent gives each item a day, a page or Notes, an estimate or a goal where it can tell, and adds them all in one go. If any item doesn’t make sense, nothing is added and it asks about that one.',
+    tools: ['add_items'],
+    prompts: [
+      'Sort this into my week: dentist on Tuesday, call Sam, finish the deck by Thursday, book the flights, write up the retro.',
+      'Put these in the Icebox: a dark mode for the widget, the onboarding rewrite, a pricing page.',
+      'Add three things to Friday: clear the inbox, half an hour; expenses; plan next week.',
+    ],
+  },
+  {
+    title: 'Wrap up the day',
+    blurb:
+      'One call closes the day: it checks off what you say got done, moves the rest of the day’s open to-dos to tomorrow (or to Notes on a Friday), leaves meetings and repeating to-dos alone, and opens today’s journal entry with a line if you gave one. It reads the plan back first, and one “put that back” undoes all of it.',
+    tools: ['close_day'],
+    prompts: [
+      'Wrap up my day: I did the deck and the dentist, the rest can go to tomorrow.',
+      'Close out Friday and move what’s left to Notes.',
+      'End the day and open my journal: “grateful for the quiet afternoon”.',
+    ],
+  },
+  {
+    title: 'Put that back',
+    blurb:
+      'Undoes the last change the agent made, whole: an add, a batch, a move, a plan. If you have changed things by hand since, it stops and asks, because undoing would take those changes too. Say it again to go back one more, or ask for the change to be redone.',
+    tools: ['undo_last', 'redo_last'],
+    prompts: ['No, put that back.', 'Undo what you just did.', 'Actually, do it again.'],
+  },
+  {
     title: 'Workback',
     blurb:
       'Plans a board backwards from a date onto a timeline. Every card becomes a task sized by its estimate in working days, placed so whatever it depends on finishes first, with the last tasks ending on the due date. Cards in a Done column are left out, and asking again for the same board rebuilds the page.',

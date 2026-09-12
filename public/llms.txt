@@ -7,7 +7,8 @@ to-dos, bullets, numbered items, headings, or text; to-dos can be checked off, m
 
 In browsers with WebMCP, the page registers these tools on document.modelContext:
 
-- Week and pages: get_items, add_item, complete_item, edit_item, move_item, delete_item, open_view
+- Week and pages: get_items, add_item, add_items (several at once, each to its own place; all-or-nothing),
+  complete_item, edit_item, move_item, delete_item, open_view
 - Goals: get_goals (each goal with this week's items and hours), set_goal (link an item to a goal, or unlink it),
   goal_balance (where a week's finished time went per goal, and which goals got nothing),
   goal_context (one goal's week, waiting list, past weeks and free hours, to propose next steps from),
@@ -24,6 +25,9 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
 - Weekly review: get_review (how a past week went and what is waiting in Notes, with ids),
   finish_review (marks last week reviewed; anything left in Notes stays there)
 - Appearance: set_appearance
+- End of day: close_day (check off what got done, roll the rest to tomorrow or Notes, open the journal; describes
+  its plan until confirmed)
+- Safety net: undo_last (takes back the last tool change, whole; stops if hand edits came after unless forced), redo_last
 
 To-dos can carry a time estimate (add_item and edit_item take estimate, e.g. 2h or 1h30) and
 imported meetings carry their length; get_items shows each weekday's hours against its capacity.
