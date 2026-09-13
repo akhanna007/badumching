@@ -5046,6 +5046,27 @@ kbd.key {
 
 .assistant-try-row:hover svg { color: var(--muted); }
 
+.assistant-try-hint {
+  margin: 10px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--faint);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.assistant-try-link {
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: var(--border-strong);
+}
+
+.assistant-try-link:hover {
+  color: var(--text);
+  text-decoration-color: var(--accent);
+}
+
 .assistant-log {
   display: flex;
   flex-direction: column;

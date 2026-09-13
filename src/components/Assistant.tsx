@@ -5,7 +5,13 @@ import { AssistantSettings } from './AssistantSettings'
 import { Orb, type OrbMode } from './Orb'
 
 /** Things to try, each one a tool the page offers. */
-const TRY = ['What’s on today?', 'Add a 30-minute walk after lunch', 'Which goals am I starving?', 'Close out my day']
+const TRY = [
+  'What do we have on for today?',
+  'Let’s add prep time for my meetings each day this week',
+  'Which goals got nothing this week?',
+  'Close out my day',
+  'Create a workback from my board, two months from now',
+]
 
 function Icon({ d, size = 16, weight = 1.5 }: { d: ReactNode; size?: number; weight?: number }) {
   return (
@@ -88,6 +94,8 @@ function Message({ m, undoable, onUndo }: { m: ChatMessage; undoable: boolean; o
 export function Assistant() {
   const open = useStore((s) => s.assistantOpen)
   const setOpen = useStore((s) => s.setAssistantOpen)
+  const view = useStore((s) => s.view)
+  const setView = useStore((s) => s.setView)
   const geminiKey = useStore((s) => s.data.settings.geminiKey)
   const historyLength = useStore((s) => s.historyLength)
   const undo = useStore((s) => s.undo)
@@ -276,6 +284,13 @@ export function Assistant() {
                     <Icon d={RETURN} size={14} />
                   </button>
                 ))}
+                <p className="assistant-try-hint">
+                  See Settings ›{' '}
+                  <button className="assistant-try-link" onClick={() => setView({ name: 'guide', from: view.name === 'guide' ? view.from : view })}>
+                    How this works
+                  </button>{' '}
+                  for more suggestions.
+                </p>
               </div>
             </>
           ) : (
