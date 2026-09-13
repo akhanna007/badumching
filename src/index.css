@@ -5329,6 +5329,7 @@ kbd.key {
 
 /* Sidebar: a quiet rail, the current page on a tile. */
 [data-look='modern'] .sidebar {
+  width: 224px;
   border-right: none;
   padding: 16px 14px 18px;
 }
@@ -5421,8 +5422,8 @@ kbd.key {
   z-index: -1;
   inset: 0 -40px -20px;
   background: var(--grain), var(--field);
-  -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 40%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, var(--bg) 40%, transparent 100%);
+  mask-image: linear-gradient(to bottom, var(--bg) 40%, transparent 100%);
   pointer-events: none;
 }
 [data-look='modern'] .view-head { margin-bottom: 20px; }
@@ -5571,6 +5572,8 @@ kbd.key {
 [data-look='modern'] .check {
   border-radius: 4px;
   border-color: var(--faint);
+  /* The one authored moment: the check fills in the accent, easing out. */
+  transition: border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 [data-look='modern'] .day-card.today .check { border-color: var(--muted); }
 [data-look='modern'] .block.done > .block-row .check,
