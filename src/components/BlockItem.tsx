@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { WEEKDAYS, type Align, type Block, type BlockType, type DayKey } from '../types'
+import { WEEKDAYS, goalMarkerOf, type Align, type Block, type BlockType, type DayKey } from '../types'
 import { newBlock, sameLoc, TAG_COLORS, useStore, type Loc } from '../store'
 import { goalHue, goals as goalsOf, goalStats, readout, type Goal } from '../goals'
 import { GoalAdd, GoalBody } from './GoalBody'
@@ -338,7 +338,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const [goalIndex, setGoalIndex] = useState(0)
   const editorRef = useRef<HTMLDivElement>(null)
   const doc = useContext(DocContext)
-  const goalMarker = useStore((s) => s.data.settings.goalMarker ?? 'tag')
+  const goalMarker = useStore((s) => goalMarkerOf(s.data.settings.goalMarker))
   const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
   const allGoals = useStore((s) => goalsOf(s.data))
   const goalReadout = useStore((s) => (block.type === 'goal' ? readout(goalStats(s.data.week, s.data.archive, block.id)) : ''))
@@ -908,11 +908,6 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
           </div>
         ) : (
           <div className={'block-body' + (block.type === 'goal' ? ' goal-head' : '')}>
-            {goal && goalMarker === 'eyebrow' && (
-              <button className="goal-eyebrow" style={{ color: goal.hue }} title={`Goal: ${goal.name}`} onClick={() => setTypeMenu(true)}>
-                {goal.name}
-              </button>
-            )}
             {editor}
             {goal && (goalMarker === 'tag' || goalMarker === 'plain') && (
               <button

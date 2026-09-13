@@ -216,7 +216,7 @@ export function Assistant() {
     return (
       <>
         <button className="assistant-launcher" title="Ask or say something (⌘J)" onClick={() => setOpen(true)}>
-          <Orb size={26} />
+          <Orb size={26} still />
           <span>Ask or say…</span>
           <kbd className="key" aria-hidden="true">
             ⌘J

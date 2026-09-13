@@ -178,8 +178,7 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
   const load = capacity !== undefined ? dayLoad(blocks) : null
   const total = load ? totalMinutes(load) : 0
   const cap = typeof capacity === 'number' ? capacity : null
-  const overloaded = load !== null && cap !== null && total > cap
-  const loadLabel = !load || !total ? null : overloaded ? `${formatLoad(load)} · ${formatMinutes(total - cap!)} over` : formatLoad(load)
+  const loadLabel = !load || !total ? null : formatLoad(load)
   const loadTitle = load
     ? `${formatMinutes(load.meetings)} in meetings + ${formatMinutes(load.todos)} of to-dos${cap ? `, of ${formatMinutes(cap)}` : ''}` +
       (load.assumed ? `. ~ means ${formatMinutes(load.assumed)} of it is assumed: import meetings again for real lengths.` : '')
@@ -205,7 +204,7 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
             <span className="day-name">{title}</span>
             {meta && <span className="day-meta">{meta}</span>}
             {loadLabel && (
-              <span className={'day-meta day-load-label' + (overloaded ? ' over' : '')} title={loadTitle}>
+              <span className="day-meta day-load-label" title={loadTitle}>
                 {loadLabel}
               </span>
             )}

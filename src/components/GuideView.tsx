@@ -296,8 +296,8 @@ export function GuideView() {
             that same menu.
           </li>
           <li>
-            <b>Labels.</b> Settings › Goal labels: Tag, Plain, Dot or Eyebrow. Unlinked items look the same in all
-            four.
+            <b>Labels.</b> Settings › Goal labels: Tag, Plain, Dot, or None to keep the links without showing them.
+            Unlinked items look the same whichever you pick.
           </li>
           <li>
             <b>What counts.</b> Readouts count items on Monday to Friday and the weekend. Notes is the unplanned

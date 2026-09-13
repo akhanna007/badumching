@@ -20,6 +20,8 @@ export interface OrbOptions {
   halo?: HTMLElement | null
   /** Icosahedron subdivisions: 24 for a big orb, 10 for a small one. */
   detail?: number
+  /** Draw once and hold: for an orb that is furniture (the launcher) rather than a live presence. */
+  still?: boolean
 }
 
 export interface OrbHandle {
@@ -311,21 +313,35 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
   let mode: OrbMode = opts.mode && MODES[opts.mode] ? opts.mode : 'idle'
   const cur = { ...MODES[mode], lvl: 0 }
   const ext = { v: 0, at: -1e9 }
-  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+  const still = Boolean(opts.still) || (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
   let raf = 0
+  let running = false
   let dead = false
   let phase = 0
   const t0 = performance.now()
   let last = t0
   let frames = 0
 
-  function frame(now: number) {
-    if (dead) return
+  function schedule() {
+    if (dead || running) return
+    running = true
     raf = requestAnimationFrame(frame)
+  }
+  /** A held orb draws a few fresh frames after a change, then rests again. */
+  function wake() {
+    if (!still) return
+    frames = 0
+    schedule()
+  }
+
+  function frame(now: number) {
+    running = false
+    if (dead) return
     frames++
-    // An orb at rest needs fewer frames (hidden tabs get none from the browser); reduced motion gets a few and then holds.
-    if (still && frames > 3) return
-    if (mode === 'idle' && frames % 2) return
+    // A still orb (the launcher, or reduced motion) settles in a few frames and then stops rendering;
+    // a live one at rest needs only every other frame. Hidden tabs get no frames from the browser at all.
+    if (!(still && frames >= 3)) schedule()
+    if (!still && mode === 'idle' && frames % 2) return
     const dt = Math.min(0.05, (now - last) / 1000)
     last = now
     const t = (now - t0) / 1000
@@ -381,15 +397,20 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
       halo.style.opacity = String(0.55 + cur.lvl * 0.45)
     }
   }
-  raf = requestAnimationFrame(frame)
+  schedule()
 
   return {
     setMode(m) {
       if (MODES[m]) mode = m
+      wake()
     },
-    setAccent,
+    setAccent(hex) {
+      setAccent(hex)
+      wake()
+    },
     setGlass(v) {
       shared.uGlass.value = Math.max(0, Math.min(0.95, Number(v) || 0))
+      wake()
     },
     setLevel(v) {
       ext.v = Math.max(0, Math.min(1, v))

@@ -14,7 +14,7 @@ function accentHex(accent: string): string {
  * The orb, sized to fit its box. The renderer (three.js) loads on first use; until then, and
  * wherever WebGL is missing, a plain gradient circle stands in.
  */
-export function Orb({ size, mode = 'idle', level = 0, halo = false }: { size: number; mode?: OrbMode; level?: number; halo?: boolean }) {
+export function Orb({ size, mode = 'idle', level = 0, halo = false, still = false }: { size: number; mode?: OrbMode; level?: number; halo?: boolean; still?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const haloRef = useRef<HTMLDivElement>(null)
   const handle = useRef<OrbHandle | null>(null)
@@ -31,6 +31,7 @@ export function Orb({ size, mode = 'idle', level = 0, halo = false }: { size: nu
         mode,
         halo: haloRef.current,
         detail: size >= 100 ? 24 : 10,
+        still,
       })
       canvas.classList.remove('loading')
     })

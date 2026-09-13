@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { BodyFont, Folder, List, PageKind, Theme } from '../types'
-import { GOAL_MARKERS } from '../types'
+import { GOAL_MARKERS, goalMarkerOf } from '../types'
 import { sidebarOrder, useStore, type Loc, type View } from '../store'
 import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
@@ -816,7 +816,7 @@ export function Sidebar() {
               {GOAL_MARKERS.map((m) => (
                 <button
                   key={m.id}
-                  className={(settings.goalMarker ?? 'tag') === m.id ? 'active' : ''}
+                  className={goalMarkerOf(settings.goalMarker) === m.id ? 'active' : ''}
                   onClick={() => setGoalMarker(m.id)}
                 >
                   {m.label}

@@ -44,6 +44,7 @@ function isTypingTarget(el: Element | null): boolean {
 
 export default function App() {
   const view = useStore((s) => s.view)
+  const assistantOpen = useStore((s) => s.assistantOpen)
   const settings = useStore((s) => s.data.settings)
   const clearSelection = useStore((s) => s.clearSelection)
   const undo = useStore((s) => s.undo)
@@ -140,7 +141,7 @@ export default function App() {
   }, [settings])
 
   return (
-    <div className="app">
+    <div className={'app' + (assistantOpen ? ' assistant-open' : '')}>
       <Sidebar />
       <main className="content">
         {view.name === 'week' && <WeekView />}

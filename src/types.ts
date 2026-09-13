@@ -173,15 +173,19 @@ export interface CoverCredit {
 }
 export type BodyFont = 'sans' | 'serif'
 
-/** How an item shows the goal it is linked to. */
-export type GoalMarker = 'tag' | 'plain' | 'dot' | 'eyebrow'
+/** How an item shows the goal it is linked to; 'none' keeps the link but shows nothing. */
+export type GoalMarker = 'tag' | 'plain' | 'dot' | 'none'
 
 export const GOAL_MARKERS: { id: GoalMarker; label: string }[] = [
   { id: 'tag', label: 'Tag' },
   { id: 'plain', label: 'Plain' },
   { id: 'dot', label: 'Dot' },
-  { id: 'eyebrow', label: 'Eyebrow' },
+  { id: 'none', label: 'None' },
 ]
+
+/** The saved marker, or the default for anything unset or retired (the old "eyebrow" style). */
+export const goalMarkerOf = (value: string | undefined): GoalMarker =>
+  GOAL_MARKERS.some((m) => m.id === value) ? (value as GoalMarker) : 'tag'
 
 export interface Settings {
   /** A preset id from ACCENTS, or a custom #rrggbb from the color picker. */
