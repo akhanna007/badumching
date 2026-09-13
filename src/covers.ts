@@ -1,5 +1,6 @@
 import type { AppData, Block, List, Week } from './types'
 import { supabase } from './supabase'
+import { COVER, PHOTO, blobFromDataUrl, isHeavy, slimDataUrl } from './images'
 
 /**
  * Cover images and sync. An upload lands in the document as a data URL so it shows at once,
@@ -12,15 +13,10 @@ const BUCKET = 'covers'
 
 export const isDataUrl = (s?: string): s is string => !!s && s.startsWith('data:')
 
-function blobFromDataUrl(dataUrl: string): { blob: Blob; ext: string } {
-  const comma = dataUrl.indexOf(',')
-  const head = dataUrl.slice(0, comma)
-  const mime = /^data:([^;]+)/.exec(head)?.[1] ?? 'image/jpeg'
-  const bin = atob(dataUrl.slice(comma + 1))
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg'
-  return { blob: new Blob([bytes], { type: mime }), ext }
+function fileFromDataUrl(dataUrl: string): { blob: Blob; ext: string } {
+  const blob = blobFromDataUrl(dataUrl)
+  const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg'
+  return { blob, ext }
 }
 
 /** Let the browser fetch the hosted image before the page swaps to it, so nothing flashes. */
@@ -42,7 +38,7 @@ export async function uploadCover(dataUrl: string): Promise<string | null> {
   const { data } = await supabase.auth.getSession()
   const uid = data.session?.user.id
   if (!uid) return null
-  const { blob, ext } = blobFromDataUrl(dataUrl)
+  const { blob, ext } = fileFromDataUrl(dataUrl)
   const path = `${uid}/${crypto.randomUUID()}.${ext}`
   const { error } = await supabase.storage
     .from(BUCKET)
@@ -119,6 +115,62 @@ export function withoutEmbeddedImages(data: AppData): AppData {
     })),
   }
   return out
+}
+
+/** True when any embedded cover or photo is heavier than its profile allows. */
+export function hasHeavyImages(data: AppData): boolean {
+  if (isHeavy(data.settings.cover, COVER) || data.lists.some((l) => isHeavy(l.cover, COVER))) return true
+  const blocks = (bs: Block[]): boolean => bs.some((b) => isHeavy(b.src, PHOTO) || (b.children?.length ? blocks(b.children) : false))
+  const week = (w: Week) => Object.values(w.days).some(blocks)
+  return (
+    week(data.week) ||
+    data.archive.some(week) ||
+    data.lists.some(
+      (l) =>
+        blocks(l.items) ||
+        (l.entries?.some((e) => blocks(e.blocks)) ?? false) ||
+        (l.template ? blocks(l.template) : false) ||
+        (l.columns?.some((c) => blocks(c.blocks)) ?? false) ||
+        (l.schedule ? Object.values(l.schedule).some(blocks) : false),
+    )
+  )
+}
+
+/**
+ * Every embedded cover and photo brought within its size budget: pictures that came in before
+ * there was one, or were pasted in whole. Resolves to the changed document (freshly stamped), or
+ * null when everything already fit.
+ */
+export async function slimEmbedded(data: AppData): Promise<AppData | null> {
+  if (!hasHeavyImages(data)) return null
+  let changed = false
+  let settings = data.settings
+  if (isHeavy(settings.cover, COVER)) {
+    const cover = await slimDataUrl(settings.cover!, COVER)
+    if (cover !== settings.cover) {
+      settings = { ...settings, cover }
+      changed = true
+    }
+  }
+  const lists: List[] = []
+  for (const list of data.lists) {
+    if (isHeavy(list.cover, COVER)) {
+      const cover = await slimDataUrl(list.cover!, COVER)
+      if (cover !== list.cover) {
+        lists.push({ ...list, cover })
+        changed = true
+        continue
+      }
+    }
+    lists.push(list)
+  }
+  const photos = await mapBlocks({ ...data, settings, lists }, async (b) => {
+    if (!isHeavy(b.src, PHOTO)) return b
+    const src = await slimDataUrl(b.src!, PHOTO)
+    return src === b.src ? b : { ...b, src }
+  })
+  changed = changed || photos.changed
+  return changed ? { ...photos.data, updatedAt: Date.now() } : null
 }
 
 /**

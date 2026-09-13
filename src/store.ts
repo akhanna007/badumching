@@ -535,6 +535,10 @@ interface Store {
   setCalendarStatus(status: string | null): void
   /** Swap in a whole document from the sync backend; keeps its own updatedAt. */
   replaceData(data: AppData): void
+  /** Housekeeping (slimmed pictures): the document changes underneath without a step in the history. */
+  houseKeep(data: AppData): void
+  /** A picture that finished preparing lands in its block, wherever that block is now; no history step. */
+  setImage(id: string, src: string): void
   /** Close the Monday review of an archived week. */
   markReviewed(weekId: string): void
   /** Step the document back to before the last change, or forward again. False when there is nothing to do. */
@@ -617,6 +621,41 @@ export const useStore = create<Store>((set, get) => {
       past.length = 0
       future.length = 0
       lastKey = null
+      set({ data })
+      void persist(data)
+    },
+    houseKeep: (data) => {
+      set({ data })
+      void persist(data)
+    },
+    setImage: (id, src) => {
+      let found = false
+      const swap = (bs: Block[]): Block[] =>
+        bs.map((b) => {
+          if (b.id === id) {
+            found = true
+            return { ...b, src }
+          }
+          return b.children?.length ? { ...b, children: swap(b.children) } : b
+        })
+      const week = (w: Week): Week => ({ ...w, days: Object.fromEntries(Object.entries(w.days).map(([k, bs]) => [k, swap(bs)])) as Week['days'] })
+      const d = get().data
+      const data: AppData = {
+        ...d,
+        week: week(d.week),
+        archive: d.archive.map(week),
+        lists: d.lists.map((l) => ({
+          ...l,
+          items: swap(l.items),
+          ...(l.entries ? { entries: l.entries.map((e) => ({ ...e, blocks: swap(e.blocks) })) } : {}),
+          ...(l.template ? { template: swap(l.template) } : {}),
+          ...(l.columns ? { columns: l.columns.map((c) => ({ ...c, blocks: swap(c.blocks) })) } : {}),
+          ...(l.schedule ? { schedule: Object.fromEntries(Object.entries(l.schedule).map(([k, bs]) => [k, swap(bs)])) } : {}),
+        })),
+        updatedAt: Date.now(),
+      }
+      // Undone before the picture was ready: nothing to put it in.
+      if (!found) return
       set({ data })
       void persist(data)
     },

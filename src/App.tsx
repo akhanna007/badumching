@@ -14,6 +14,7 @@ import { Toast } from './components/Toast'
 import { GuideView } from './components/GuideView'
 import { Assistant } from './components/Assistant'
 import { importWeekMeetings } from './calendar'
+import { hasHeavyImages, slimEmbedded } from './covers'
 import { pendingReview } from './week'
 import { isReviewSnoozed } from './review'
 import { ACCENTS, isHexColor } from './components/Sidebar'
@@ -114,6 +115,37 @@ export default function App() {
   useEffect(() => {
     if (pendingId && !isReviewSnoozed(pendingId)) useStore.getState().setReviewOpen(true)
   }, [pendingId])
+
+  // Pictures heavier than the screen needs (pasted in whole, or from before there was a budget)
+  // are re-encoded a moment after they land, outside the undo history.
+  useEffect(() => {
+    let timer = 0
+    let busy = false
+    const slim = async () => {
+      if (busy) return
+      const { data } = useStore.getState()
+      if (!hasHeavyImages(data)) return
+      busy = true
+      try {
+        const next = await slimEmbedded(data)
+        if (next && useStore.getState().data === data) useStore.getState().houseKeep(next)
+      } finally {
+        busy = false
+      }
+    }
+    const schedule = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => void slim(), 1500)
+    }
+    schedule()
+    const unsubscribe = useStore.subscribe((s, prev) => {
+      if (s.data !== prev.data) schedule()
+    })
+    return () => {
+      window.clearTimeout(timer)
+      unsubscribe()
+    }
+  }, [])
 
   // New week (or first run after connecting): try a silent meeting import.
   // If it needs a sign-in click, WeekView shows the button instead.

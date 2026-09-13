@@ -5,7 +5,7 @@ import { supabase } from './supabase'
 import { storage } from './storage'
 import { useStore } from './store'
 import { migrate, rolloverIfNeeded } from './week'
-import { isDataUrl, migrateCovers, withoutEmbeddedImages } from './covers'
+import { isDataUrl, migrateCovers, slimEmbedded, withoutEmbeddedImages } from './covers'
 import { deepEqual, mergeDocs } from './merge'
 
 /**
@@ -319,15 +319,18 @@ async function fetchRemote(): Promise<{ remote: AppData | null; error: string | 
 /** Uploaded covers and photos travel as hosted images, not as base64 inside the document. */
 async function hosted(data: AppData): Promise<{ data: AppData; problem: string | null }> {
   try {
-    const moved = await migrateCovers(data)
-    if (!moved) return { data, problem: null }
+    // Pictures are brought within budget first, so what gets hosted is the light copy.
+    const slim = await slimEmbedded(data)
+    const moved = await migrateCovers(slim ?? data)
+    const next = moved ?? slim
+    if (!next) return { data, problem: null }
     applyingRemote = true
     try {
-      useStore.getState().replaceData(moved)
+      useStore.getState().replaceData(next)
     } finally {
       applyingRemote = false
     }
-    return { data: moved, problem: null }
+    return { data: next, problem: null }
   } catch (e) {
     return { data, problem: e instanceof Error ? e.message : String(e) }
   }

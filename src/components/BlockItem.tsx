@@ -46,9 +46,29 @@ export function toBlock(p: Pasted): Block {
   return b
 }
 
-/** Image blocks for pictures pasted or dropped as files, shrunk to fit. */
-export async function imageBlocks(files: File[]): Promise<Block[]> {
-  return Promise.all(files.map(async (f) => ({ ...newBlock('image'), src: await fileToDataUrl(f) })))
+/** Pictures still being prepared, by block id: the block is on the page already, with a shimmer where the picture will land. */
+export const pendingImages = new Set<string>()
+
+/** Prepare a picture for the block `id`; it lands in the block when ready, wherever the block is by then. */
+export function startImage(file: File, id: string) {
+  pendingImages.add(id)
+  void fileToDataUrl(file)
+    .then((src) => useStore.getState().setImage(id, src))
+    .catch(() => undefined)
+    .finally(() => {
+      pendingImages.delete(id)
+      // The block is on the page with nothing in it yet; a render shows the picture (or clears the shimmer).
+      useStore.setState({})
+    })
+}
+
+/** Image blocks for pictures pasted as files: they go in at once, and fill in as each is prepared. */
+export function imageBlocks(files: File[]): Block[] {
+  return files.map((f) => {
+    const b = newBlock('image')
+    startImage(f, b.id)
+    return b
+  })
 }
 
 /** What a new line after this one should be: lists continue, everything else goes back to text. */
@@ -184,7 +204,7 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
         const files = imageFiles(e.clipboardData)
         if (files.length) {
           e.preventDefault()
-          void imageBlocks(files).then((blocks) => insertBlocks(loc, undefined, blocks, parentId, false))
+          insertBlocks(loc, undefined, imageBlocks(files), parentId, false)
           return
         }
         // Several lines, a formatted line, a picture or a table become items straight away; one plain
@@ -250,7 +270,7 @@ export function AddLine({ loc, parentId, placeholder = '' }: { loc: Loc; parentI
       onPaste={(e) => {
         e.preventDefault()
         const files = imageFiles(e.clipboardData)
-        if (files.length) return void imageBlocks(files).then(handOff)
+        if (files.length) return handOff(imageBlocks(files))
         const text = e.clipboardData.getData('text/plain')
         const url = looksLikeUrl(text) ? normalizeUrl(text) : null
         if (url) return handOff([newBlock('text', `<a href="${escAttr(url)}">${esc(text.trim())}</a>`)])
@@ -680,15 +700,14 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     const files = imageFiles(e.clipboardData)
     if (files.length) {
       // Pictures land under this line; an empty line becomes the first of them.
-      void imageBlocks(files).then((blocks) => {
-        const empty = (el.textContent ?? '').trim() === '' && block.type === 'text'
-        if (empty) {
-          const [first, ...rest] = blocks
-          spliceAfter(loc, block.id, { type: 'image', src: first.src }, rest, parentId)
-        } else {
-          spliceAfter(loc, block.id, {}, blocks, parentId)
-        }
-      })
+      const empty = (el.textContent ?? '').trim() === '' && block.type === 'text'
+      if (empty) {
+        const [first, ...rest] = files
+        startImage(first, block.id)
+        spliceAfter(loc, block.id, { type: 'image', src: '' }, imageBlocks(rest), parentId)
+      } else {
+        spliceAfter(loc, block.id, {}, imageBlocks(files), parentId)
+      }
       return
     }
     const text = e.clipboardData.getData('text/plain')
@@ -890,6 +909,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
           <TableBlock block={block} loc={loc} parentId={parentId} />
         ) : block.type === 'image' ? (
           <div className={'image-body' + alignClass}>
+            {!block.src && pendingImages.has(block.id) && <div className="doc-image doc-image-pending" aria-hidden="true" />}
             {block.src && (
               <img
                 className="doc-image"

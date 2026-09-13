@@ -13,7 +13,7 @@ import {
   type FormatState,
 } from '../format'
 import { normalizeUrl } from '../text'
-import { fileToDataUrl } from '../images'
+import { imageBlocks } from './BlockItem'
 import { emptyRows } from './TableBlock'
 
 const STYLES: { type: BlockType; label: string }[] = [
@@ -170,13 +170,9 @@ export function DocToolbar({ list }: { list: List }) {
     insertBlocks({ kind: 'list', listId: list.id }, undefined, blocks)
   }
 
-  const addPhotos = async (files: FileList | null) => {
+  const addPhotos = (files: FileList | null) => {
     if (!files?.length) return
-    const blocks: Block[] = []
-    for (const f of files) {
-      if (!f.type.startsWith('image/')) continue
-      blocks.push({ ...newBlock('image'), src: await fileToDataUrl(f) })
-    }
+    const blocks = imageBlocks([...files].filter((f) => f.type.startsWith('image/')))
     if (blocks.length) insertAtCaret(blocks)
   }
 

@@ -4,24 +4,7 @@ import { useStore } from '../store'
 import { trackUnsplashUse } from '../unsplash'
 import { UnsplashPicker } from './UnsplashPicker'
 import { useDismiss } from './dismiss'
-
-const MAX_WIDTH = 1920
-
-/** Downscale + re-encode so the cover fits comfortably in localStorage. */
-function toDataUrl(file: File, cb: (url: string) => void) {
-  const img = new Image()
-  const objectUrl = URL.createObjectURL(file)
-  img.onload = () => {
-    const scale = Math.min(1, MAX_WIDTH / img.width)
-    const canvas = document.createElement('canvas')
-    canvas.width = Math.round(img.width * scale)
-    canvas.height = Math.round(img.height * scale)
-    canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height)
-    cb(canvas.toDataURL('image/jpeg', 0.85))
-    URL.revokeObjectURL(objectUrl)
-  }
-  img.src = objectUrl
-}
+import { COVER, optimizeImage } from '../images'
 
 interface Props {
   cover?: string
@@ -56,6 +39,8 @@ export const Cover = forwardRef<CoverHandle, Props>(function Cover(
   const [draftPos, setDraftPos] = useState<number | null>(null)
   const drag = useRef<{ startY: number; startPos: number; height: number } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  /** A new cover is being prepared: a sheen sweeps the banner until it lands. */
+  const [busy, setBusy] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   useDismiss(menuRef, menuOpen, () => setMenuOpen(false))
   const pick = (fn: () => void) => () => {
@@ -79,7 +64,7 @@ export const Cover = forwardRef<CoverHandle, Props>(function Cover(
   return (
     <div
       className={
-        'cover' + (cover ? '' : ' placeholder') + (repositioning ? ' repositioning' : '')
+        'cover' + (cover ? '' : ' placeholder') + (repositioning ? ' repositioning' : '') + (busy ? ' busy' : '')
       }
       style={cover ? { backgroundImage: `url(${cover})`, backgroundPositionY: `${pos}%` } : undefined}
       onPointerDown={(e) => {
@@ -172,7 +157,12 @@ export const Cover = forwardRef<CoverHandle, Props>(function Cover(
         hidden
         onChange={(e) => {
           const file = e.target.files?.[0]
-          if (file) toDataUrl(file, (url) => onCover(url))
+          if (file) {
+            setBusy(true)
+            void optimizeImage(file, COVER)
+              .then((url) => onCover(url))
+              .finally(() => setBusy(false))
+          }
           e.target.value = ''
         }}
       />

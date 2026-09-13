@@ -1727,6 +1727,37 @@ body.marquee-active .block-text { cursor: crosshair; }
   cursor: text;
 }
 
+/* A picture still being prepared: a soft sweep of light over paper where it will land. */
+.doc-image-pending {
+  width: min(100%, 420px);
+  aspect-ratio: 3 / 2;
+  background: linear-gradient(100deg, var(--panel) 30%, color-mix(in srgb, var(--accent) 10%, var(--surface)) 50%, var(--panel) 70%);
+  background-size: 250% 100%;
+  animation: image-sweep 1.4s ease-in-out infinite;
+}
+
+.cover.busy::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / 35%) 50%, transparent 70%);
+  background-size: 250% 100%;
+  animation: image-sweep 1.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes image-sweep {
+  from { background-position: 120% 0; }
+  to { background-position: -30% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-image-pending,
+  .cover.busy::before { animation: none; }
+}
+
 .image-body.align-center .doc-image { margin-inline: auto; }
 .image-body.align-right .doc-image { margin-left: auto; }
 
