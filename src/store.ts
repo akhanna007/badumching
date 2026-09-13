@@ -523,6 +523,7 @@ interface Store {
   setPageCoverHidden(listId: string, coverHidden: boolean): void
   setCalendarConfig(config?: CalendarConfig): void
   setAnthropicKey(anthropicKey?: string): void
+  setGeminiKey(geminiKey?: string): void
   /** Add this week's meetings as to-dos on their weekday; returns how many were new. */
   addMeetings(meetings: Meeting[]): number
   /** Session-only import state: 'importing', 'needs-auth', a result message, or null. */
@@ -542,6 +543,9 @@ interface Store {
   /** The ⌘K search palette (session-only). */
   palette: boolean
   setPalette(open: boolean): void
+  /** The Gemini Assistant side panel (session-only). */
+  geminiAssistantOpen: boolean
+  setGeminiAssistantOpen(open: boolean): void
   /** The Monday review sheet, floating over whatever is open (session-only). */
   reviewOpen: boolean
   setReviewOpen(open: boolean): void
@@ -632,6 +636,9 @@ export const useStore = create<Store>((set, get) => {
 
     palette: false,
     setPalette: (palette) => set({ palette }),
+
+    geminiAssistantOpen: false,
+    setGeminiAssistantOpen: (geminiAssistantOpen) => set({ geminiAssistantOpen }),
 
     reviewOpen: false,
     setReviewOpen: (reviewOpen) => set({ reviewOpen }),
@@ -1444,6 +1451,9 @@ export const useStore = create<Store>((set, get) => {
 
     setAnthropicKey: (anthropicKey) =>
       update((d) => ({ ...d, settings: { ...d.settings, anthropicKey } })),
+
+    setGeminiKey: (geminiKey) =>
+      update((d) => ({ ...d, settings: { ...d.settings, geminiKey } })),
 
     calendarStatus: null,
     setCalendarStatus: (calendarStatus) => set({ calendarStatus }),

@@ -12,6 +12,7 @@ import { Marquee } from './components/Marquee'
 import { WebMcpTools } from './components/WebMcpTools'
 import { Toast } from './components/Toast'
 import { GuideView } from './components/GuideView'
+import { GeminiAssistant } from './components/GeminiAssistant'
 import { importWeekMeetings } from './calendar'
 import { pendingReview } from './week'
 import { isReviewSnoozed } from './review'
@@ -148,6 +149,7 @@ export default function App() {
       <Toast />
       <CommandPalette />
       <WebMcpTools />
+      <GeminiAssistant />
     </div>
   )
 }

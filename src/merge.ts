@@ -353,7 +353,9 @@ export function mergeDocs(base: AppData | null, local: AppData, remote: AppData)
   const settings = { ...doc.settings }
   delete settings.anthropicKey
   delete settings.unsplashKey
+  delete settings.geminiKey
   if (local.settings.anthropicKey) settings.anthropicKey = local.settings.anthropicKey
   if (local.settings.unsplashKey) settings.unsplashKey = local.settings.unsplashKey
+  if (local.settings.geminiKey) settings.geminiKey = local.settings.geminiKey
   return { ...doc, settings, version: 1 }
 }

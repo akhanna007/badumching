@@ -7,6 +7,7 @@ import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
 import { CalendarSettings } from './CalendarSettings'
 import { AccountSettings } from './AccountSettings'
+import { GeminiSettings } from './GeminiSettings'
 import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
 import { DEFAULT_DAY_HOURS } from '../capacity'
@@ -188,7 +189,8 @@ type IconName =
   | 'gear'
   | 'search'
   | 'chevron'
-    | 'book'
+  | 'book'
+  | 'sparkles'
 
 /** 16px stroke icons for the nav; all share one line weight so they read as a set. */
 function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: string }) {
@@ -203,6 +205,13 @@ function Icon({ name, className = 'nav-icon' }: { name: IconName; className?: st
     'aria-hidden': true,
   }
   switch (name) {
+    case 'sparkles':
+      return (
+        <svg {...shared}>
+          <path d="M8 1.5a.5.5 0 0 1 .5.5c0 3 2.5 5.5 5.5 5.5a.5.5 0 0 1 0 1c-3 0-5.5 2.5-5.5 5.5a.5.5 0 0 1-1 0c0-3-2.5-5.5-5.5-5.5a.5.5 0 0 1 0-1c3 0 5.5-2.5 5.5-5.5a.5.5 0 0 1 .5-.5z" fill="currentColor" stroke="none" />
+          <path d="M12 2.5a.3.3 0 0 1 .3.3c0 1 .8 1.8 1.8 1.8a.3.3 0 0 1 0 .6c-1 0-1.8.8-1.8 1.8a.3.3 0 0 1-.6 0c0-1-.8-1.8-1.8-1.8a.3.3 0 0 1 0-.6c1 0 1.8-.8 1.8-1.8a.3.3 0 0 1 .3-.3z" fill="currentColor" stroke="none" opacity=".8" />
+        </svg>
+      )
     case 'week':
       return (
         <svg {...shared}>
@@ -606,6 +615,7 @@ export function Sidebar() {
   const setPalette = useStore((s) => s.setPalette)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
+  const [geminiOpen, setGeminiOpen] = useState(false)
   // Small viewports collapse everything but the logo behind this toggle.
   const [menuOpen, setMenuOpen] = useState(false)
   const calendar = useStore((s) => s.data.settings.calendar)
@@ -864,6 +874,14 @@ export function Sidebar() {
             {SYNC_LABEL[sync.status]}
           </span>
         </button>
+        <button className="nav-item quiet cal-link" onClick={() => setGeminiOpen(true)}>
+          <Icon name="sparkles" />
+          <span className="nav-text">Gemini Assistant</span>
+          <span className="cal-provider">
+            <span className={'cal-dot' + (settings.geminiKey ? ' on' : '')} />
+            {settings.geminiKey ? 'Active' : 'Off'}
+          </span>
+        </button>
           </div>
         </div>
       )}
@@ -871,6 +889,7 @@ export function Sidebar() {
       </div>
       {calOpen && <CalendarSettings onClose={() => setCalOpen(false)} />}
       {syncOpen && <AccountSettings onClose={() => setSyncOpen(false)} />}
+      {geminiOpen && <GeminiSettings onClose={() => setGeminiOpen(false)} />}
     </aside>
   )
 }

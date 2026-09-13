@@ -200,6 +200,8 @@ export interface Settings {
   anthropicKey?: string
   /** Unsplash access key for cover search; stored locally only. */
   unsplashKey?: string
+  /** Gemini API key for live voice and cobrowsing help; stored locally only. */
+  geminiKey?: string
   coverCredit?: CoverCredit
   /** Hours of work a weekday holds, for the capacity readout; absent → 8. */
   dayHours?: number
