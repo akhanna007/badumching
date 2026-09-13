@@ -20,7 +20,7 @@ export interface Pasted {
   header?: boolean
 }
 
-const BLOCK_TYPES: BlockType[] = ['todo', 'bullet', 'number', 'toggle', 'h1', 'h2', 'text', 'image', 'table']
+const BLOCK_TYPES: BlockType[] = ['todo', 'bullet', 'number', 'toggle', 'h1', 'h2', 'text', 'image', 'table', 'rule']
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escAttr = (s: string) => esc(s).replace(/"/g, '&quot;')
@@ -421,6 +421,7 @@ function walk(el: Node, out: Pasted[]) {
     }
     if (tag === 'hr') {
       flush()
+      out.push({ type: 'rule', text: '' })
       continue
     }
     if (tag === 'br') {
@@ -462,6 +463,7 @@ function ownBlocks(root: Element): Pasted[] | null {
   const rows = [...root.querySelectorAll('li.block')].filter((li) => !li.parentElement?.closest('li.block'))
   if (!rows.length) return null
   const item = (li: Element): Pasted => {
+    if (li.classList.contains('type-rule')) return { type: 'rule', text: '' }
     const table = li.querySelector(':scope > .block-row table')
     if (table && li.classList.contains('type-table')) return tableBlock(table) ?? { type: 'text', text: '' }
     const textEl = li.querySelector(':scope > .block-row .block-text')
@@ -483,7 +485,9 @@ function ownBlocks(root: Element): Pasted[] | null {
 export function serializeBlocks(blocks: Block[]): { html: string; text: string } {
   const li = (b: Block): string => {
     const body =
-      b.type === 'table'
+      b.type === 'rule'
+        ? '<hr>'
+        : b.type === 'table'
         ? `<table>${(b.rows ?? [])
             .map((row, r) => `<tr>${row.map((c) => (b.header && r === 0 ? `<th>${c}</th>` : `<td>${c}</td>`)).join('')}</tr>`)
             .join('')}</table>`
@@ -506,6 +510,7 @@ export function serializeBlocks(blocks: Block[]): { html: string; text: string }
       : b.type === 'h2' ? `## ${t(b.text)}`
       : b.type === 'table' ? (b.rows ?? []).map((row) => row.map(t).join('\t')).join('\n' + pad)
       : b.type === 'image' ? t(b.text) || '[image]'
+      : b.type === 'rule' ? '---'
       : t(b.text)
     return [pad + line, ...(b.children ?? []).flatMap((c) => plain(c, depth + 1))]
   }
@@ -666,8 +671,10 @@ export function parseText(text: string): Pasted[] {
       place(item, indent)
       continue
     }
-    if (md && /^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+    // A line of dashes is a divider anywhere; stars and underscores only where the text reads as Markdown.
+    if (/^-{3,}$/.test(line) || (md && /^(\*{3,}|_{3,})$/.test(line))) {
       flushPara()
+      place({ type: 'rule', text: '' }, indent)
       continue
     }
     let m: RegExpExecArray | null

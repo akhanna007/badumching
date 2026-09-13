@@ -1,4 +1,5 @@
-export type BlockType = 'todo' | 'bullet' | 'number' | 'toggle' | 'h1' | 'h2' | 'text' | 'image' | 'table' | 'goal'
+/** `rule` is a divider: a line across the page with no text of its own. */
+export type BlockType = 'todo' | 'bullet' | 'number' | 'toggle' | 'h1' | 'h2' | 'text' | 'image' | 'table' | 'goal' | 'rule'
 
 /** Where a line's text sits; absent → left. */
 export type Align = 'center' | 'right'
@@ -216,6 +217,8 @@ export interface Settings {
   goalMarker?: GoalMarker
   /** True → a to-do rises to the top of its list when checked off (src/order.ts); absent → it stays put. */
   doneToTop?: boolean
+  /** True → imported meetings show their title only; absent → the time is shown ahead of it. The time stays in the item. */
+  hideMeetingTimes?: boolean
 }
 
 export interface Folder {

@@ -1765,6 +1765,27 @@ body.marquee-active .block-text { cursor: crosshair; }
 /* ————— tables ————— */
 .block.type-table > .block-row { padding: 8px 0; }
 
+/* A divider: one hairline across the page. Clicking it selects it, so Backspace or Delete removes it. */
+.block.type-rule > .block-row {
+  align-items: center;
+  padding: 8px 0;
+}
+
+.rule-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 0;
+  cursor: default;
+}
+
+.rule-body hr {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--border-strong);
+}
+
+.block-row.selected .rule-body hr { border-color: var(--accent); }
+
 .table-wrap {
   position: relative;
   flex: 1;
@@ -4387,6 +4408,11 @@ kbd.key {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+
+/* Settings › Meeting times › Hidden: the time stays in the item but out of sight; the row keeps its title only.
+   pre-line collapses the space that follows the hidden time, where pre-wrap would leave a gap. */
+:root[data-meeting-times='hidden'] .block.event > .block-row > .block-text > b:first-child { display: none; }
+:root[data-meeting-times='hidden'] .block.event > .block-row > .block-text { white-space: pre-line; }
 
 /* The cover's actions fold into one glass ⋯; its menu opens below, over the header. */
 .cover-more {

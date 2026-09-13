@@ -613,6 +613,7 @@ export function Sidebar() {
   const currentView = useStore((s) => s.view)
   const setDayHours = useStore((s) => s.setDayHours)
   const setDoneToTop = useStore((s) => s.setDoneToTop)
+  const setHideMeetingTimes = useStore((s) => s.setHideMeetingTimes)
   const setPalette = useStore((s) => s.setPalette)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
@@ -851,6 +852,17 @@ export function Sidebar() {
               </button>
               <button className={settings.doneToTop ? 'active' : ''} onClick={() => setDoneToTop(true)}>
                 Rises to the top
+              </button>
+            </div>
+          </div>
+          <div className="settings-group">
+            <div className="panel-title">Meeting times</div>
+            <div className="theme-seg" role="group" aria-label="Whether imported meetings show their time">
+              <button className={settings.hideMeetingTimes ? '' : 'active'} onClick={() => setHideMeetingTimes(false)}>
+                Shown
+              </button>
+              <button className={settings.hideMeetingTimes ? 'active' : ''} onClick={() => setHideMeetingTimes(true)}>
+                Hidden
               </button>
             </div>
           </div>

@@ -166,6 +166,7 @@ export default function App() {
     if (settings.theme === 'system') delete root.dataset.theme
     else root.dataset.theme = settings.theme
     root.dataset.look = settings.look ?? 'clean'
+    root.dataset.meetingTimes = settings.hideMeetingTimes ? 'hidden' : 'shown'
     document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', favicon())
     // Installed as an app, the window chrome takes the page's own paper color, whichever theme is on.
     const bg = getComputedStyle(root).getPropertyValue('--bg').trim()

@@ -59,6 +59,7 @@ const BLOCK_TYPE: Record<string, BlockType> = {
   title: 'h1', h1: 'h1',
   text: 'text', paragraph: 'text',
   goal: 'goal', objective: 'goal',
+  divider: 'rule', rule: 'rule', hr: 'rule', separator: 'rule',
 }
 
 const MAX_OUTPUT = 1400
@@ -249,6 +250,7 @@ function findTask(query: string, page?: string) {
 }
 
 function describe(b: Block): string {
+  if (b.type === 'rule') return '——— (divider)'
   const t = plain(b.text) || '(empty)'
   const mark =
     b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'number' ? '1.' : b.type === 'h1' || b.type === 'h2' ? '#' : b.type === 'image' ? '[image]' : b.type === 'table' ? '[table]' : b.type === 'goal' ? '◎' : '–'
@@ -416,9 +418,9 @@ interface Prepared {
 /** Check one item's fields and work out where it goes; nothing is added yet. */
 function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   const t = str(a.text).trim()
-  if (!t) throw new ToolError('Give the item some text.')
   const kind = BLOCK_TYPE[str(a.type).trim().toLowerCase() || 'todo']
-  if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text.')
+  if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text, divider.')
+  if (!t && kind !== 'rule') throw new ToolError('Give the item some text.')
   const place = resolvePlace(str(a.where).trim() || fallbackWhere, str(a.column) || undefined, str(a.date) || undefined)
   if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
   const est = str(a.estimate).trim()
@@ -1399,16 +1401,17 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'set_appearance',
     description:
-      'Change how the planner looks: light, auto or dark theme; the accent colour (iris, teal, green, amber, rose, graphite, or any hex colour); and the look, clean (the paper design) or modern (tonal, dark-first). Set one or several at once.',
+      'Change how the planner looks: light, auto or dark theme; the accent colour (iris, teal, green, amber, rose, graphite, or any hex colour); the look, clean (the paper design) or modern (tonal, dark-first); and whether imported meetings show their times. Set one or several at once.',
     inputSchema: {
       type: 'object',
       properties: {
         theme: { type: 'string', enum: ['light', 'auto', 'dark'], description: 'Colour theme.' },
         accent: { type: 'string', description: 'Accent colour: a preset name (iris, teal, green, amber, rose, graphite) or a hex colour like #5b979f.' },
         look: { type: 'string', enum: ['clean', 'modern'], description: 'The look: clean or modern.' },
+        meeting_times: { type: 'string', enum: ['shown', 'hidden'], description: 'Whether imported meetings show their start time ahead of the title.' },
       },
     },
-    execute: ({ theme, accent, look }) => {
+    execute: ({ theme, accent, look, meeting_times }) => {
       const store = useStore.getState()
       const changes: string[] = []
       const t = str(theme).trim().toLowerCase()
@@ -1432,7 +1435,13 @@ const RAW_SPECS: ToolSpec[] = [
         store.setLook(l)
         changes.push(`${l} look`)
       }
-      if (!changes.length) throw new ToolError('Say what to change: theme, accent, or look.')
+      const mt = str(meeting_times).trim().toLowerCase()
+      if (mt) {
+        if (mt !== 'shown' && mt !== 'hidden') throw new ToolError('meeting_times must be shown or hidden.')
+        store.setHideMeetingTimes(mt === 'hidden')
+        changes.push(`meeting times ${mt}`)
+      }
+      if (!changes.length) throw new ToolError('Say what to change: theme, accent, look, or meeting_times.')
       return `Appearance updated: ${changes.join(', ')}.`
     },
   },
@@ -1639,6 +1648,7 @@ const RAW_SPECS: ToolSpec[] = [
           continue
         }
         for (const b of col.blocks) {
+          if (b.type === 'rule') continue
           if (b.type === 'todo' && b.done) {
             skipped++
             continue

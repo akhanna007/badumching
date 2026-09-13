@@ -519,6 +519,8 @@ interface Store {
   setDayHours(hours?: number): void
   /** Settings › Checked off: whether a to-do rises to the top of its list when checked. */
   setDoneToTop(on: boolean): void
+  /** Settings › Meeting times: whether imported meetings show their time ahead of the title. */
+  setHideMeetingTimes(hide: boolean): void
   /** The week's intention, the line under the title; blank clears it. */
   setIntention(text: string): void
   setCover(cover?: string, coverCredit?: CoverCredit): void
@@ -1461,6 +1463,8 @@ export const useStore = create<Store>((set, get) => {
     setGoalsPage: (goalsPageId) => update((d) => ({ ...d, settings: { ...d.settings, goalsPageId } })),
     setDayHours: (dayHours) => update((d) => ({ ...d, settings: { ...d.settings, dayHours } }), 'day-hours'),
     setDoneToTop: (on) => update((d) => ({ ...d, settings: { ...d.settings, doneToTop: on || undefined } })),
+    setHideMeetingTimes: (hide) =>
+      update((d) => ({ ...d, settings: { ...d.settings, hideMeetingTimes: hide || undefined } })),
     setIntention: (text) =>
       update((d) => ({ ...d, week: { ...d.week, intention: text.trim() || undefined } }), 'intention'),
 

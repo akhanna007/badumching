@@ -26,7 +26,7 @@ const STYLES: { type: BlockType; label: string }[] = [
   { type: 'toggle', label: 'Toggle list' },
 ]
 
-const LABELS: Partial<Record<BlockType, string>> = { image: 'Image', table: 'Table', goal: 'Goal' }
+const LABELS: Partial<Record<BlockType, string>> = { image: 'Image', table: 'Table', goal: 'Goal', rule: 'Divider' }
 
 /** Offered only on the goals page. */
 const GOAL_STYLE = { type: 'goal' as BlockType, label: 'Goal' }
@@ -181,6 +181,9 @@ export function DocToolbar({ list }: { list: List }) {
     setMenu(null)
   }
 
+  /** A divider, with a fresh line under it for the caret. */
+  const addRule = () => insertAtCaret([newBlock('rule'), newBlock('text')])
+
   const styleLabel = block ? (LABELS[block.type] ?? STYLES.find((s) => s.type === block.type)?.label ?? 'Text') : 'Text'
   const styleFixed = !ref || (block !== undefined && LABELS[block.type] !== undefined)
   const inline = (name: string, on: boolean, title: string, child: React.ReactNode) => (
@@ -286,6 +289,10 @@ export function DocToolbar({ list }: { list: List }) {
         <button className="tb-btn tb-word" title="Insert a table" onMouseDown={keep} onClick={() => toggle('table')} aria-expanded={menu === 'table'}>
           <Icon d="M2.5 3.5h11v9h-11zM2.5 7h11M2.5 10h11M7 3.5v9" />
           Table
+        </button>
+        <button className="tb-btn tb-word" title="Insert a divider (or type ---)" onMouseDown={keep} onClick={addRule}>
+          <Icon d="M2.5 8h11" />
+          Divider
         </button>
         {menu === 'table' && (
           <div className="slash-menu tb-menu tb-grid-menu" onMouseDown={keep}>

@@ -73,7 +73,12 @@ export function imageBlocks(files: File[]): Block[] {
 
 /** What a new line after this one should be: lists continue, everything else goes back to text. */
 const nextTypeAfter = (type: BlockType): BlockType =>
-  type === 'h1' || type === 'h2' || type === 'image' || type === 'table' ? 'text' : type
+  type === 'h1' || type === 'h2' || type === 'image' || type === 'table' || type === 'rule' ? 'text' : type
+
+/** "---" on a line of its own (any number of dashes, nothing else) turns the line into a divider. */
+const RULE_TYPED = /^-{3,}$/
+/** Kinds that hold something other than a line of text; typing "---" into one is left alone. */
+const KEEPS_SHAPE = (type: BlockType) => type === 'image' || type === 'table' || type === 'goal' || type === 'rule'
 
 /** ⌘⌥0/1/2 for text and headings, ⌘⇧7/8/9 for numbered, bulleted and to-do lists (as in Docs). */
 function shortcutType(e: KeyboardEvent<HTMLElement>): BlockType | null {
@@ -114,6 +119,7 @@ export const TYPE_OPTIONS: { type: BlockType; label: string; keywords: string }[
   { type: 'h1', label: 'Heading 1', keywords: 'h1 heading title big' },
   { type: 'h2', label: 'Heading 2', keywords: 'h2 heading subtitle' },
   { type: 'text', label: 'Text', keywords: 'text plain paragraph' },
+  { type: 'rule', label: 'Divider', keywords: 'divider rule hr line separator ---' },
 ]
 
 /** Offered only on the goals page. */
@@ -158,6 +164,7 @@ function openLinkOnClick(e: React.MouseEvent<HTMLElement>) {
 }
 
 function parseQuickAdd(raw: string, fallback: BlockType): { type: BlockType; text: string } {
+  if (RULE_TYPED.test(raw)) return { type: 'rule', text: '' }
   if (raw.startsWith('## ')) return { type: 'h2', text: raw.slice(3) }
   if (raw.startsWith('# ')) return { type: 'h1', text: raw.slice(2) }
   if (raw.startsWith('- ') || raw.startsWith('* ')) return { type: 'bullet', text: raw.slice(2) }
@@ -187,7 +194,16 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
       className="add-input"
       placeholder={placeholder}
       value={text}
-      onChange={(e) => setText(e.target.value)}
+      onChange={(e) => {
+        const v = e.target.value
+        // Three dashes on their own: a divider goes in at once, and the field waits for the next item.
+        if (RULE_TYPED.test(v.trim())) {
+          addBlock(loc, '', 'rule', parentId)
+          setText('')
+          return
+        }
+        setText(v)
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && text.trim()) {
           const parsed = parseQuickAdd(text.trim(), defaultType)
@@ -441,9 +457,28 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     if (caret !== null) placeCaret(el, caret)
   }
 
+  /**
+   * This line becomes a divider (its text, "---" or "/divider", goes), and the caret moves on to a fresh
+   * line under it. Anything nested under the line follows the divider rather than vanishing inside it.
+   */
+  const becomeRule = () => {
+    if (!loc) return
+    const el = editorRef.current!
+    el.innerHTML = ''
+    setMenuQuery(null)
+    setGoalQuery(null)
+    const next = newBlock('text')
+    const patch: Partial<Block> = { type: 'rule', text: '', done: undefined, minutes: undefined, children: undefined }
+    spliceAfter(loc, block.id, patch, [...(block.children ?? []), next], parentId, { id: next.id, at: 0 })
+  }
+
   // From the slash menu: the block is new, so drop the "/query" text.
   const applyType = (type: BlockType) => {
     if (!loc) return
+    if (type === 'rule') {
+      becomeRule()
+      return
+    }
     const el = editorRef.current!
     el.innerHTML = ''
     updateBlock(loc, block.id, { text: '' }, parentId)
@@ -478,6 +513,10 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     if (!loc) return
     const el = editorRef.current!
     const plain = el.textContent ?? ''
+    if (RULE_TYPED.test(plain.trim()) && !KEEPS_SHAPE(block.type)) {
+      becomeRule()
+      return
+    }
     if (plain.startsWith('/')) {
       setMenuQuery(plain.slice(1).trim().toLowerCase())
       setMenuIndex(0)
@@ -660,8 +699,19 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
           setFocus(block.id)
           return
         }
+        // Under a divider: the divider goes and this line stays, so the caret has somewhere to be.
+        if (prev.type === 'rule') {
+          deleteBlock(loc, prev.id, parentId)
+          return
+        }
         deleteBlock(loc, block.id, parentId)
-        if (prev) setFocus(prev.id)
+        setFocus(prev.id)
+        return
+      }
+      // At the start of a line under a divider, anywhere: the divider goes.
+      if (siblings[index - 1]?.type === 'rule' && caretAtStart(el)) {
+        e.preventDefault()
+        deleteBlock(loc, siblings[index - 1].id, parentId)
         return
       }
       if (!doc || !caretAtStart(el)) return
@@ -684,7 +734,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       const next = siblings[index + 1]
       if (!next || next.children?.length) return
       e.preventDefault()
-      mergeBlocks(loc, next.id, parentId)
+      if (next.type === 'rule') deleteBlock(loc, next.id, parentId)
+      else mergeBlocks(loc, next.id, parentId)
     }
   }
 
@@ -907,6 +958,17 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         )}
         {block.type === 'table' ? (
           <TableBlock block={block} loc={loc} parentId={parentId} />
+        ) : block.type === 'rule' ? (
+          <div
+            className="rule-body"
+            onClick={() => {
+              // A click picks the divider up as a selection, so Backspace or Delete removes it.
+              if (readOnly || !loc) return
+              setSelection([{ id: block.id, loc, parentId }])
+            }}
+          >
+            <hr className="rule" />
+          </div>
         ) : block.type === 'image' ? (
           <div className={'image-body' + alignClass}>
             {!block.src && pendingImages.has(block.id) && <div className="doc-image doc-image-pending" aria-hidden="true" />}
@@ -970,7 +1032,9 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
             <div className="menu-label">
               {isSelected && selected.length > 1 ? `Turn ${selected.length} into` : 'Turn into'}
             </div>
-            {typeOptions.map((o) => (
+            {typeOptions
+              .filter((o) => o.type !== 'rule')
+              .map((o) => (
               <button
                 key={o.type}
                 className={o.type === block.type && !(isSelected && selected.length > 1) ? 'sel' : ''}
