@@ -2,7 +2,8 @@ import type { Block, BlockType, DayKey, GanttTask, List, Routine, Theme, Week } 
 import { DAY_KEYS } from './types'
 import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
-import { carryCount, dayDate, formatWeekRange, formatWeekShort, parseISODate, reviewStats, toISODate } from './week'
+import { canStartNextWeek, carryCount, dayDate, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate } from './week'
+import { importWeekMeetings } from './calendar'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
@@ -75,6 +76,11 @@ const shortId = (id: string) => id.slice(0, 6)
 function dayKeyForToday(): DayKey {
   const dow = new Date().getDay()
   return dow === 0 || dow === 6 ? 'weekend' : DAY_KEYS[dow - 1]
+}
+
+/** Whether today falls inside the week on the board; false after a weekend head start, when next week is up already. */
+function weekBegun(): boolean {
+  return toISODate(new Date()) >= useStore.getState().data.week.start
 }
 
 interface Place {
@@ -947,7 +953,9 @@ const RAW_SPECS: ToolSpec[] = [
       const today = dayKeyForToday()
       const capacity = (data.settings.dayHours ?? DEFAULT_DAY_HOURS) * 60
       const free = capacity - totalMinutes(dayLoad(data.week.days[today]))
-      const room = today === 'weekend' ? 'It is the weekend, so nothing is timed today.' : `${DAY_LABEL[today]} has ${free > 0 ? `${formatMinutes(free)} free` : free === 0 ? 'no room left' : `no room left (over by ${formatMinutes(-free)})`}.`
+      const room = !weekBegun()
+        ? 'Next week is on the board ahead of time, so every day of it is still open.'
+        : today === 'weekend' ? 'It is the weekend, so nothing is timed today.' : `${DAY_LABEL[today]} has ${free > 0 ? `${formatMinutes(free)} free` : free === 0 ? 'no room left' : `no room left (over by ${formatMinutes(-free)})`}.`
       const lines = [`${stale.length} item${stale.length === 1 ? '' : 's'} you keep pushing (carried ${min === 1 ? 'at least once' : `${min}+ weeks`}), longest first:`]
       stale.slice(0, max).forEach((f, i) => {
         const b = f.block
@@ -1095,7 +1103,8 @@ const RAW_SPECS: ToolSpec[] = [
       const mode = str(when).trim().toLowerCase() || 'day before'
       if (mode !== 'day before' && mode !== 'same day') throw new ToolError('when must be "day before" or "same day".')
       const ORDER: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend']
-      const todayIdx = ORDER.indexOf(dayKeyForToday())
+      // After a weekend head start the board shows next week, so none of its days has passed yet.
+      const todayIdx = weekBegun() ? ORDER.indexOf(dayKeyForToday()) : -1
       const dayOf = (f: Found): DayKey | null => (f.ref.loc.kind === 'day' && f.ref.loc.day !== 'notes' ? f.ref.loc.day : null)
       const everything = allItems()
       const all = everything.filter((f) => f.block.eventId && dayOf(f))
@@ -1294,6 +1303,7 @@ const RAW_SPECS: ToolSpec[] = [
     execute: ({ done, rest, day, journal, confirmed }) => {
       const { data } = useStore.getState()
       const today = dayKeyForToday()
+      if (!str(day).trim() && !weekBegun()) throw new ToolError('Next week is on the board ahead of time, so there is no today on it yet. Say which day to close.')
       const place = str(day).trim() ? resolvePlace(str(day)) : { label: DAY_LABEL[today], loc: { kind: 'day', day: today } as Loc }
       if (place.loc?.kind !== 'day' || place.loc.day === 'notes') throw new ToolError('Say a day of the week: Monday…Friday, Weekend, today or tomorrow.')
       const dayKey = place.loc.day
@@ -1364,6 +1374,8 @@ const RAW_SPECS: ToolSpec[] = [
       }
       let taken = 0
       while (useStore.getState().historyLength() > target && useStore.getState().undo()) taken++
+      // A weekend head start taken back leaves the review sheet showing a week that is no longer up for review.
+      if (last.tool === 'start_next_week') useStore.getState().setReviewOpen(false)
       actions.pop()
       undone.push({ ...last, lengthAfter: useStore.getState().historyLength() + last.steps })
       return `Put back: ${last.summary.split('\n')[0].replace(/[.:]$/, '')}${later > 0 ? ` (and ${later} later hand-made change${later === 1 ? '' : 's'})` : ''}. ${taken} step${taken === 1 ? '' : 's'} undone.`
@@ -1801,6 +1813,35 @@ const RAW_SPECS: ToolSpec[] = [
       markReviewed(w.id)
       setReviewOpen(false)
       return `Finished the review of ${label}. ${waiting === 0 ? 'Notes is clear.' : `${waiting} item${waiting === 1 ? '' : 's'} stay in Notes.`}`
+    },
+  },
+  {
+    name: 'start_next_week',
+    description:
+      'On a Saturday or Sunday, close the week early instead of waiting for Monday: this week goes to the archive, next week takes the board, and the review comes up with every unfinished to-do (the weekend\'s too) waiting in Notes. Use it when the user wants to review the week or triage and plan next week over the weekend. Then get_review lists what is waiting, move_item, complete_item and delete_item place each item, and finish_review closes the review.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { consequentialHint: true },
+    execute: () => {
+      const { data, startNextWeek, setReviewOpen } = useStore.getState()
+      const now = new Date()
+      if (!isWeekend(now)) {
+        throw new ToolError(`It is ${DAY_LABEL[dayKeyForToday()]}, so the week is still running; it rolls over on its own on Monday. Next week can be started early on Saturday or Sunday.`)
+      }
+      if (data.week.start >= nextWeekStart(now)) {
+        throw new ToolError(`Next week (the week of ${formatWeekShort(data.week.start)}) is already on the board. get_review shows what is waiting in Notes.`)
+      }
+      if (!canStartNextWeek(data, now) || !startNextWeek()) {
+        throw new ToolError('The week on the board is behind the calendar. Reload the page so it catches up, then ask again.')
+      }
+      const after = useStore.getState().data
+      if (after.settings.calendar) void importWeekMeetings(false)
+      setReviewOpen(true)
+      const waiting = notesToTriage().length
+      return (
+        `Started the week of ${formatWeekShort(after.week.start)}. The week of ${formatWeekShort(data.week.start)} is archived and its review is open` +
+        (after.settings.calendar ? '; next week\'s meetings are being imported' : '') +
+        `. ${waiting === 0 ? 'Nothing is waiting in Notes.' : `${waiting} to-do${waiting === 1 ? '' : 's'} waiting in Notes to triage: get_review lists them; move_item, complete_item and delete_item place each; finish_review closes the review.`}`
+      )
     },
   },
 ]

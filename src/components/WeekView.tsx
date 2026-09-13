@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useStore } from '../store'
-import { formatWeekRange, formatWeekTitle, pendingReview, weekNumber, weekTotals } from '../week'
+import { canStartNextWeek, formatWeekRange, formatWeekTitle, pendingReview, weekNumber, weekTotals } from '../week'
 import { WEEKDAYS, type CalendarProvider } from '../types'
 import { DEFAULT_DAY_HOURS, dayLoad, formatMinutes, totalMinutes } from '../capacity'
 import { importWeekMeetings } from '../calendar'
@@ -23,6 +23,9 @@ export function WeekView() {
   const hasArchive = useStore((s) => s.data.archive.length > 0)
   const pending = useStore((s) => pendingReview(s.data))
   const setReviewOpen = useStore((s) => s.setReviewOpen)
+  const early = useStore((s) => canStartNextWeek(s.data))
+  const startNextWeek = useStore((s) => s.startNextWeek)
+  const notify = useStore((s) => s.notify)
   const totals = weekTotals(week)
   // Hours on the weekdays against the week's capacity, so an overloaded week reads at the top.
   const loads = WEEKDAYS.map((d) => dayLoad(week.days[d.key]))
@@ -42,8 +45,31 @@ export function WeekView() {
   }
   const importing = status === 'importing'
   const reading = status === 'reading screenshot…'
-  // What an import came back with stays readable next to the count, as before.
-  const message = status && status !== 'needs-auth' && !importing && !reading ? status : null
+  // While a screenshot is being read or meetings are coming in, the header says so; afterwards what the
+  // import came back with stays readable next to the count, as before.
+  const live = reading ? 'Reading screenshot…' : importing ? 'Importing meetings…' : null
+  const message = live ?? (status && status !== 'needs-auth' ? status : null)
+
+  /**
+   * Weekend head start: close the week now and the review floats up with what is left to
+   * triage. Undo steps back over the meeting import too, so it lands on the week as it was.
+   */
+  const startEarly = () => {
+    const mark = useStore.getState().historyLength()
+    if (!startNextWeek()) return
+    const { data } = useStore.getState()
+    if (data.settings.calendar) void importWeekMeetings(false)
+    notify(`Started the week of ${formatWeekTitle(data.week.start)}`, {
+      label: 'Undo',
+      run: () => {
+        const { undo, historyLength } = useStore.getState()
+        while (historyLength() > mark && undo()) {
+          /* back to before the head start */
+        }
+        setReviewOpen(false)
+      },
+    })
+  }
 
   return (
     <div className="view">
@@ -59,7 +85,7 @@ export function WeekView() {
           onHide={() => setCoverHidden(true)}
         />
       )}
-      <header className="view-head week-head">
+      <header className={'view-head week-head' + (early ? ' early stacked' : message ? ' stacked' : '')}>
         <div className="view-heading">
           <span className="eyebrow">
             Week {weekNumber(week.start)} · {formatWeekRange(week.start)}
@@ -68,7 +94,11 @@ export function WeekView() {
           <Intention text={week.intention} />
         </div>
         <div className="view-tools">
-          {message && <span className="cal-status">{message}</span>}
+          {message && (
+            <span className={'cal-status' + (live ? ' busy' : '')} role="status">
+              {message}
+            </span>
+          )}
           <span className="view-meta">
             {totals.open} open · {totals.done} done
             {planned > 0 && (
@@ -84,6 +114,15 @@ export function WeekView() {
               </>
             )}
           </span>
+          {early && (
+            <button
+              className="ghost-btn start-next"
+              title="It’s the weekend: archive this week now, review it, and triage what’s left into next week"
+              onClick={startEarly}
+            >
+              Start next week
+            </button>
+          )}
           <div className="more-wrap" ref={menuRef}>
             <button
               className={'more-btn' + (menuOpen ? ' open' : '') + (pending ? ' pending' : '')}

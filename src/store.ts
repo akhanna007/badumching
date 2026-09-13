@@ -20,7 +20,7 @@ import type {
 } from './types'
 import { DAY_KEYS } from './types'
 import { storage } from './storage'
-import { emptyWeek, parseISODate, rolloverIfNeeded, stampRoutines, toISODate, weekStart } from './week'
+import { earlyRollover, emptyWeek, parseISODate, rolloverIfNeeded, stampRoutines, toISODate, weekStart } from './week'
 import { meetingMinutes } from './capacity'
 import { textLength } from './text'
 
@@ -314,6 +314,27 @@ function pathTo(blocks: Block[], id: string): string[] | null {
   return null
 }
 
+/** The block with this id, at any depth of these blocks. */
+function blockIn(blocks: Block[], id: string): Block | undefined {
+  for (const b of blocks) {
+    if (b.id === id) return b
+    const below = b.children?.length ? blockIn(b.children, id) : undefined
+    if (below) return below
+  }
+  return undefined
+}
+
+/**
+ * A goal's own list is whatever sits nested under it, so a block that lands there serves the goal:
+ * it gets the link unless it already points at one. The link is what keeps it under the goal on
+ * the goals page once it is moved onto a day.
+ */
+function linkUnder(data: AppData, loc: Loc, parentId: string | undefined): (b: Block) => Block {
+  const parent = parentId ? blockIn(getBlocks(data, loc), parentId) : undefined
+  if (parent?.type !== 'goal') return (b) => b
+  return (b) => (b.goalId ? b : { ...b, goalId: parent.id })
+}
+
 /** The blocks that sit beside a referenced one (itself included), in order. */
 export const siblingsOf = (data: AppData, ref: BlockRef): Block[] => containerBlocks(data, ref.loc, ref.parentId)
 
@@ -526,6 +547,11 @@ interface Store {
   setReviewOpen(open: boolean): void
   /** Archive the week if a new one has begun since it was loaded; true when it did. */
   rolloverNow(): boolean
+  /**
+   * Weekend head start: archive this week now and put next week on the board, with what is
+   * left waiting in Notes. False when it is not the weekend or next week is already up. Undoable.
+   */
+  startNextWeek(): boolean
   /** A short bottom-center message, usually offering Undo after a deletion. */
   notice: { id: number; text: string; action?: NoticeAction } | null
   /** Bottom-centre notice; with an action it offers that instead of Undo. */
@@ -624,6 +650,15 @@ export const useStore = create<Store>((set, get) => {
       return true
     },
 
+    startNextWeek: () => {
+      const before = get().data
+      const rolled = earlyRollover(before)
+      if (rolled === before) return false
+      // A deliberate press, so unlike Monday's rollover it is a step ⌘Z can take back.
+      update(() => rolled)
+      return true
+    },
+
     notice: null,
     notify: (text, action) => set({ notice: { id: Date.now(), text, action } }),
     dismissNotice: () => set({ notice: null }),
@@ -636,11 +671,13 @@ export const useStore = create<Store>((set, get) => {
     setFocus: (id, at = null) => set({ focusId: id, focusAt: at }),
     clearFocus: () => set({ focusId: null, focusAt: null }),
 
-    addBlock: (loc, text, type = 'todo', parentId, extra) =>
-      editBlocks(loc, parentId, (blocks) => [...blocks, { ...newBlock(type, text), ...extra }]),
+    addBlock: (loc, text, type = 'todo', parentId, extra) => {
+      const link = linkUnder(get().data, loc, parentId)
+      editBlocks(loc, parentId, (blocks) => [...blocks, link({ ...newBlock(type, text), ...extra })])
+    },
 
     insertAfter: (loc, id, type, parentId) => {
-      const block = newBlock(type)
+      const block = linkUnder(get().data, loc, parentId)(newBlock(type))
       editBlocks(loc, parentId, (blocks) => {
         const i = blocks.findIndex((b) => b.id === id)
         return [...blocks.slice(0, i + 1), block, ...blocks.slice(i + 1)]
@@ -650,9 +687,10 @@ export const useStore = create<Store>((set, get) => {
 
     insertBlocks: (loc, index, blocks, parentId, focus) => {
       if (!blocks.length) return
+      const linked = blocks.map(linkUnder(get().data, loc, parentId))
       editBlocks(loc, parentId, (all) => {
         const i = index === undefined || index < 0 || index > all.length ? all.length : index
-        return [...all.slice(0, i), ...blocks, ...all.slice(i)]
+        return [...all.slice(0, i), ...linked, ...all.slice(i)]
       })
       if (focus === false) return
       const f = focus ?? { id: blocks[blocks.length - 1].id, at: null }
@@ -660,10 +698,11 @@ export const useStore = create<Store>((set, get) => {
     },
 
     spliceAfter: (loc, id, patch, blocks, parentId, focus) => {
+      const linked = blocks.map(linkUnder(get().data, loc, parentId))
       editBlocks(loc, parentId, (all) => {
         const i = all.findIndex((b) => b.id === id)
         if (i < 0) return all
-        return [...all.slice(0, i), { ...all[i], ...patch }, ...blocks, ...all.slice(i + 1)]
+        return [...all.slice(0, i), { ...all[i], ...patch }, ...linked, ...all.slice(i + 1)]
       })
       if (focus === false) return
       const f = focus ?? (blocks.length ? { id: blocks[blocks.length - 1].id, at: null } : { id, at: null })
@@ -889,6 +928,10 @@ export const useStore = create<Store>((set, get) => {
           moved.push(...blocks.filter((b) => ids.has(b.id)))
           return blocks.filter((b) => !ids.has(b.id))
         })
+        // Leaving a goal's list, or landing in one, keeps the item on the goal: the link goes with it.
+        const from = new Map(refs.map((r) => [r.id, linkUnder(d, r.loc, r.parentId)]))
+        const into = linkUnder(d, to, parentId)
+        const carried = moved.map((b) => into((from.get(b.id) ?? ((x: Block) => x))(b)))
         const dest = containerBlocks(removed, to, parentId)
         let at = dest.length
         if (index !== undefined) {
@@ -896,7 +939,7 @@ export const useStore = create<Store>((set, get) => {
           const gone = new Set(moved.map((b) => b.id))
           at = Math.max(0, Math.min(index - before.slice(0, index).filter((b) => gone.has(b.id)).length, dest.length))
         }
-        const placed = [...dest.slice(0, at), ...moved, ...dest.slice(at)]
+        const placed = [...dest.slice(0, at), ...carried, ...dest.slice(at)]
         return withBlocks(removed, to, inContainer(getBlocks(removed, to), parentId, () => placed))
       }),
 
@@ -925,10 +968,12 @@ export const useStore = create<Store>((set, get) => {
         const i = blocks.findIndex((b) => b.id === id)
         if (i <= 0) return blocks
         const prev = blocks[i - 1]
+        // Nested under a goal, the block serves it.
+        const child = prev.type === 'goal' && !blocks[i].goalId ? { ...blocks[i], goalId: prev.id } : blocks[i]
         return [
           ...blocks.slice(0, i - 1),
           // Expand the new parent so the indented block stays visible.
-          { ...prev, collapsed: undefined, children: [...(prev.children ?? []), blocks[i]] },
+          { ...prev, collapsed: undefined, children: [...(prev.children ?? []), child] },
           ...blocks.slice(i + 1),
         ]
       }),
@@ -942,10 +987,12 @@ export const useStore = create<Store>((set, get) => {
           const parent = blocks[first - 1]
           const picked = blocks.filter((b) => ids.has(b.id))
           for (const b of picked) nowUnder.set(b.id, parent.id)
+          // Nested under a goal, the blocks serve it.
+          const linked = parent.type === 'goal' ? picked.map((b) => (b.goalId ? b : { ...b, goalId: parent.id })) : picked
           return [
             ...blocks.slice(0, first - 1),
             // Expand the new parent so the nested blocks stay visible.
-            { ...parent, collapsed: undefined, children: [...(parent.children ?? []), ...picked] },
+            { ...parent, collapsed: undefined, children: [...(parent.children ?? []), ...linked] },
             ...blocks.slice(first).filter((b) => !ids.has(b.id)),
           ]
         }),

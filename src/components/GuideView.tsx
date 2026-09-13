@@ -58,8 +58,8 @@ const GROUPS: Group[] = [
   },
   {
     title: 'The Monday review',
-    tools: ['get_review', 'finish_review'],
-    prompts: ['How did last week go?', 'Finish the review.'],
+    tools: ['get_review', 'finish_review', 'start_next_week'],
+    prompts: ['How did last week go?', 'Finish the review.', 'Start next week early.'],
   },
   {
     title: 'Appearance',
@@ -161,6 +161,17 @@ const SPECIAL: Special[] = [
       'Wrap up my day: I did the deck and the dentist, the rest can go to tomorrow.',
       'Close out Friday and move what’s left to Notes.',
       'End the day and open my journal: “grateful for the quiet afternoon”.',
+    ],
+  },
+  {
+    title: 'Weekend head start',
+    blurb:
+      'On a Saturday or Sunday the week can be closed early instead of waiting for Monday: it goes to the archive, next week takes the board, and the review floats up with everything unfinished waiting in Notes, so the triage and the plan for next week happen over the weekend. The Start next week button on the week does the same thing, and either way one Undo puts the week back.',
+    tools: ['start_next_week', 'get_review', 'finish_review'],
+    prompts: [
+      'It’s Sunday: start next week and walk me through what’s left.',
+      'Close out the week now and show me what rolled over.',
+      'Start next week early, then put the stale stuff on days with room.',
     ],
   },
   {

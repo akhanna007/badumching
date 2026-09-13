@@ -25,6 +25,7 @@ export function SelectionBar() {
   const setDoneMany = useStore((s) => s.setDoneMany)
   const deleteMany = useStore((s) => s.deleteMany)
   const moveMany = useStore((s) => s.moveMany)
+  const notify = useStore((s) => s.notify)
   const convertMany = useStore((s) => s.convertMany)
   const clearSelection = useStore((s) => s.clearSelection)
   const selectRange = useStore((s) => s.selectRange)
@@ -118,9 +119,12 @@ export function SelectionBar() {
   ]
   const groups = [...new Set(targets.map((t) => t.group))]
 
-  const move = (to: Loc) => {
+  // The rows leave this view, so the toast says where they went and offers the way back.
+  const move = (to: Loc, label: string) => {
+    const n = selected.length
     moveMany(selected, to)
     clearSelection()
+    notify(n === 1 ? `Moved to ${label}` : `Moved ${n} items to ${label}`)
   }
 
   return createPortal(
@@ -143,7 +147,7 @@ export function SelectionBar() {
                 {targets
                   .filter((t) => t.group === g)
                   .map((t) => (
-                    <button key={t.label + g} onClick={() => move(t.loc)}>
+                    <button key={t.label + g} onClick={() => move(t.loc, t.label)}>
                       {t.label}
                     </button>
                   ))}

@@ -13,7 +13,7 @@ vi.mock('./text', () => {
   }
 })
 
-import { describeBalance, goalBalance, goals } from './goals'
+import { describeBalance, goalBalance, goalStats, goals, plannedLinks, readout, weekLinks } from './goals'
 
 const todo = (id: string, text: string, extra: Partial<Block> = {}): Block => ({ id, type: 'todo', text, done: false, ...extra })
 const goal = (id: string, text: string): Block => ({ id, type: 'goal', text })
@@ -79,5 +79,24 @@ describe('goalBalance', () => {
     expect(describeBalance(goalBalance(goals(d), d.week, d.archive))).toMatch(/^Finished this week by count, since none of it had an estimate: Hiring 2, The migration 1, not on a goal 1\./)
     for (const day of Object.keys(d.week.days) as DayKey[]) for (const b of d.week.days[day]) b.done = false
     expect(describeBalance(goalBalance(goals(d), d.week, d.archive))).toMatch(/^Nothing was finished this week\./)
+  })
+})
+
+describe('weekLinks', () => {
+  it('lists an item linked from any column of the week, Notes last', () => {
+    const d = data()
+    expect(weekLinks(d.week, 'mentoring').map((l) => [l.day, l.block.id])).toEqual([['notes', 'f']])
+    expect(weekLinks(d.week, 'migration').map((l) => l.block.id)).toEqual(['c', 'd'])
+    expect(plannedLinks(d.week, 'mentoring')).toEqual([])
+  })
+
+  it('counts a Notes item as open in the readout without counting its time', () => {
+    const d = data()
+    d.week.days.notes[0].minutes = 60
+    const stats = goalStats(d.week, d.archive, 'mentoring')
+    expect(stats).toMatchObject({ minutes: 0, open: 1, done: 0 })
+    expect(stats.lastTouched).toBeUndefined()
+    expect(readout(stats)).toBe('1 open')
+    expect(readout(goalStats(d.week, d.archive, 'migration'))).toBe('2h45 this week · 1 open · 1 done')
   })
 })

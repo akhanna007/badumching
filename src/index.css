@@ -514,6 +514,34 @@ input {
   color: var(--muted);
 }
 
+/* A read or import under way: a small ring turns ahead of the words. */
+.cal-status.busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.cal-status.busy::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--border-strong);
+  border-top-color: var(--accent);
+  animation: cal-spin 0.9s linear infinite;
+}
+
+@keyframes cal-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-status.busy::before {
+    animation: none;
+    border-color: var(--accent);
+  }
+}
+
 .primary-btn {
   padding: 6px 14px;
   border-radius: 8px;
@@ -4283,6 +4311,22 @@ kbd.key {
   .week-head .view-title,
   .week-head .week-intention { grid-column: 1 / -1; }
 
+  /* With a status message or the weekend head start in the tools, the eyebrow keeps a line of its own and
+     the tools go under it, full width; the head start button then takes a line under the count. */
+  .week-head.stacked .eyebrow { grid-column: 1 / -1; }
+  .week-head.stacked .view-tools {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-end;
+  }
+  .week-head.early .view-tools::after {
+    content: '';
+    order: 1;
+    flex-basis: 100%;
+    height: 0;
+  }
+  .week-head.early .start-next { order: 2; }
+
   .week-intention { font-size: 16px; }
 }
 
@@ -4407,7 +4451,7 @@ kbd.key {
 }
 
 .goal-link-day {
-  width: 30px;
+  width: 38px;
   flex-shrink: 0;
   padding-top: 4px;
   font-size: 10.5px;

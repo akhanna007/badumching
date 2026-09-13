@@ -71,17 +71,24 @@ function linkedIn(blocks: Block[], goalId: string, day: DayKey, parentId: string
   }
 }
 
-/** The days that count as planned: Notes is the unplanned pile, so it stays out of every goal readout. */
+/** The days that count as planned: Notes is the unplanned pile, so it stays out of time and balance readouts. */
 const PLANNED: DayKey[] = DAY_KEYS.filter((d) => d !== 'notes')
 
-/** This week's planned items that serve a goal, in day order. */
+/**
+ * Everything on the week that serves a goal, in column order with Notes last. An item linked from
+ * any column of the week shows under its goal; whether it is planned is a separate question.
+ */
 export function weekLinks(week: Week, goalId: string): Linked[] {
   const out: Linked[] = []
-  for (const day of PLANNED) linkedIn(week.days[day] ?? [], goalId, day, undefined, out)
+  for (const day of DAY_KEYS) linkedIn(week.days[day] ?? [], goalId, day, undefined, out)
   return out
 }
 
+/** The links on planned days only, for anything that measures the week's plan. */
+export const plannedLinks = (week: Week, goalId: string): Linked[] => weekLinks(week, goalId).filter((l) => l.day !== 'notes')
+
 export interface GoalStats {
+  /** Estimated time on planned days; a Notes item counts as open or done but not as time this week. */
   minutes: number
   open: number
   done: number
@@ -94,8 +101,8 @@ export function goalStats(week: Week, archive: Week[], goalId: string): GoalStat
   let minutes = 0
   let open = 0
   let done = 0
-  for (const { block } of links) {
-    minutes += blockMinutes(block).minutes
+  for (const { day, block } of links) {
+    if (day !== 'notes') minutes += blockMinutes(block).minutes
     if (block.type === 'todo') {
       if (block.done) done++
       else open++
@@ -167,7 +174,7 @@ export interface Balance {
 /** How a week's finished work split across the goals. `earlier` are the weeks before it, newest first. */
 export function goalBalance(all: Goal[], week: Week, earlier: Week[]): Balance {
   const shares: GoalShare[] = all.map((goal) => {
-    const links = weekLinks(week, goal.id)
+    const links = plannedLinks(week, goal.id)
     const share: GoalShare = { goal, doneMinutes: 0, doneCount: 0, openMinutes: 0, openCount: 0, starving: links.length === 0 }
     for (const { block } of links) {
       if (block.type !== 'todo') continue
@@ -180,7 +187,7 @@ export function goalBalance(all: Goal[], week: Week, earlier: Week[]): Balance {
         share.openCount++
       }
     }
-    if (share.starving) share.lastTouched = earlier.find((w) => weekLinks(w, goal.id).length > 0)?.start
+    if (share.starving) share.lastTouched = earlier.find((w) => plannedLinks(w, goal.id).length > 0)?.start
     return share
   })
   const ids = new Set(all.map((g) => g.id))

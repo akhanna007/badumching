@@ -160,24 +160,57 @@ function pruneDone(blocks: Block[], seed: string): Block[] {
 }
 
 /**
- * If the stored week is older than the current one: archive it untouched,
- * start a fresh week, and copy unfinished weekday to-dos into Notes for
- * triage (marked `carried`). Notes keeps everything except completed to-dos.
- * Everything the rollover creates gets an id derived from what it came from,
- * so two devices rolling the same week over produce the same blocks and sync
- * merges them rather than doubling them.
+ * Archive the stored week untouched, start the week beginning `start`, and copy
+ * unfinished weekday to-dos into Notes for triage (marked `carried`). Notes keeps
+ * everything except completed to-dos. Everything the rollover creates gets an id
+ * derived from what it came from, so two devices rolling the same week over
+ * produce the same blocks and sync merges them rather than doubling them.
  */
-export function rolloverIfNeeded(data: AppData): AppData {
-  const current = weekStart()
-  if (data.week.start >= current) return data
-
+function rollover(data: AppData, start: string): AppData {
   const carried = DAY_KEYS.filter((k) => k !== 'notes').flatMap((k) =>
-    unfinishedTodos(data.week.days[k], current),
+    unfinishedTodos(data.week.days[k], start),
   )
-  const fresh = stampRoutines({ ...emptyWeek(current), id: stableId(`week:${current}`) }, data.routines ?? [])
-  fresh.days.notes = [...pruneDone(data.week.days.notes, current), ...carried]
+  const fresh = stampRoutines({ ...emptyWeek(start), id: stableId(`week:${start}`) }, data.routines ?? [])
+  fresh.days.notes = [...pruneDone(data.week.days.notes, start), ...carried]
 
   return { ...data, week: fresh, archive: [data.week, ...data.archive] }
+}
+
+/** If the stored week is older than the current one, roll it over into a fresh current week. */
+export function rolloverIfNeeded(data: AppData): AppData {
+  const current = weekStart()
+  return data.week.start >= current ? data : rollover(data, current)
+}
+
+export function isWeekend(d = new Date()): boolean {
+  const dow = d.getDay()
+  return dow === 0 || dow === 6
+}
+
+/** ISO date of the Monday after the week containing `d`. */
+export function nextWeekStart(d = new Date()): string {
+  const date = parseISODate(weekStart(d))
+  date.setDate(date.getDate() + 7)
+  return toISODate(date)
+}
+
+/**
+ * Whether the week can be closed early: it is Saturday or Sunday and the board still
+ * shows the week that is ending, so the review and the triage into next week can
+ * happen now instead of waiting for Monday's rollover.
+ */
+export function canStartNextWeek(data: AppData, now = new Date()): boolean {
+  return isWeekend(now) && data.week.start === weekStart(now)
+}
+
+/**
+ * The weekend head start: the rollover Monday would do, done now. The week goes to
+ * the archive with its review open, next week takes the board, and whatever was left
+ * (the weekend's open to-dos included) waits in Notes. Unchanged when it is not the
+ * weekend or next week is already up.
+ */
+export function earlyRollover(data: AppData, now = new Date()): AppData {
+  return canStartNextWeek(data, now) ? rollover(data, nextWeekStart(now)) : data
 }
 
 /** ISO-8601 week number of the week starting on `start` (a Monday). */
