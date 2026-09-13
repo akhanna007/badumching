@@ -3086,6 +3086,12 @@ body.marquee-active .block-text { cursor: crosshair; }
 /* ————— sidebar folders ————— */
 .folder-row { cursor: pointer; user-select: none; }
 
+/* A folder lines up with the pages beside it: its icon and name sit where theirs do, and the caret hangs in the gutter to the left. */
+.folder-row .caret {
+  width: 12px;
+  margin-left: -21px;
+}
+
 .folder-remove {
   opacity: 0;
   margin-left: auto;
