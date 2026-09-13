@@ -23,6 +23,7 @@ import { storage } from './storage'
 import { earlyRollover, emptyWeek, parseISODate, rolloverIfNeeded, stampRoutines, toISODate, weekStart } from './week'
 import { meetingMinutes } from './capacity'
 import { textLength } from './text'
+import { settleDone } from './order'
 
 /** A button on a notice, e.g. reloading into a new version. */
 export interface NoticeAction {
@@ -423,6 +424,7 @@ interface Store {
   spliceAfter(loc: Loc, id: string, patch: Partial<Block>, blocks: Block[], parentId?: string, focus?: Focus | false): void
   /** Join a block onto the end of the one above it; the caret lands where they meet. */
   mergeBlocks(loc: Loc, id: string, parentId?: string): void
+  /** Change a block. Flipping `done` with "checked off rises" on also moves it (see src/order.ts). */
   updateBlock(loc: Loc, id: string, patch: Partial<Block>, parentId?: string): void
   /** Change a block's type, keeping its text. A toggle's children move up a level. */
   convertBlock(loc: Loc, id: string, type: BlockType, parentId?: string): void
@@ -514,6 +516,8 @@ interface Store {
   setGoalsPage(listId?: string): void
   /** Hours of work a weekday holds, for the capacity readout; undefined goes back to the default. */
   setDayHours(hours?: number): void
+  /** Settings › Checked off: whether a to-do rises to the top of its list when checked. */
+  setDoneToTop(on: boolean): void
   /** The week's intention, the line under the title; blank clears it. */
   setIntention(text: string): void
   setCover(cover?: string, coverCredit?: CoverCredit): void
@@ -743,9 +747,12 @@ export const useStore = create<Store>((set, get) => {
           withBlocks(
             d,
             loc,
-            inContainer(getBlocks(d, loc), parentId, (blocks) =>
-              blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)),
-            ),
+            inContainer(getBlocks(d, loc), parentId, (blocks) => {
+              const next = blocks.map((b) => (b.id === id ? { ...b, ...patch } : b))
+              // Checking off (or reopening) moves the item when the setting is on; the same state again does not.
+              const flipped = patch.done !== undefined && blocks.find((b) => b.id === id)?.done !== patch.done
+              return flipped && d.settings.doneToTop ? settleDone(next, new Set([id])) : next
+            }),
           ),
         key,
       )
@@ -909,9 +916,11 @@ export const useStore = create<Store>((set, get) => {
 
     setDoneMany: (refs, done) =>
       update((d) =>
-        editRefs(d, refs, (blocks, ids) =>
-          blocks.map((b) => (ids.has(b.id) && b.type === 'todo' ? { ...b, done } : b)),
-        ),
+        editRefs(d, refs, (blocks, ids) => {
+          const flipped = new Set(blocks.filter((b) => ids.has(b.id) && b.type === 'todo' && b.done !== done).map((b) => b.id))
+          const next = blocks.map((b) => (flipped.has(b.id) ? { ...b, done } : b))
+          return d.settings.doneToTop && flipped.size ? settleDone(next, flipped) : next
+        }),
       ),
 
     deleteMany: (refs) => {
@@ -1411,6 +1420,7 @@ export const useStore = create<Store>((set, get) => {
     setGoalMarker: (goalMarker) => update((d) => ({ ...d, settings: { ...d.settings, goalMarker } })),
     setGoalsPage: (goalsPageId) => update((d) => ({ ...d, settings: { ...d.settings, goalsPageId } })),
     setDayHours: (dayHours) => update((d) => ({ ...d, settings: { ...d.settings, dayHours } }), 'day-hours'),
+    setDoneToTop: (on) => update((d) => ({ ...d, settings: { ...d.settings, doneToTop: on || undefined } })),
     setIntention: (text) =>
       update((d) => ({ ...d, week: { ...d.week, intention: text.trim() || undefined } }), 'intention'),
 

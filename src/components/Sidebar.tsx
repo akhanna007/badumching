@@ -612,6 +612,7 @@ export function Sidebar() {
   const openView = useStore((s) => s.setView)
   const currentView = useStore((s) => s.view)
   const setDayHours = useStore((s) => s.setDayHours)
+  const setDoneToTop = useStore((s) => s.setDoneToTop)
   const setPalette = useStore((s) => s.setPalette)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
@@ -841,6 +842,17 @@ export function Sidebar() {
                 }}
               />
             </label>
+          </div>
+          <div className="settings-group">
+            <div className="panel-title">Checked off</div>
+            <div className="theme-seg" role="group" aria-label="Where a to-do goes when it is checked off">
+              <button className={settings.doneToTop ? '' : 'active'} onClick={() => setDoneToTop(false)}>
+                Stays put
+              </button>
+              <button className={settings.doneToTop ? 'active' : ''} onClick={() => setDoneToTop(true)}>
+                Rises to the top
+              </button>
+            </div>
           </div>
           <div className="settings-group">
             <div className="panel-title">Help</div>

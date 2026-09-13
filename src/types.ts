@@ -213,6 +213,8 @@ export interface Settings {
   goalsPageId?: string
   /** How a linked item shows its goal; absent → tag. */
   goalMarker?: GoalMarker
+  /** True → a to-do rises to the top of its list when checked off (src/order.ts); absent → it stays put. */
+  doneToTop?: boolean
 }
 
 export interface Folder {

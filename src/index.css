@@ -940,7 +940,14 @@ input {
   padding: 2px 3px 2px 0;
 }
 
-.block-row:hover .grip { opacity: 1; }
+/* The handle waits for a pointer. Touch has none, and on iOS a tap that fades something in counts as the hover
+   it was waiting for, so the click is held back for a second tap: touch shows the handle for the row being edited instead. */
+@media (hover: hover) {
+  .block-row:hover .grip { opacity: 1; }
+}
+@media (hover: none) {
+  .block-row:focus-within .grip { opacity: 1; }
+}
 
 .check {
   display: grid;
@@ -1085,7 +1092,13 @@ input {
   padding: 4px 2px 0;
 }
 
-.block-row:hover .remove { opacity: 1; }
+/* Pointer only, like the handle: a reveal on hover costs touch a second tap. */
+@media (hover: hover) {
+  .block-row:hover .remove { opacity: 1; }
+}
+@media (hover: none) {
+  .block-row:focus-within .remove { opacity: 1; }
+}
 .remove:hover { color: var(--text); }
 
 .block-row.selected {
@@ -1893,7 +1906,12 @@ body.marquee-active .block-text { cursor: crosshair; }
   font-size: 15px;
 }
 
-.entry-card:hover .entry-remove { opacity: 1; }
+@media (hover: hover) {
+  .entry-card:hover .entry-remove { opacity: 1; }
+}
+@media (hover: none) {
+  .entry-card:focus-within .entry-remove { opacity: 1; }
+}
 
 /* ————— kanban board ————— */
 .list-view.kind-board { max-width: none; }
@@ -1959,7 +1977,12 @@ body.marquee-active .block-text { cursor: crosshair; }
   font-size: 15px;
 }
 
-.board-col:hover .col-remove { opacity: 1; }
+@media (hover: hover) {
+  .board-col:hover .col-remove { opacity: 1; }
+}
+@media (hover: none) {
+  .board-col:focus-within .col-remove { opacity: 1; }
+}
 
 .board-cards { min-height: 8px; }
 
@@ -2703,8 +2726,13 @@ body.marquee-active .block-text { cursor: crosshair; }
 }
 
 .post-open.has-notes,
-.block:hover .post-open,
 .post-open:focus-visible { opacity: 1; }
+@media (hover: hover) {
+  .block:hover .post-open { opacity: 1; }
+}
+@media (hover: none) {
+  .block:focus-within .post-open { opacity: 1; }
+}
 
 .post-open:hover { color: var(--text); background: var(--hover); }
 
@@ -3135,7 +3163,13 @@ body.marquee-active .block-text { cursor: crosshair; }
   font-size: 14px;
 }
 
-.folder-row:hover .folder-remove { opacity: 1; }
+/* No hover on touch: the × stays put, as the cover and Gantt controls do. */
+@media (hover: hover) {
+  .folder-row:hover .folder-remove { opacity: 1; }
+}
+@media (hover: none) {
+  .folder-remove { opacity: 1; }
+}
 
 .nav-input.inline {
   flex: 1;
@@ -3271,7 +3305,12 @@ input[type='date'].cf-input { color-scheme: inherit; }
 }
 
 .tmpl-field .remove { opacity: 0; }
-.tmpl-field:hover .remove { opacity: 1; }
+@media (hover: hover) {
+  .tmpl-field:hover .remove { opacity: 1; }
+}
+@media (hover: none) {
+  .tmpl-field .remove { opacity: 1; }
+}
 
 .tmpl-add {
   display: flex;
@@ -3399,7 +3438,12 @@ input[type='date'].cf-input { color-scheme: inherit; }
 }
 
 .tag-row .remove { opacity: 0; font-size: 13px; }
-.tag-row:hover .remove { opacity: 1; }
+@media (hover: hover) {
+  .tag-row:hover .remove { opacity: 1; }
+}
+@media (hover: none) {
+  .tag-row .remove { opacity: 1; }
+}
 
 .tag-colors {
   display: flex;
@@ -3493,7 +3537,12 @@ input[type='date'].cf-input { color-scheme: inherit; }
   transition: opacity 0.15s ease;
 }
 
-.cover:hover .cover-credit { opacity: 1; }
+@media (hover: hover) {
+  .cover:hover .cover-credit { opacity: 1; }
+}
+@media (hover: none) {
+  .cover-credit { opacity: 1; }
+}
 .cover-credit:hover { color: var(--text); }
 
 .unsplash-modal { width: min(560px, calc(100vw - 32px)); }
@@ -4327,47 +4376,60 @@ kbd.key {
   .cover-actions { opacity: 1; }
 }
 
+/* The weekend head start sits in the ⋯ menu only on phones. */
+.head-menu .menu-start { display: none; }
+
 @media (max-width: 760px) {
-  /* The count and ⋯ ride on the eyebrow line, so the title and intention keep the full width. */
+  /* The eyebrow goes (the day cards carry the dates); the title and intention centre, and the count
+     centres under them with ⋯ at the edge of its line. The weekend head start moves into ⋯. */
   .week-head {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 12px;
-    row-gap: 5px;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
   }
 
   .week-head .view-heading { display: contents; }
 
-  .week-head .eyebrow {
-    grid-column: 1;
-    grid-row: 1;
-    align-self: center;
+  .week-head .eyebrow { display: none; }
+
+  .week-head .view-title,
+  .week-head .week-intention {
+    width: 100%;
+    text-align: center;
   }
 
   .week-head .view-tools {
-    grid-column: 2;
-    grid-row: 1;
-    margin-top: 0;
+    position: relative;
+    width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+    min-height: 28px;
+    margin-top: 6px;
+    padding: 0 36px;
   }
 
-  .week-head .view-title,
-  .week-head .week-intention { grid-column: 1 / -1; }
-
-  /* With a status message or the weekend head start in the tools, the eyebrow keeps a line of its own and
-     the tools go under it, full width; the head start button then takes a line under the count. */
-  .week-head.stacked .eyebrow { grid-column: 1 / -1; }
-  .week-head.stacked .view-tools {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-content: flex-end;
+  .week-head .more-wrap {
+    position: absolute;
+    top: 0;
+    right: 0;
   }
-  .week-head.early .view-tools::after {
+
+  .week-head .start-next { display: none; }
+  .head-menu button.menu-start { display: flex; }
+  .head-menu .menu-sep.menu-start { display: block; }
+
+  /* Something is waiting in ⋯: the head start, the way the review already shows. */
+  .more-btn.early::after {
     content: '';
-    order: 1;
-    flex-basis: 100%;
-    height: 0;
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 2px var(--bg);
   }
-  .week-head.early .start-next { order: 2; }
 
   .week-intention { font-size: 16px; }
 }
@@ -4420,7 +4482,12 @@ kbd.key {
   transition: opacity 0.12s ease;
 }
 
-.block-row:hover .goal-dot-mark { opacity: 0; }
+@media (hover: hover) {
+  .block-row:hover .goal-dot-mark { opacity: 0; }
+}
+@media (hover: none) {
+  .block-row:focus-within .goal-dot-mark { opacity: 0; }
+}
 
 /* Goal blocks, on the goals page. */
 .block.type-goal > .block-row { padding: 8px 0 2px; }

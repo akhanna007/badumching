@@ -125,7 +125,7 @@ export function WeekView() {
           )}
           <div className="more-wrap" ref={menuRef}>
             <button
-              className={'more-btn' + (menuOpen ? ' open' : '') + (pending ? ' pending' : '')}
+              className={'more-btn' + (menuOpen ? ' open' : '') + (pending ? ' pending' : '') + (early ? ' early' : '')}
               aria-label="Week options"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
@@ -140,6 +140,16 @@ export function WeekView() {
             </button>
             {menuOpen && (
               <div className="head-menu" role="menu">
+                {early && (
+                  <>
+                    <button role="menuitem" className="menu-start" onClick={pick(startEarly)}>
+                      <span className="menu-dot" aria-hidden="true" />
+                      Start next week
+                      <span className="menu-hint">Weekend</span>
+                    </button>
+                    <div className="menu-sep menu-start" role="separator" />
+                  </>
+                )}
                 {hasArchive && (
                   <>
                     <button role="menuitem" onClick={pick(() => setReviewOpen(true))}>
