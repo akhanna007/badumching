@@ -29,6 +29,9 @@
   --sans: 'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --display: 'Gabarito', 'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --body-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  /* The two looks' faces, so the switch can show each option in its own type. */
+  --font-clean: 'Hanken Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-modern: 'Host Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 
 :root[data-accent='teal'] { --accent: #12a594; }
@@ -360,10 +363,9 @@ input {
   box-shadow: var(--shadow);
 }
 
-.theme-seg button.serif {
-  font-family: var(--body-serif);
-  font-size: 12.5px;
-}
+/* The look switch previews each option in its own face. */
+.theme-seg button.look-clean { font-family: var(--font-clean); }
+.theme-seg button.look-modern { font-family: var(--font-modern); }
 
 /* ————— main / views ————— */
 .content {
@@ -1390,22 +1392,13 @@ body.marquee-active .block-text { cursor: crosshair; }
   font-weight: 600;
 }
 
-/* ————— body font ————— */
+/* ————— body italics ————— */
 /* Italics inside body text set in Newsreader; Libre Caslon Display stays reserved for date numerals. */
 .block-text em,
 .block-text i {
   font-family: var(--body-serif);
   font-size: 1.08em;
 }
-
-:root[data-body='serif'] .block-text:not(.h1),
-:root[data-body='serif'] .add-input,
-:root[data-body='serif'] .add-line {
-  font-family: var(--body-serif);
-  font-size: 15px;
-}
-
-:root[data-body='serif'] .block-text.h2 { font-size: 17px; }
 
 /* ————— big list view ————— */
 .list-view {
@@ -4267,6 +4260,9 @@ kbd.key {
 /* The count and ⋯ sit level with the title; the intention hangs beneath it. */
 .week-head { align-items: flex-start; }
 
+/* The week's dates, shown beside the count under the Modern look; Clean keeps them in the eyebrow. */
+.view-range { display: none; }
+
 .week-head .view-tools {
   margin-top: 21px;
   padding-bottom: 0;
@@ -5250,4 +5246,404 @@ kbd.key {
 @media (prefers-reduced-motion: reduce) {
   .assistant-panel { animation: none; }
   .assistant-launcher:hover { transform: none; }
+}
+
+/* ————— the Modern look ————— */
+/*
+  Settings › Appearance › Modern. The wall's material on the week grid: a deep cool-neutral ground, cards as tonal
+  surfaces with no borders or rules, today lifted (a film grain, a lit rim, a real shadow) and the other days receded
+  by surface value. Colour comes only from content: the calendar tint on event rows, the goal hue on chips, the
+  accent on checks and today's date. One face, Host Grotesk. Dark is where it lives; light is the same system in
+  reverse. Tokens first, then the parts of the week that change shape.
+*/
+[data-look='modern'] {
+  --sans: var(--font-modern);
+  --display: var(--font-modern);
+  --serif: var(--font-modern);
+  --body-serif: var(--font-modern);
+  --bg: #eef0f3;
+  --panel: #e5e8ec;
+  --surface: #ffffff;
+  --quiet: #f7f8fa;
+  --raise: #ffffff;
+  --text: #17191c;
+  --muted: #4f565f;
+  --faint: #5f6670;
+  --border: #dde1e6;
+  --border-strong: #cfd3da;
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --shadow: 0 1px 2px rgb(23 25 28 / 6%);
+  --shadow-lift: 0 14px 32px -14px rgb(23 25 28 / 24%), 0 2px 6px -2px rgb(23 25 28 / 10%);
+  --card-lift: var(--shadow-lift);
+  --card-lift-hover: 0 18px 40px -14px rgb(23 25 28 / 30%), 0 2px 6px -2px rgb(23 25 28 / 12%);
+  --cal: #4c8fd6;
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0.07 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  --field: radial-gradient(120% 140% at 0% 0%, rgb(23 25 28 / 5%), transparent 60%);
+  /* The cover fades into the ground before the title: the photo holds through the top, then drops away. */
+  --scrim: linear-gradient(to bottom, transparent 46%, color-mix(in srgb, var(--bg) 78%, transparent) 70%, var(--bg) 84%);
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-look='modern']:not([data-theme='light']) {
+    --bg: #101214;
+    --panel: #0b0d0f;
+    --surface: #1d2026;
+    --quiet: #15181c;
+    --raise: #262a30;
+    --text: #eceef0;
+    --muted: #a9aeb5;
+    --faint: #858b94;
+    --border: #24272e;
+    --border-strong: #363a44;
+    --shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+    --shadow-lift: 0 0 0 1px rgb(255 255 255 / 7%), 0 18px 40px -12px rgb(0 0 0 / 85%), 0 4px 10px -4px rgb(0 0 0 / 60%);
+    --card-lift: var(--shadow-lift);
+    --card-lift-hover: 0 0 0 1px rgb(255 255 255 / 9%), 0 22px 44px -12px rgb(0 0 0 / 90%), 0 4px 10px -4px rgb(0 0 0 / 60%);
+    --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.11 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+    --field: radial-gradient(120% 140% at 0% 0%, rgb(255 255 255 / 6%), transparent 60%);
+    --scrim: linear-gradient(to bottom, transparent 28%, color-mix(in srgb, var(--bg) 70%, transparent) 68%, var(--bg) 90%);
+  }
+}
+[data-look='modern'][data-theme='dark'] {
+  --bg: #101214;
+  --panel: #0b0d0f;
+  --surface: #1d2026;
+  --quiet: #15181c;
+  --raise: #262a30;
+  --text: #eceef0;
+  --muted: #a9aeb5;
+  --faint: #858b94;
+  --border: #24272e;
+  --border-strong: #363a44;
+  --shadow: inset 0 1px 0 rgb(255 255 255 / 6%);
+  --shadow-lift: 0 0 0 1px rgb(255 255 255 / 7%), 0 18px 40px -12px rgb(0 0 0 / 85%), 0 4px 10px -4px rgb(0 0 0 / 60%);
+  --card-lift: var(--shadow-lift);
+  --card-lift-hover: 0 0 0 1px rgb(255 255 255 / 9%), 0 22px 44px -12px rgb(0 0 0 / 90%), 0 4px 10px -4px rgb(0 0 0 / 60%);
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.11 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+  --field: radial-gradient(120% 140% at 0% 0%, rgb(255 255 255 / 6%), transparent 60%);
+  --scrim: linear-gradient(to bottom, transparent 28%, color-mix(in srgb, var(--bg) 70%, transparent) 68%, var(--bg) 90%);
+}
+
+[data-look='modern'] body { line-height: 1.5; }
+[data-look='modern'] ::selection { background: var(--accent); color: #fff; }
+
+/* Sidebar: a quiet rail, the current page on a tile. */
+[data-look='modern'] .sidebar {
+  border-right: none;
+  padding: 16px 14px 18px;
+}
+[data-look='modern'] .brand-mark { filter: none; }
+[data-look='modern'] .nav-item {
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+[data-look='modern'] .nav-item.quiet { color: var(--faint); }
+[data-look='modern'] .nav-item.active {
+  background: var(--surface);
+  border-color: transparent;
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-weight: 600;
+}
+[data-look='modern'] .nav-item.active .nav-icon { color: var(--text); }
+[data-look='modern'] .nav-label {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+[data-look='modern'] .nav-count {
+  padding: 0;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--faint);
+}
+[data-look='modern'] .nav-item.active .nav-count { background: transparent; color: var(--faint); }
+[data-look='modern'] .search-btn .nav-kbd {
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+[data-look='modern'] .sidebar-foot { border-top: none; }
+
+/* The week's page: the cover is a billboard the title sits on. */
+[data-look='modern'] .content { padding: 0 40px 32px; }
+[data-look='modern'] .app.assistant-open .content { padding: 0 26px 28px; }
+[data-look='modern'] .cover {
+  height: 240px;
+  margin: 0 -40px 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+}
+[data-look='modern'] .app.assistant-open .cover { margin: 0 -26px 0; }
+[data-look='modern'] .cover::after {
+  inset: 0;
+  height: auto;
+  border-radius: 0;
+  background: var(--scrim);
+}
+[data-look='modern'] .cover.placeholder {
+  height: 168px;
+  background: var(--grain), var(--field);
+}
+[data-look='modern'] .cover.placeholder::after { display: none; }
+/* The cover's own controls move up, out from under the title. */
+[data-look='modern'] .cover-actions,
+[data-look='modern'] .cover-credit {
+  top: 12px;
+  bottom: auto;
+}
+[data-look='modern'] .cover-actions > button,
+[data-look='modern'] .cover-more,
+[data-look='modern'] .cover-credit,
+[data-look='modern'] .cover-hint {
+  border-radius: 8px;
+  border: none;
+}
+[data-look='modern'] .cover + .view-head {
+  position: relative;
+  z-index: 1;
+  margin-top: -84px;
+}
+[data-look='modern'] .view > .view-head:first-child {
+  position: relative;
+  padding-top: 24px;
+}
+/* With no cover at all, the header still carries the world's own field: grain and a soft sheen. */
+[data-look='modern'] .view > .week-head:first-child::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0 -40px -20px;
+  background: var(--grain), var(--field);
+  -webkit-mask-image: linear-gradient(to bottom, #000 40%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 40%, transparent 100%);
+  pointer-events: none;
+}
+[data-look='modern'] .view-head { margin-bottom: 20px; }
+[data-look='modern'] .eyebrow { display: none; }
+[data-look='modern'] .view-heading { gap: 6px; }
+[data-look='modern'] .view-title {
+  font-family: var(--sans);
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+[data-look='modern'] .week-intention {
+  margin-top: 0;
+  font-family: var(--sans);
+  font-style: normal;
+  font-size: 16px;
+  line-height: 1.5;
+}
+[data-look='modern'] .week-head .view-tools {
+  align-self: flex-end;
+  margin-top: 0;
+  padding-bottom: 6px;
+  gap: 12px;
+}
+[data-look='modern'] .view-range {
+  display: inline;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+[data-look='modern'] .view-range::after {
+  content: '·';
+  margin-left: 12px;
+  color: var(--faint);
+}
+[data-look='modern'] .view-meta { font-size: 13px; }
+[data-look='modern'] .more-btn {
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: var(--raise);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+[data-look='modern'] .more-btn:hover,
+[data-look='modern'] .more-btn.open { background: var(--raise); filter: brightness(1.06); }
+[data-look='modern'] .ghost-btn {
+  border: none;
+  border-radius: 8px;
+  background: var(--raise);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+[data-look='modern'] .head-menu,
+[data-look='modern'] .settings-drawer,
+[data-look='modern'] .new-page-panel {
+  border: none;
+  border-radius: 10px;
+  box-shadow: var(--shadow-lift);
+}
+
+/* Day cards: tonal, no rules; today lifted, the rest receded. */
+[data-look='modern'] .week-grid { gap: 16px; }
+[data-look='modern'] .day-card {
+  padding: 14px 16px 12px;
+  background: var(--quiet);
+  border: none;
+  border-radius: 10px;
+  box-shadow: none;
+}
+[data-look='modern'] .day-card:hover {
+  border-color: transparent;
+  box-shadow: none;
+}
+[data-look='modern'] .day-card.notes { background: var(--quiet); }
+[data-look='modern'] .day-card.today {
+  background: var(--grain), var(--surface);
+  box-shadow: var(--card-lift);
+  transform: translateY(-2px);
+}
+[data-look='modern'] .day-card.today:hover { box-shadow: var(--card-lift-hover); }
+[data-look='modern'] .day-card.drag-over { box-shadow: 0 0 0 1.5px var(--accent); }
+[data-look='modern'] .day-head {
+  align-items: baseline;
+  padding-bottom: 0;
+  margin-bottom: 8px;
+  border-bottom: none;
+}
+[data-look='modern'] .day-name {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-transform: none;
+  color: var(--muted);
+}
+[data-look='modern'] .day-card.today .day-name { color: var(--text); }
+[data-look='modern'] .day-meta { font-size: 12.5px; }
+[data-look='modern'] .day-date { gap: 4px; }
+[data-look='modern'] .day-month,
+[data-look='modern'] .day-num {
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.4;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--faint);
+}
+[data-look='modern'] .day-card.today .day-date {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--accent);
+}
+[data-look='modern'] .day-card.today .day-month,
+[data-look='modern'] .day-card.today .day-num {
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+}
+[data-look='modern'] .day-hint {
+  font-family: var(--sans);
+  font-style: normal;
+  font-size: 14px;
+}
+
+/* Rows: soft strips that only take colour from their content. */
+[data-look='modern'] .block-row {
+  gap: 10px;
+  padding: 5px 8px;
+  margin: 0 -8px;
+  border-radius: 6px;
+}
+[data-look='modern'] .grip { left: -6px; }
+[data-look='modern'] .goal-dot-mark { left: -4px; }
+[data-look='modern'] .block-text {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+[data-look='modern'] .day-card.today .block-text { color: var(--text); }
+[data-look='modern'] .block.done > .block-row .block-text { color: var(--faint); }
+[data-look='modern'] .block.event > .block-row { background: color-mix(in srgb, var(--cal) 11%, transparent); }
+[data-look='modern'] .day-card.today .block.event > .block-row { background: color-mix(in srgb, var(--cal) 16%, transparent); }
+[data-look='modern'] .block-row.selected { background: var(--accent-soft); }
+[data-look='modern'] .check {
+  border-radius: 4px;
+  border-color: var(--faint);
+}
+[data-look='modern'] .day-card.today .check { border-color: var(--muted); }
+[data-look='modern'] .block.done > .block-row .check,
+[data-look='modern'] .day-card.today .block.done > .block-row .check { border-color: var(--accent); }
+[data-look='modern'] .goal-tag {
+  padding: 1px 7px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--goal) 70%, var(--text));
+  background: color-mix(in srgb, var(--goal) 22%, transparent);
+}
+[data-look='modern'] .add-input,
+[data-look='modern'] .add-line {
+  font-size: 14px;
+  color: var(--faint);
+}
+[data-look='modern'] .add-input::placeholder { color: var(--faint); }
+[data-look='modern'] .block-text.h1 {
+  font-family: var(--sans);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* Settings and the switch, the assistant's launcher. */
+[data-look='modern'] .panel-title {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+[data-look='modern'] .theme-seg {
+  padding: 2px;
+  border: none;
+  border-radius: 8px;
+  background: var(--bg);
+}
+[data-look='modern'] .theme-seg button {
+  padding: 5px 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+[data-look='modern'] .theme-seg button.active {
+  background: var(--raise);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow);
+}
+[data-look='modern'] .swatch.active { box-shadow: 0 0 0 2px var(--surface), 0 0 0 3.5px var(--accent); }
+[data-look='modern'] .assistant-launcher {
+  height: 40px;
+  padding: 0 12px 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: var(--raise);
+  box-shadow: var(--shadow-lift);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+}
+[data-look='modern'] .assistant-launcher:hover { box-shadow: var(--card-lift-hover); }
+
+/* Phones: the same skin on the stacked layout. */
+@media (max-width: 760px) {
+  [data-look='modern'] .content { padding: 0 16px 24px; }
+  [data-look='modern'] .cover {
+    height: 210px;
+    margin: 0 -16px 0;
+  }
+  [data-look='modern'] .view > .week-head:first-child::before { inset: 0 -16px -16px; }
+  [data-look='modern'] .view-title { font-size: 30px; }
+  [data-look='modern'] .week-intention { font-size: 15px; }
+  [data-look='modern'] .week-head .view-tools { padding-bottom: 0; }
 }

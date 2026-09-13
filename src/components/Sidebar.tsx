@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { BodyFont, Folder, List, PageKind, Theme } from '../types'
+import type { Folder, List, Look, PageKind, Theme } from '../types'
 import { GOAL_MARKERS, goalMarkerOf } from '../types'
 import { sidebarOrder, useStore, type Loc, type View } from '../store'
 import { formatWeekShort } from '../week'
@@ -30,9 +30,9 @@ const THEMES: { id: Theme; label: string }[] = [
   { id: 'dark', label: 'Dark' },
 ]
 
-const BODY_FONTS: { id: BodyFont; label: string }[] = [
-  { id: 'sans', label: 'Sans' },
-  { id: 'serif', label: 'Serif' },
+const LOOKS: { id: Look; label: string }[] = [
+  { id: 'clean', label: 'Clean' },
+  { id: 'modern', label: 'Modern' },
 ]
 
 const SYNC_LABEL: Record<SyncStatus, string> = {
@@ -607,7 +607,7 @@ export function Sidebar() {
   const settings = useStore((s) => s.data.settings)
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
-  const setBody = useStore((s) => s.setBody)
+  const setLook = useStore((s) => s.setLook)
   const setGoalMarker = useStore((s) => s.setGoalMarker)
   const openView = useStore((s) => s.setView)
   const currentView = useStore((s) => s.view)
@@ -788,14 +788,14 @@ export function Sidebar() {
             />
           </span>
         </div>
-        <div className="theme-seg" role="group" aria-label="Body font">
-          {BODY_FONTS.map((b) => (
+        <div className="theme-seg" role="group" aria-label="Look">
+          {LOOKS.map((l) => (
             <button
-              key={b.id}
-              className={((settings.body ?? 'sans') === b.id ? 'active' : '') + (b.id === 'serif' ? ' serif' : '')}
-              onClick={() => setBody(b.id)}
+              key={l.id}
+              className={'look-' + l.id + ((settings.look ?? 'clean') === l.id ? ' active' : '')}
+              onClick={() => setLook(l.id)}
             >
-              {b.label}
+              {l.label}
             </button>
           ))}
         </div>

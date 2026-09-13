@@ -12,6 +12,7 @@ import type {
   Folder,
   GoalMarker,
   List,
+  Look,
   Meeting,
   PageKind,
   Routine,
@@ -509,7 +510,7 @@ interface Store {
   setTasks(listId: string, tasks: GanttTask[], workback?: List['workback']): void
   setAccent(accent: string): void
   setTheme(theme: Theme): void
-  setBody(body: 'sans' | 'serif'): void
+  setLook(look: Look): void
   /** How linked items show their goal. */
   setGoalMarker(marker: GoalMarker): void
   /** Which page holds the goals; undefined turns goals off. */
@@ -1455,7 +1456,7 @@ export const useStore = create<Store>((set, get) => {
     setAccent: (accent) => update((d) => ({ ...d, settings: { ...d.settings, accent } }), 'accent'),
 
     setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
-    setBody: (body) => update((d) => ({ ...d, settings: { ...d.settings, body } })),
+    setLook: (look) => update((d) => ({ ...d, settings: { ...d.settings, look } })),
     setGoalMarker: (goalMarker) => update((d) => ({ ...d, settings: { ...d.settings, goalMarker } })),
     setGoalsPage: (goalsPageId) => update((d) => ({ ...d, settings: { ...d.settings, goalsPageId } })),
     setDayHours: (dayHours) => update((d) => ({ ...d, settings: { ...d.settings, dayHours } }), 'day-hours'),

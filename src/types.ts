@@ -171,7 +171,8 @@ export interface CoverCredit {
   name: string
   url: string
 }
-export type BodyFont = 'sans' | 'serif'
+/** The look the planner wears: 'clean' is the paper design, 'modern' the dark-first tonal one. */
+export type Look = 'clean' | 'modern'
 
 /** How an item shows the goal it is linked to; 'none' keeps the link but shows nothing. */
 export type GoalMarker = 'tag' | 'plain' | 'dot' | 'none'
@@ -191,8 +192,8 @@ export interface Settings {
   /** A preset id from ACCENTS, or a custom #rrggbb from the color picker. */
   accent: string
   theme: Theme
-  /** Body face for to-do text; absent → sans. */
-  body?: BodyFont
+  /** Which look the planner wears; absent → clean. */
+  look?: Look
   /** Data URL of an uploaded cover image; absent → placeholder art. */
   cover?: string
   /** Vertical crop of the cover image, 0 (top) – 100 (bottom). */

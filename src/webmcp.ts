@@ -1399,16 +1399,16 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'set_appearance',
     description:
-      'Change how the planner looks: light, auto or dark theme; the accent colour (iris, teal, green, amber, rose, graphite, or any hex colour); and sans or serif body text. Set one or several at once.',
+      'Change how the planner looks: light, auto or dark theme; the accent colour (iris, teal, green, amber, rose, graphite, or any hex colour); and the look, clean (the paper design) or modern (tonal, dark-first). Set one or several at once.',
     inputSchema: {
       type: 'object',
       properties: {
         theme: { type: 'string', enum: ['light', 'auto', 'dark'], description: 'Colour theme.' },
         accent: { type: 'string', description: 'Accent colour: a preset name (iris, teal, green, amber, rose, graphite) or a hex colour like #5b979f.' },
-        body_font: { type: 'string', enum: ['sans', 'serif'], description: 'Body text face.' },
+        look: { type: 'string', enum: ['clean', 'modern'], description: 'The look: clean or modern.' },
       },
     },
-    execute: ({ theme, accent, body_font }) => {
+    execute: ({ theme, accent, look }) => {
       const store = useStore.getState()
       const changes: string[] = []
       const t = str(theme).trim().toLowerCase()
@@ -1426,13 +1426,13 @@ const RAW_SPECS: ToolSpec[] = [
         else throw new ToolError(`accent must be one of ${ACCENTS.map((p) => p.id).join(', ')}, or a hex colour like #5b979f.`)
         changes.push(`accent ${a}`)
       }
-      const b = str(body_font).trim().toLowerCase()
-      if (b) {
-        if (b !== 'sans' && b !== 'serif') throw new ToolError('body_font must be sans or serif.')
-        store.setBody(b)
-        changes.push(`${b} body text`)
+      const l = str(look).trim().toLowerCase()
+      if (l) {
+        if (l !== 'clean' && l !== 'modern') throw new ToolError('look must be clean or modern.')
+        store.setLook(l)
+        changes.push(`${l} look`)
       }
-      if (!changes.length) throw new ToolError('Say what to change: theme, accent, or body_font.')
+      if (!changes.length) throw new ToolError('Say what to change: theme, accent, or look.')
       return `Appearance updated: ${changes.join(', ')}.`
     },
   },

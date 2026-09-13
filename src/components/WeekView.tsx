@@ -94,6 +94,9 @@ export function WeekView() {
           <Intention text={week.intention} />
         </div>
         <div className="view-tools">
+          <span className="view-range">
+            Week {weekNumber(week.start)} · {formatWeekRange(week.start)}
+          </span>
           {message && (
             <span className={'cal-status' + (live ? ' busy' : '')} role="status">
               {message}
