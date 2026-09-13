@@ -3,6 +3,7 @@ import { useStore } from '../store'
 import { GeminiLiveClient, type ChatMessage, type LiveStatus } from '../geminiLive'
 import { AssistantSettings } from './AssistantSettings'
 import { Orb, type OrbMode } from './Orb'
+import { useDismiss } from './dismiss'
 
 /** Things to try, each one a tool the page offers. */
 const TRY = [
@@ -103,12 +104,12 @@ export function Assistant() {
   useStore((s) => s.data)
 
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [draft, setDraft] = useState('')
   const [status, setStatus] = useState<LiveStatus>('idle')
   const [micOn, setMicOn] = useState(false)
   const [muted, setMuted] = useState(false)
-  const [level, setLevel] = useState(0)
   const [modelDraft, setModelDraft] = useState('')
   const [userDraft, setUserDraft] = useState('')
   /** Asked, and nothing back yet. */
@@ -117,13 +118,17 @@ export function Assistant() {
   const clientRef = useRef<GeminiLiveClient | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  useDismiss(menuRef, menuOpen, () => setMenuOpen(false))
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [messages, modelDraft, userDraft])
 
+  // Closing the panel stops the microphone; the session itself stays up for when it opens again.
   useEffect(() => {
     if (open) inputRef.current?.focus()
+    else clientRef.current?.stopMic()
   }, [open])
 
   // A new key means a new session; unmounting ends the current one.
@@ -157,7 +162,6 @@ export function Assistant() {
       },
       onUserDraft: setUserDraft,
       onMicChange: setMicOn,
-      onLevel: (rms) => setLevel(Math.min(1, rms * 4)),
     })
     clientRef.current = c
     return c
@@ -195,8 +199,20 @@ export function Assistant() {
     clientRef.current = null
     setModelDraft('')
     setUserDraft('')
-    setLevel(0)
     setPending(false)
+  }
+
+  /** Forget the conversation: the log here and the model's memory of it. A running microphone carries on. */
+  const clearHistory = () => {
+    const wasListening = micOn
+    endSession()
+    setMessages([])
+    if (wasListening) void client()?.startMic()
+  }
+
+  const pick = (fn: () => void) => () => {
+    setMenuOpen(false)
+    fn()
   }
 
   const live = status === 'connecting' || status === 'ready'
@@ -219,6 +235,8 @@ export function Assistant() {
                 ? 'Connected'
                 : 'Ready'
   const empty = messages.length === 0 && !modelDraft && !userDraft
+  // What the orb moves to: the person while listening, the model while it speaks aloud; otherwise its own motion.
+  const voice = mode === 'listening' ? (clientRef.current?.micAnalyser ?? null) : mode === 'speaking' && !muted ? (clientRef.current?.voiceAnalyser ?? null) : null
 
   if (!open) {
     return (
@@ -241,11 +259,13 @@ export function Assistant() {
         className="assistant-panel"
         aria-label="Voice and chat"
         onKeyDown={(e) => {
-          if (e.key === 'Escape') setOpen(false)
+          if (e.key !== 'Escape') return
+          if (menuOpen) setMenuOpen(false)
+          else setOpen(false)
         }}
       >
         <header className="assistant-head">
-          <Orb size={22} mode={mode} level={level} />
+          <Orb size={22} mode={mode} voice={voice} />
           <span className={'assistant-status' + (status === 'error' ? ' error' : '')} role="status">
             {statusLabel}
           </span>
@@ -260,9 +280,28 @@ export function Assistant() {
               End
             </button>
           )}
-          <button className="more-btn" aria-label="Voice and chat settings" onClick={() => setSettingsOpen(true)}>
-            <Icon d={MORE} />
-          </button>
+          <div className="more-wrap" ref={menuRef}>
+            <button
+              className={'more-btn' + (menuOpen ? ' open' : '')}
+              aria-label="Voice and chat options"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
+            >
+              <Icon d={MORE} />
+            </button>
+            {menuOpen && (
+              <div className="head-menu" role="menu">
+                <button role="menuitem" disabled={empty} onClick={pick(clearHistory)}>
+                  Clear conversation history
+                </button>
+                <div className="menu-sep" role="separator" />
+                <button role="menuitem" onClick={pick(() => setSettingsOpen(true))}>
+                  {geminiKey ? 'API key…' : 'Set up an API key…'}
+                </button>
+              </div>
+            )}
+          </div>
           <button className="more-btn" aria-label="Close" onClick={() => setOpen(false)}>
             <Icon d={CLOSE} size={14} weight={1.6} />
           </button>
@@ -272,7 +311,7 @@ export function Assistant() {
           {empty ? (
             <>
               <div className="assistant-hero">
-                <Orb size={168} mode={mode} level={level} halo />
+                <Orb size={168} mode={mode} voice={voice} halo />
                 <h2>Say it or type it.</h2>
                 <p>It works the page the way you would.</p>
               </div>
@@ -332,7 +371,7 @@ export function Assistant() {
                 title={micOn ? 'Stop listening' : 'Talk'}
                 onClick={toggleMic}
               >
-                {micOn ? <Orb size={30} mode={mode} level={level} /> : <Icon d={MIC} size={18} weight={1.6} />}
+                {micOn ? <Orb size={30} mode={mode} voice={voice} /> : <Icon d={MIC} size={18} weight={1.6} />}
               </button>
             </div>
           ) : (

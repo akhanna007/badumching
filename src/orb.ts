@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { createVoiceMeter } from './voiceLevel'
 
 /**
  * The orb: a blob of glass that stands for voice and chat. One noise-displaced sphere drawn in
@@ -22,14 +23,16 @@ export interface OrbOptions {
   detail?: number
   /** Draw once and hold: for an orb that is furniture (the launcher) rather than a live presence. */
   still?: boolean
+  /** Where to hear a voice from; while set, the shape moves to it instead of on its own. */
+  voice?: AnalyserNode | null
 }
 
 export interface OrbHandle {
   setMode(mode: OrbMode): void
   setAccent(hex: string): void
   setGlass(value: number): void
-  /** Microphone loudness, 0–1; overrides the built-in motion for a moment after each call. */
-  setLevel(value: number): void
+  /** Hear a voice (the microphone, or the speaker) through this node; null goes back to built-in motion. */
+  setVoice(source: AnalyserNode | null): void
   destroy(): void
 }
 
@@ -113,7 +116,7 @@ void main(){
     vec3 rim=cW*fr*0.6+cA*fg*0.7+cC*fb*0.6+vec3(1.0)*edge*0.4;
     vec3 body=mix(cL,cC,0.35);
     float tint=0.45+0.25*(1.0-uGlass);
-    col=body*tint*(0.7+0.3*d1)+rim*(0.9+0.4*uLevel)+cL*max(vD,0.0)*0.1;
+    col=body*tint*(0.7+0.3*d1)+rim*(0.9+0.7*uLevel)+cL*max(vD,0.0)*0.1;
     float sheen=pow(max(dot(reflect(-L1,N),V),0.0),6.0);
     add=vec3(1.0)*s1*0.5+cL*sheen*0.14+cW*s2*0.28;
     float clear=0.05+(1.0-uGlass)*0.5;
@@ -129,7 +132,7 @@ uniform vec3 cA; uniform vec3 cC; uniform float uLevel;
 void main(){
   vec3 N=normalize(vN); vec3 V=vec3(0.0,0.0,1.0);
   float fres=pow(1.0-max(dot(N,V),0.0),1.8);
-  float a=fres*(0.18+0.35*uLevel);
+  float a=fres*(0.18+0.5*uLevel);
   gl_FragColor=vec4(mix(cA,cC,0.5)*a,a);
 }`
 
@@ -145,7 +148,7 @@ interface ModeSpec {
 }
 
 const MODES: Record<OrbMode, ModeSpec> = {
-  idle: { amp: 0.14, freq: 0.95, scale: 1.0, speed: 0.28, react: 0.5 },
+  idle: { amp: 0.14, freq: 0.95, scale: 1.0, speed: 0.28, react: 0.3 },
   listening: { amp: 0.17, freq: 1.1, scale: 1.02, speed: 0.5, react: 1.0 },
   thinking: { amp: 0.24, freq: 1.45, scale: 0.97, speed: 1.1, react: 0.5 },
   speaking: { amp: 0.16, freq: 1.0, scale: 1.03, speed: 0.65, react: 1.0 },
@@ -225,7 +228,7 @@ const css = (c: Rgb, alpha: number) => `rgb(${Math.round(c[0] * 255)} ${Math.rou
 /* ————— the orb ————— */
 
 export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): OrbHandle {
-  const none: OrbHandle = { setMode() {}, setAccent() {}, setGlass() {}, setLevel() {}, destroy() {} }
+  const none: OrbHandle = { setMode() {}, setAccent() {}, setGlass() {}, setVoice() {}, destroy() {} }
   let renderer: THREE.WebGLRenderer
   try {
     renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true, powerPreference: 'low-power' })
@@ -312,7 +315,9 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
 
   let mode: OrbMode = opts.mode && MODES[opts.mode] ? opts.mode : 'idle'
   const cur = { ...MODES[mode], lvl: 0 }
-  const ext = { v: 0, at: -1e9 }
+  let voice: AnalyserNode | null = opts.voice ?? null
+  let wave = new Float32Array(0)
+  const meter = createVoiceMeter()
   const still = Boolean(opts.still) || (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
   let raf = 0
   let running = false
@@ -334,6 +339,16 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
     schedule()
   }
 
+  /** The voice right now as a 0–1 level, or null when nothing is feeding one. */
+  function heard(dt: number): number | null {
+    if (!voice) return null
+    if (wave.length !== voice.fftSize) wave = new Float32Array(voice.fftSize)
+    voice.getFloatTimeDomainData(wave)
+    let sum = 0
+    for (let i = 0; i < wave.length; i++) sum += wave[i] * wave[i]
+    return meter.sample(Math.sqrt(sum / wave.length), dt)
+  }
+
   function frame(now: number) {
     running = false
     if (dead) return
@@ -346,15 +361,17 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
     last = now
     const t = (now - t0) / 1000
     const M = MODES[mode]
-    const level = now - ext.at < 250 ? ext.v : simulated(mode, t)
+    const level = heard(dt) ?? simulated(mode, t)
     const k = 1 - Math.pow(0.001, dt)
     cur.amp += (M.amp - cur.amp) * k
     cur.freq += (M.freq - cur.freq) * k
     cur.scale += (M.scale - cur.scale) * k
     cur.speed += (M.speed - cur.speed) * k
     cur.react += (M.react - cur.react) * k
-    cur.lvl += (level - cur.lvl) * Math.min(1, dt * 14)
-    phase += dt * cur.speed
+    // Quick to rise on a syllable, slower to settle, so the shape follows speech rather than blurring it.
+    cur.lvl += (level - cur.lvl) * Math.min(1, dt * (level > cur.lvl ? 30 : 9))
+    const drive = cur.lvl * cur.react
+    phase += dt * (cur.speed + drive * 1.4)
 
     const w = Math.max(1, canvas.clientWidth), h = Math.max(1, canvas.clientHeight)
     const size = renderer.getSize(new THREE.Vector2())
@@ -364,8 +381,8 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
       camera.updateProjectionMatrix()
     }
 
-    const amp = cur.amp + cur.lvl * 0.14 * cur.react
-    const scale = 0.72 * (cur.scale + cur.lvl * 0.08 * cur.react)
+    const amp = cur.amp + drive * 0.3
+    const scale = 0.72 * (cur.scale + drive * 0.12)
     const rx = 0.28 + 0.05 * Math.sin(t * 0.4), ry = phase * 0.5
     const tt = phase * 1.6
     shared.uLevel.value = cur.lvl
@@ -393,7 +410,7 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
     renderer.render(scene, camera)
 
     if (halo) {
-      halo.style.transform = `translate(-50%,-50%) scale(${1 + cur.lvl * 0.3 * cur.react + 0.04 * Math.sin(t * 1.25)})`
+      halo.style.transform = `translate(-50%,-50%) scale(${1 + drive * 0.4 + 0.04 * Math.sin(t * 1.25)})`
       halo.style.opacity = String(0.55 + cur.lvl * 0.45)
     }
   }
@@ -412,9 +429,11 @@ export function createOrb(canvas: HTMLCanvasElement, opts: OrbOptions = {}): Orb
       shared.uGlass.value = Math.max(0, Math.min(0.95, Number(v) || 0))
       wake()
     },
-    setLevel(v) {
-      ext.v = Math.max(0, Math.min(1, v))
-      ext.at = performance.now()
+    setVoice(source) {
+      if (source === voice) return
+      voice = source
+      meter.reset()
+      wake()
     },
     destroy() {
       dead = true

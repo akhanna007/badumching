@@ -39,7 +39,6 @@ export interface LiveCallbacks {
   /** What the microphone has picked up so far, before the model answers. */
   onUserDraft: (text: string) => void
   onMicChange: (on: boolean) => void
-  onLevel: (rms: number) => void
 }
 
 const uid = () => Math.random().toString(36).slice(2, 10)
@@ -123,6 +122,13 @@ function toBase64(buf: ArrayBuffer): string {
   return btoa(bin)
 }
 
+/** An analyser sized for loudness readings a frame at a time: 1024 samples, 64 ms of microphone or 43 ms of speech. */
+function tap(ctx: AudioContext): AnalyserNode {
+  const node = ctx.createAnalyser()
+  node.fftSize = 1024
+  return node
+}
+
 function fromBase64(b64: string): Float32Array {
   const bin = atob(b64)
   const bytes = new Uint8Array(bin.length)
@@ -154,6 +160,9 @@ export class GeminiLiveClient {
   private mic: MediaStream | null = null
   private processor: ScriptProcessorNode | null = null
   private micWanted = false
+  /** Taps on the microphone and the speaker, for the orb to read loudness from. */
+  private micTap: AnalyserNode | null = null
+  private voiceTap: AnalyserNode | null = null
 
   private playing: AudioBufferSourceNode[] = []
   private nextStart = 0
@@ -175,6 +184,16 @@ export class GeminiLiveClient {
 
   get isReady() {
     return this.ready
+  }
+
+  /** The microphone, while it is on; read it for how loud the person is. */
+  get micAnalyser(): AnalyserNode | null {
+    return this.micTap
+  }
+
+  /** The speaker, while the session is up; read it for how loud the model is. */
+  get voiceAnalyser(): AnalyserNode | null {
+    return this.voiceTap
   }
 
   /** Open the socket and send the session setup. Safe to call again after a drop. */
@@ -225,6 +244,7 @@ export class GeminiLiveClient {
     this.ready = false
     void this.outputCtx?.close()
     this.outputCtx = null
+    this.voiceTap = null
     this.cb.onStatus('idle')
   }
 
@@ -270,13 +290,12 @@ export class GeminiLiveClient {
     // A 16 kHz context makes the browser resample the mic to what the model wants.
     this.inputCtx = new AudioContext({ sampleRate: IN_RATE })
     const source = this.inputCtx.createMediaStreamSource(this.mic)
+    this.micTap = tap(this.inputCtx)
+    source.connect(this.micTap)
     this.processor = this.inputCtx.createScriptProcessor(2048, 1, 1)
     this.processor.onaudioprocess = (e) => {
-      const samples = e.inputBuffer.getChannelData(0)
-      let sum = 0
-      for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
-      this.cb.onLevel(Math.sqrt(sum / samples.length))
       if (!this.ready) return
+      const samples = e.inputBuffer.getChannelData(0)
       this.send({ realtimeInput: { audio: { mimeType: `audio/pcm;rate=${IN_RATE}`, data: toBase64(pcm16(samples)) } } })
     }
     source.connect(this.processor)
@@ -291,11 +310,11 @@ export class GeminiLiveClient {
     if (this.ready) this.send({ realtimeInput: { audioStreamEnd: true } })
     this.processor?.disconnect()
     this.processor = null
+    this.micTap = null
     this.mic?.getTracks().forEach((t) => t.stop())
     this.mic = null
     void this.inputCtx?.close()
     this.inputCtx = null
-    this.cb.onLevel(0)
     this.cb.onMicChange(false)
   }
 
@@ -458,7 +477,12 @@ export class GeminiLiveClient {
   /* ————— playback ————— */
 
   private outputContext(): AudioContext {
-    if (!this.outputCtx) this.outputCtx = new AudioContext({ sampleRate: OUT_RATE })
+    if (!this.outputCtx) {
+      this.outputCtx = new AudioContext({ sampleRate: OUT_RATE })
+      // Everything played goes through the tap on its way out, so the orb can move to the voice.
+      this.voiceTap = tap(this.outputCtx)
+      this.voiceTap.connect(this.outputCtx.destination)
+    }
     if (this.outputCtx.state === 'suspended') void this.outputCtx.resume()
     return this.outputCtx
   }
@@ -472,7 +496,7 @@ export class GeminiLiveClient {
     buffer.getChannelData(0).set(samples)
     const source = ctx.createBufferSource()
     source.buffer = buffer
-    source.connect(ctx.destination)
+    source.connect(this.voiceTap ?? ctx.destination)
     const at = Math.max(this.nextStart, ctx.currentTime + 0.02)
     source.start(at)
     this.nextStart = at + buffer.duration

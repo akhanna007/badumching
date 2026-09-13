@@ -12,13 +12,29 @@ function accentHex(accent: string): string {
 
 /**
  * The orb, sized to fit its box. The renderer (three.js) loads on first use; until then, and
- * wherever WebGL is missing, a plain gradient circle stands in.
+ * wherever WebGL is missing, a plain gradient circle stands in. Given a `voice` (an analyser on
+ * the microphone or the speaker) it moves to what is heard; otherwise it moves on its own.
  */
-export function Orb({ size, mode = 'idle', level = 0, halo = false, still = false }: { size: number; mode?: OrbMode; level?: number; halo?: boolean; still?: boolean }) {
+export function Orb({
+  size,
+  mode = 'idle',
+  voice = null,
+  halo = false,
+  still = false,
+}: {
+  size: number
+  mode?: OrbMode
+  voice?: AnalyserNode | null
+  halo?: boolean
+  still?: boolean
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const haloRef = useRef<HTMLDivElement>(null)
   const handle = useRef<OrbHandle | null>(null)
   const accent = useStore((s) => s.data.settings.accent)
+  // The renderer arrives a moment after mount; it starts from whatever these are by then.
+  const latest = useRef({ mode, voice })
+  latest.current = { mode, voice }
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -28,7 +44,8 @@ export function Orb({ size, mode = 'idle', level = 0, halo = false, still = fals
       if (gone) return
       handle.current = m.createOrb(canvas, {
         accent: accentHex(useStore.getState().data.settings.accent),
-        mode,
+        mode: latest.current.mode,
+        voice: latest.current.voice,
         halo: haloRef.current,
         detail: size >= 100 ? 24 : 10,
         still,
@@ -53,8 +70,8 @@ export function Orb({ size, mode = 'idle', level = 0, halo = false, still = fals
   }, [accent])
 
   useEffect(() => {
-    if (level > 0) handle.current?.setLevel(level)
-  }, [level])
+    handle.current?.setVoice(voice)
+  }, [voice])
 
   return (
     <div className="orb" style={{ width: size, height: size }} aria-hidden="true">
