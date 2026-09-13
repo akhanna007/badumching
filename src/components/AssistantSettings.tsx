@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useStore } from '../store'
 
-export function GeminiSettings({ onClose }: { onClose: () => void }) {
+/** Voice & chat setup: the model behind it is Gemini, so its key goes here and stays on this device. */
+export function AssistantSettings({ onClose }: { onClose: () => void }) {
   const geminiKey = useStore((s) => s.data.settings.geminiKey)
   const setGeminiKey = useStore((s) => s.setGeminiKey)
   const [keyInput, setKeyInput] = useState(geminiKey ?? '')
@@ -9,13 +10,11 @@ export function GeminiSettings({ onClose }: { onClose: () => void }) {
   return (
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal">
-        <h2>Gemini Assistant</h2>
-        <p className="modal-sub">
-          Enable a real-time, bidirectional voice, text, and cobrowsing companion.
-        </p>
+        <h2>Voice &amp; chat</h2>
+        <p className="modal-sub">Talk or type to your planner. It hears, speaks and acts through the same tools the page offers agents.</p>
 
         <div className="field">
-          <label>Gemini API Key</label>
+          <label>Gemini API key</label>
           <input
             className="text-field"
             type="password"
@@ -25,16 +24,11 @@ export function GeminiSettings({ onClose }: { onClose: () => void }) {
             onChange={(e) => setKeyInput(e.target.value)}
           />
           <p className="field-help">
-            Get your API key from the{' '}
-            <a
-              href="https://aistudio.google.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: 'var(--iris-text, #5b5bd6)', textDecoration: 'underline' }}
-            >
+            Get a key from{' '}
+            <a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
               Google AI Studio
             </a>
-            . This key is stored locally in your browser and is never uploaded to the cloud database.
+            . It is stored in this browser only and never uploaded to the cloud database.
           </p>
         </div>
 

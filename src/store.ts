@@ -543,9 +543,9 @@ interface Store {
   /** The ⌘K search palette (session-only). */
   palette: boolean
   setPalette(open: boolean): void
-  /** The Gemini Assistant side panel (session-only). */
-  geminiAssistantOpen: boolean
-  setGeminiAssistantOpen(open: boolean): void
+  /** The voice & chat side panel (session-only). */
+  assistantOpen: boolean
+  setAssistantOpen(open: boolean): void
   /** The Monday review sheet, floating over whatever is open (session-only). */
   reviewOpen: boolean
   setReviewOpen(open: boolean): void
@@ -637,8 +637,8 @@ export const useStore = create<Store>((set, get) => {
     palette: false,
     setPalette: (palette) => set({ palette }),
 
-    geminiAssistantOpen: false,
-    setGeminiAssistantOpen: (geminiAssistantOpen) => set({ geminiAssistantOpen }),
+    assistantOpen: false,
+    setAssistantOpen: (assistantOpen) => set({ assistantOpen }),
 
     reviewOpen: false,
     setReviewOpen: (reviewOpen) => set({ reviewOpen }),

@@ -12,7 +12,7 @@ import { Marquee } from './components/Marquee'
 import { WebMcpTools } from './components/WebMcpTools'
 import { Toast } from './components/Toast'
 import { GuideView } from './components/GuideView'
-import { GeminiAssistant } from './components/GeminiAssistant'
+import { Assistant } from './components/Assistant'
 import { importWeekMeetings } from './calendar'
 import { pendingReview } from './week'
 import { isReviewSnoozed } from './review'
@@ -56,6 +56,12 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') clearSelection()
+      // ⌘J opens (or closes) voice and chat.
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'j') {
+        e.preventDefault()
+        useStore.getState().setAssistantOpen(!useStore.getState().assistantOpen)
+        return
+      }
       // ⌘K opens search, unless text is selected in a block: then the format toolbar makes a link.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         if (document.querySelector('.fmt-bar')) return
@@ -149,7 +155,7 @@ export default function App() {
       <Toast />
       <CommandPalette />
       <WebMcpTools />
-      <GeminiAssistant />
+      <Assistant />
     </div>
   )
 }

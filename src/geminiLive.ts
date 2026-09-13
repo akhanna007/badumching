@@ -27,8 +27,8 @@ export interface ChatMessage {
   id: string
   role: 'user' | 'model' | 'tool' | 'system'
   text: string
-  /** Tool messages: the call that ran and whether it failed. */
-  tool?: { name: string; error: boolean }
+  /** Tool messages: the call that ran, whether it failed, and whether it changed the document (undo depth after it). */
+  tool?: { name: string; error: boolean; changed: boolean; history: number }
 }
 
 export interface LiveCallbacks {
@@ -400,11 +400,11 @@ export class GeminiLiveClient {
     const outcome = this.turn.complete()
     this.finishDrafts()
     if (outcome === 'retry' && this.lastAsk) {
-      this.system('Gemini lost its thread; asking again.')
+      this.system('Lost the thread; asking again.')
       this.stopPlayback()
       this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: this.lastAsk }] }], turnComplete: true } })
     } else if (outcome === 'give-up' || (outcome === 'retry' && !this.lastAsk)) {
-      this.system('Gemini lost its thread again. Try putting it another way.')
+      this.system('Lost the thread again. Try putting it another way.')
     }
   }
 
@@ -434,6 +434,7 @@ export class GeminiLiveClient {
     const responses = []
     for (const { id, name, args } of calls) {
       const spec = TOOL_SPECS.find((s) => s.name === name)
+      const before = useStore.getState().historyLength()
       let result: string
       let error = false
       if (!spec) {
@@ -447,7 +448,8 @@ export class GeminiLiveClient {
           error = true
         }
       }
-      this.cb.onMessage({ id: uid(), role: 'tool', text: result, tool: { name, error } })
+      const history = useStore.getState().historyLength()
+      this.cb.onMessage({ id: uid(), role: 'tool', text: result, tool: { name, error, changed: history > before, history } })
       responses.push({ id, name, response: error ? { error: result } : { result } })
     }
     this.send({ toolResponse: { functionResponses: responses } })

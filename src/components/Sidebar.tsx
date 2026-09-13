@@ -7,7 +7,7 @@ import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
 import { CalendarSettings } from './CalendarSettings'
 import { AccountSettings } from './AccountSettings'
-import { GeminiSettings } from './GeminiSettings'
+import { AssistantSettings } from './AssistantSettings'
 import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
 import { DEFAULT_DAY_HOURS } from '../capacity'
@@ -876,10 +876,10 @@ export function Sidebar() {
         </button>
         <button className="nav-item quiet cal-link" onClick={() => setGeminiOpen(true)}>
           <Icon name="sparkles" />
-          <span className="nav-text">Gemini Assistant</span>
+          <span className="nav-text">Voice &amp; chat</span>
           <span className="cal-provider">
             <span className={'cal-dot' + (settings.geminiKey ? ' on' : '')} />
-            {settings.geminiKey ? 'Active' : 'Off'}
+            {settings.geminiKey ? 'Gemini' : 'Off'}
           </span>
         </button>
           </div>
@@ -889,7 +889,7 @@ export function Sidebar() {
       </div>
       {calOpen && <CalendarSettings onClose={() => setCalOpen(false)} />}
       {syncOpen && <AccountSettings onClose={() => setSyncOpen(false)} />}
-      {geminiOpen && <GeminiSettings onClose={() => setGeminiOpen(false)} />}
+      {geminiOpen && <AssistantSettings onClose={() => setGeminiOpen(false)} />}
     </aside>
   )
 }
