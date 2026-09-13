@@ -53,6 +53,9 @@ export type View =
   /** The guide: how goals work, and what an agent can be asked for. Reached from Settings; closing returns to `from`. */
   | { name: 'guide'; from?: View }
 
+/** A request, from a tool, to open the Settings drawer or one of its connection panels; the sidebar clears it once opened. */
+export type PanelRequest = 'settings' | 'calendar' | 'sync' | 'voice'
+
 /** Address of a block anywhere in the app, for multi-block operations. */
 export interface BlockRef {
   id: string
@@ -405,12 +408,15 @@ export function sameLoc(a: Loc, b: Loc): boolean {
 interface Store {
   data: AppData
   view: View
+  panelRequest?: PanelRequest
   /** Block that should grab keyboard focus after the next render, and where in its text the caret goes (null → the end). */
   focusId: string | null
   focusAt: number | null
   /** Blocks selected via ⇧/⌘-click on their handles (session-only). */
   selected: BlockRef[]
   setView(view: View): void
+  /** Ask the sidebar to open Settings (or one of its connection panels); undefined clears the request. */
+  requestPanel(panel?: PanelRequest): void
   setFocus(id: string, at?: number | null): void
   clearFocus(): void
   /** `extra` seeds other fields on the new block, such as a time estimate. */
@@ -716,11 +722,13 @@ export const useStore = create<Store>((set, get) => {
     notify: (text, action) => set({ notice: { id: Date.now(), text, action } }),
     dismissNotice: () => set({ notice: null }),
     view: { name: 'week' },
+    panelRequest: undefined,
     focusId: null,
     focusAt: null,
     selected: [],
 
     setView: (view) => set({ view }),
+    requestPanel: (panelRequest) => set({ panelRequest }),
     setFocus: (id, at = null) => set({ focusId: id, focusAt: at }),
     clearFocus: () => set({ focusId: null, focusAt: null }),
 

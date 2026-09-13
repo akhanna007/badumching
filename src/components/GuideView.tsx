@@ -62,9 +62,9 @@ const GROUPS: Group[] = [
     prompts: ['How did last week go?', 'Finish the review.', 'Start next week early.'],
   },
   {
-    title: 'Appearance',
-    tools: ['set_appearance'],
-    prompts: ['Switch to dark mode.', 'Make the accent amber.'],
+    title: 'Settings',
+    tools: ['get_settings', 'set_appearance', 'set_preferences', 'open_settings'],
+    prompts: ['What are my settings?', 'Switch to dark mode.', 'Make the accent amber.', 'Hide meeting times.', 'Show goals as dots.', 'Open calendar sync.'],
   },
 ]
 

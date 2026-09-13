@@ -614,6 +614,8 @@ export function Sidebar() {
   const setDayHours = useStore((s) => s.setDayHours)
   const setDoneToTop = useStore((s) => s.setDoneToTop)
   const setHideMeetingTimes = useStore((s) => s.setHideMeetingTimes)
+  const panelRequest = useStore((s) => s.panelRequest)
+  const requestPanel = useStore((s) => s.requestPanel)
   const setPalette = useStore((s) => s.setPalette)
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
@@ -643,6 +645,18 @@ export function Sidebar() {
       setSettingsOpen(true)
     }
   }
+
+  // A tool asked for Settings or one of its panels: open it the way the gear would, then clear the request.
+  useEffect(() => {
+    if (!panelRequest) return
+    setMenuOpen(true)
+    setSettingsClosing(false)
+    setSettingsOpen(true)
+    if (panelRequest === 'calendar') setCalOpen(true)
+    if (panelRequest === 'sync') setSyncOpen(true)
+    if (panelRequest === 'voice') setGeminiOpen(true)
+    requestPanel(undefined)
+  }, [panelRequest, requestPanel])
 
   useEffect(() => {
     if (!settingsOpen) return

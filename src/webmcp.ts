@@ -1,5 +1,6 @@
 import type { Block, BlockType, DayKey, GanttTask, List, Routine, Theme, Week } from './types'
-import { DAY_KEYS } from './types'
+import { DAY_KEYS, GOAL_MARKERS, goalMarkerOf } from './types'
+import { useSync } from './sync'
 import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
 import { canStartNextWeek, carryCount, dayDate, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate } from './week'
@@ -1446,12 +1447,105 @@ const RAW_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'get_settings',
+    description:
+      'Every setting in Settings: theme, accent, look, meeting times, goal labels, weekday capacity, where checked-off to-dos go, the goals page, the cover, and which connections (calendar sync, cloud sync, voice & chat) are set up. Read-only; never returns keys.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    execute: () => {
+      const { data } = useStore.getState()
+      const s = data.settings
+      const accent = ACCENTS.find((a) => a.id === s.accent)
+      const goalsPage = data.lists.find((l) => l.id === s.goalsPageId)
+      const theme = s.theme === 'system' ? 'auto' : s.theme
+      const cover = s.coverHidden ? 'hidden' : s.cover ? 'a photo' : 'the placeholder art'
+      return [
+        `Theme: ${theme}`,
+        `Accent: ${accent ? accent.id : s.accent}`,
+        `Look: ${s.look ?? 'clean'}`,
+        `Meeting times: ${s.hideMeetingTimes ? 'hidden' : 'shown'}`,
+        `Goal labels: ${goalMarkerOf(s.goalMarker)}`,
+        `Capacity: ${s.dayHours ?? DEFAULT_DAY_HOURS} hours of work in a weekday`,
+        `Checked off: ${s.doneToTop ? 'rises to the top' : 'stays put'}`,
+        `Goals page: ${goalsPage ? goalsPage.name : 'none (goals are off)'}`,
+        `Cover: ${cover}`,
+        `Calendar sync: ${s.calendar ? s.calendar.provider : 'off'}`,
+        `Cloud sync: ${{ unconfigured: 'not set up', 'signed-out': 'signed out', syncing: 'on, syncing', synced: 'on', error: 'on, with an error' }[useSync.getState().status]}`,
+        `Voice & chat: ${s.geminiKey ? 'on' : 'off'}`,
+      ].join('\n')
+    },
+  },
+  {
+    name: 'set_preferences',
+    description:
+      'Change the planner\'s working preferences: how linked items show their goal (tag, plain, dot, or none), how many hours of work a weekday holds for the capacity readout, and whether a checked-off to-do rises to the top of its list or stays put. Set one or several at once. Appearance settings live in set_appearance.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal_labels: { type: 'string', enum: ['tag', 'plain', 'dot', 'none'], description: 'How an item shows the goal it is linked to.' },
+        weekday_hours: { type: 'number', description: 'Hours of work a weekday holds, 1 to 16; omit to leave as is, or pass 0 to go back to the default.' },
+        checked_off: { type: 'string', enum: ['stays put', 'rises to the top'], description: 'Where a to-do goes when it is checked off.' },
+      },
+    },
+    execute: ({ goal_labels, weekday_hours, checked_off }) => {
+      const store = useStore.getState()
+      const changes: string[] = []
+      const g = str(goal_labels).trim().toLowerCase()
+      if (g) {
+        const marker = GOAL_MARKERS.find((m) => m.id === g)
+        if (!marker) throw new ToolError('goal_labels must be tag, plain, dot, or none.')
+        store.setGoalMarker(marker.id)
+        changes.push(`goal labels ${marker.id}`)
+      }
+      if (weekday_hours !== undefined && weekday_hours !== null && weekday_hours !== '') {
+        const h = Number(weekday_hours)
+        if (!Number.isFinite(h) || h < 0 || h > 16) throw new ToolError('weekday_hours must be a number from 1 to 16, or 0 for the default.')
+        store.setDayHours(h > 0 ? h : undefined)
+        changes.push(h > 0 ? `${h} hours in a weekday` : `the default ${DEFAULT_DAY_HOURS} hours in a weekday`)
+      }
+      const c = str(checked_off).trim().toLowerCase()
+      if (c) {
+        const rise = /^(rise|rises|top|rises to the top)$/.test(c)
+        if (!rise && !/^(stay|stays|stays put|put)$/.test(c)) throw new ToolError('checked_off must be "stays put" or "rises to the top".')
+        store.setDoneToTop(rise)
+        changes.push(`checked-off to-dos ${rise ? 'rise to the top' : 'stay put'}`)
+      }
+      if (!changes.length) throw new ToolError('Say what to change: goal_labels, weekday_hours, or checked_off.')
+      return `Preferences updated: ${changes.join(', ')}.`
+    },
+  },
+  {
+    name: 'open_settings',
+    description:
+      'Open Settings for the user, or one of its connection panels: calendar sync (Google or Outlook sign-in), cloud sync (sign in by email), or voice & chat (the assistant\'s key). Signing in and keys are done by the user in the panel; this only opens it. "help" opens the guide.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        panel: { type: 'string', enum: ['settings', 'calendar', 'sync', 'voice', 'help'], description: 'Which panel; omit for the Settings drawer itself.' },
+      },
+    },
+    execute: ({ panel }) => {
+      const store = useStore.getState()
+      const p = str(panel).trim().toLowerCase() || 'settings'
+      if (p === 'help' || p === 'guide') {
+        const from = store.view.name === 'guide' ? store.view.from : store.view
+        store.setReviewOpen(false)
+        store.setView({ name: 'guide', from })
+        return 'Showing the guide: how this works.'
+      }
+      if (p !== 'settings' && p !== 'calendar' && p !== 'sync' && p !== 'voice') throw new ToolError('panel must be settings, calendar, sync, voice, or help.')
+      store.requestPanel(p)
+      const names = { settings: 'Settings', calendar: 'Calendar sync', sync: 'Sync', voice: 'Voice & chat' } as const
+      return `Opened ${names[p]}.${p === 'settings' ? '' : ' The user finishes signing in there.'}`
+    },
+  },
+  {
     name: 'open_view',
     description: 'Bring this week or a page (Icebox, Board, Gratitude Journal, Gantt, …) onto the screen so the user can see it.',
     inputSchema: {
       type: 'object',
       properties: {
-        view: { type: 'string', description: '"this week", "review" (the weekly review of last week), or a page name.' },
+        view: { type: 'string', description: '"this week", "review" (the weekly review of last week), "guide" (how this works), or a page name.' },
       },
       required: ['view'],
     },
@@ -1462,6 +1556,12 @@ const RAW_SPECS: ToolSpec[] = [
         store.setReviewOpen(false)
         store.setView({ name: 'week' })
         return 'Showing this week.'
+      }
+      if (/^(the )?(guide|help|how (this|it) works)$/i.test(v)) {
+        const from = store.view.name === 'guide' ? store.view.from : store.view
+        store.setReviewOpen(false)
+        store.setView({ name: 'guide', from })
+        return 'Showing the guide: how this works.'
       }
       if (/^(the |weekly )?review$|^last week/i.test(v)) {
         if (!store.data.archive.length) throw new ToolError('There is no past week to review yet.')
