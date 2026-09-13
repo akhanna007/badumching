@@ -4402,17 +4402,14 @@ kbd.key {
   flex-shrink: 0;
 }
 
-/* Meeting times, written in bold by the import, read as quiet tabular figures. */
-.block.event > .block-row > .block-text > b:first-child {
-  font-weight: 400;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
+/* Meeting times, written in bold by the import, keep their bold; only the digits line up.
+   The text may sit directly in the row or inside .block-body (rows with a goal tag), so the chain stays loose there. */
+.block.event > .block-row .block-text > b:first-child { font-variant-numeric: tabular-nums; }
 
 /* Settings › Meeting times › Hidden: the time stays in the item but out of sight; the row keeps its title only.
    pre-line collapses the space that follows the hidden time, where pre-wrap would leave a gap. */
-:root[data-meeting-times='hidden'] .block.event > .block-row > .block-text > b:first-child { display: none; }
-:root[data-meeting-times='hidden'] .block.event > .block-row > .block-text { white-space: pre-line; }
+:root[data-meeting-times='hidden'] .block.event > .block-row .block-text > b:first-child { display: none; }
+:root[data-meeting-times='hidden'] .block.event > .block-row .block-text { white-space: pre-line; }
 
 /* The cover's actions fold into one glass ⋯; its menu opens below, over the header. */
 .cover-more {
