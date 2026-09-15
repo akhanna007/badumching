@@ -119,6 +119,19 @@ export function DocToolbar({ list }: { list: List }) {
     if (menu === 'link') linkInput.current?.select()
   }, [menu])
 
+  // ⌘K / Ctrl+K on a selection in the page opens the link field, as it does on the week's floating bar.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'k') return
+      const at = editableRange()
+      if (!at || at.range.collapsed || !at.host.closest('.doc-body')) return
+      e.preventDefault()
+      openLink()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  })
+
   /** mousedown + preventDefault keeps the caret and selection where they are. */
   const keep = (e: React.MouseEvent) => e.preventDefault()
   const toggle = (m: Menu) => setMenu((cur) => (cur === m ? null : m))

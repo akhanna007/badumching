@@ -375,9 +375,17 @@ export function Assistant() {
               </button>
             </div>
           ) : (
-            <button className="primary-btn assistant-connect" onClick={() => setSettingsOpen(true)}>
-              Connect a voice model
-            </button>
+            <>
+              <button className="primary-btn assistant-connect" onClick={() => setSettingsOpen(true)}>
+                Connect a voice model
+              </button>
+              <p className="assistant-connect-hint">
+                Needs a Gemini API key.{' '}
+                <a className="assistant-try-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
+                  Get one at Google AI Studio
+                </a>
+              </p>
+            </>
           )}
         </footer>
       </aside>

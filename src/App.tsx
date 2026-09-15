@@ -64,9 +64,12 @@ export default function App() {
         useStore.getState().setAssistantOpen(!useStore.getState().assistantOpen)
         return
       }
-      // ⌘K opens search, unless text is selected in a block: then the format toolbar makes a link.
+      // ⌘K opens search, unless text is selected in an editor: then the format toolbar (or a page's
+      // toolbar) makes a link, and the palette must not swallow the URL as a search.
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         if (document.querySelector('.fmt-bar')) return
+        const sel = window.getSelection()
+        if (sel && !sel.isCollapsed && isTypingTarget(document.activeElement)) return
         e.preventDefault()
         useStore.getState().setPalette(!useStore.getState().palette)
         return

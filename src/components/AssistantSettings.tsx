@@ -25,7 +25,7 @@ export function AssistantSettings({ onClose }: { onClose: () => void }) {
           />
           <p className="field-help">
             Get a key from{' '}
-            <a href="https://aistudio.google.com/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent)', textDecoration: 'underline' }}>
               Google AI Studio
             </a>
             . It is stored in this browser only and never uploaded to the cloud database.
