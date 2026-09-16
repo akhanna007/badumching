@@ -4406,10 +4406,9 @@ kbd.key {
    The text may sit directly in the row or inside .block-body (rows with a goal tag), so the chain stays loose there. */
 .block.event > .block-row .block-text > b:first-child { font-variant-numeric: tabular-nums; }
 
-/* Settings › Meeting times › Hidden: the time stays in the item but out of sight; the row keeps its title only.
-   pre-line collapses the space that follows the hidden time, where pre-wrap would leave a gap. */
-:root[data-meeting-times='hidden'] .block.event > .block-row .block-text > b:first-child { display: none; }
-:root[data-meeting-times='hidden'] .block.event > .block-row .block-text { white-space: pre-line; }
+/* Settings › Meeting times › Hidden is handled by the editor (BlockItem shows the title without the time and
+   puts it back on save): hiding the time with CSS left an invisible element inside the editable text, which
+   made Chrome mangle links applied beside it. */
 
 /* The cover's actions fold into one glass ⋯; its menu opens below, over the header. */
 .cover-more {

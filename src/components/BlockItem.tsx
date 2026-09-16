@@ -245,6 +245,9 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
  * The line under a page's last block, where a document keeps going: whatever is typed or pasted
  * into it becomes real blocks, and the caret carries on in them.
  */
+/** The time a calendar import writes ahead of a meeting's title, with the space after it. */
+const TIME_PREFIX = /^<b>[^<]*<\/b>\s*/
+
 export function AddLine({ loc, parentId, placeholder = '' }: { loc: Loc; parentId?: string; placeholder?: string }) {
   const insertBlocks = useStore((s) => s.insertBlocks)
   const ref = useRef<HTMLDivElement>(null)
@@ -376,6 +379,13 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const doc = useContext(DocContext)
   const goalMarker = useStore((s) => goalMarkerOf(s.data.settings.goalMarker))
   const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
+  const hideTimes = useStore((s) => !!s.data.settings.hideMeetingTimes)
+  // An imported meeting keeps its time in the text as a leading <b>. With times hidden the editor shows the
+  // title alone, because a hidden element inside contentEditable throws the browser's editing commands off
+  // (a link applied beside one came out empty), and the time goes back on ahead of whatever is saved.
+  const hiddenTime = hideTimes && block.eventId ? (TIME_PREFIX.exec(block.text)?.[0] ?? '') : ''
+  const shownText = hiddenTime ? block.text.slice(hiddenTime.length) : block.text
+  const withTime = (html: string) => hiddenTime + html
   const allGoals = useStore((s) => goalsOf(s.data))
   const goalReadout = useStore((s) => (block.type === 'goal' ? readout(goalStats(s.data.week, s.data.archive, block.id)) : ''))
 
@@ -407,15 +417,15 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   // Re-rendering from props while focused would reset the caret on every keystroke.
   useEffect(() => {
     const el = editorRef.current
-    if (el && document.activeElement !== el && el.innerHTML !== block.text) el.innerHTML = block.text
-  }, [block.text])
+    if (el && document.activeElement !== el && el.innerHTML !== shownText) el.innerHTML = shownText
+  }, [shownText])
 
   useEffect(() => {
     if (focusId === block.id && editorRef.current) {
       const el = editorRef.current
       // A caret request follows a change made on the block's behalf (a merge, a paste), so the text
       // is brought up to date first even while the block is the one being typed in.
-      if (el.innerHTML !== block.text) el.innerHTML = block.text
+      if (el.innerHTML !== shownText) el.innerHTML = shownText
       placeCaret(el, focusAt ?? 'end')
       clearFocus()
       // A "/" typed on the page's trailing line arrives here as this block's text: open the menu for it.
@@ -448,7 +458,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       const bare = before.replace(/#[^\s#<&]*$/, '')
       const head = isBlankHtml(after) || /^(?:\s|&nbsp;|<)/.test(after) ? bare.replace(/(?:&nbsp;|\s)+$/, '') : bare
       el.innerHTML = head + after
-      patch.text = el.innerHTML
+      patch.text = withTime(el.innerHTML)
       caret = textLength(head)
     }
     updateBlock(loc, block.id, patch, parentId)
@@ -530,7 +540,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     } else if (goalQuery !== null) {
       setGoalQuery(null)
     }
-    updateBlock(loc, block.id, { text: el.innerHTML }, parentId)
+    updateBlock(loc, block.id, { text: withTime(el.innerHTML) }, parentId)
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -677,7 +687,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       // Mid-line: the text after the caret goes down to a new line of the same kind (a caption's to text).
       const tail = newBlock(block.type === 'image' ? 'text' : block.type, after)
       el.innerHTML = before
-      spliceAfter(loc, block.id, { text: before }, [tail], parentId, { id: tail.id, at: 0 })
+      spliceAfter(loc, block.id, { text: withTime(before) }, [tail], parentId, { id: tail.id, at: 0 })
       return
     }
 
@@ -800,7 +810,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       }
     }
     const head = (isBlankHtml(before) ? '' : before) + first.text
-    const patch: Partial<Block> = { text: head }
+    const patch: Partial<Block> = { text: withTime(head) }
     if (empty && first.type !== block.type) {
       patch.type = first.type
       patch.done = first.type === 'todo' ? !!first.done : undefined
