@@ -76,6 +76,13 @@ export function prevWorkingDay(d: Date): Date {
   return out
 }
 
+/** The day itself when it is a working day, otherwise the Monday after. */
+export function nextWorkingDay(d: Date): Date {
+  const out = new Date(d)
+  while (!isWorkingDay(out)) out.setDate(out.getDate() + 1)
+  return out
+}
+
 /** `n` working days away from a working day (`n` < 0 goes back), skipping weekends. */
 export function shiftWorkingDays(d: Date, n: number): Date {
   const out = new Date(d)

@@ -1,6 +1,7 @@
 import type { Block, BoardTag, List } from './types'
 import type { Loc } from './store'
 import { dayDate, toISODate, weekStart } from './week'
+import { isWorkingDay, nextWorkingDay, prevWorkingDay } from './workback'
 
 /**
  * Social pages: ideas and drafts in two lanes up top, and the weeks ahead below. A post's stage
@@ -141,6 +142,122 @@ export function nextDayWithRoom(list: List, block: Block, from: string, today: s
     if (targets.every((t) => (counts?.get(t.id) ?? 0) < (t.target ?? 0))) return date
   }
   return from
+}
+
+/* ————— campaigns: the posts around an event ————— */
+
+export type BeatKey = 'announce' | 'teaser' | 'day-of' | 'recap' | 'newsletter'
+
+export interface Beat {
+  key: BeatKey
+  label: string
+  /** Calendar days from the event. A weekend slides to the working day on the event's side of it. */
+  offset: number
+  /** Goes to the newsletter-like platforms rather than the social ones. */
+  newsletter?: boolean
+  text: (event: string) => string
+  /** What the post is for, kept under it as a note. */
+  note: string
+}
+
+/** The shape of a campaign around a talk or a launch, earliest beat first. */
+export const BEATS: readonly Beat[] = [
+  {
+    key: 'announce',
+    label: 'Announce',
+    offset: -14,
+    text: (e) => `Announcing: ${e}`,
+    note: 'Two weeks out. What it is, when and where, why to come, how to sign up.',
+  },
+  {
+    key: 'teaser',
+    label: 'Teaser',
+    offset: -7,
+    text: (e) => `One week out: ${e}`,
+    note: 'One week out. One concrete thing people will learn, or the question it answers.',
+  },
+  {
+    key: 'day-of',
+    label: 'Day of',
+    offset: 0,
+    text: (e) => `Today: ${e}`,
+    note: 'Today. Where to watch, when it starts, and a thread to follow along.',
+  },
+  {
+    key: 'recap',
+    label: 'Recap',
+    offset: 2,
+    text: (e) => `How ${e} went`,
+    note: 'Two days after. Slides or the recording, the three points that landed, thanks.',
+  },
+  {
+    key: 'newsletter',
+    label: 'Write-up',
+    offset: 7,
+    newsletter: true,
+    text: (e) => `${e.charAt(0).toUpperCase()}${e.slice(1)}: the write-up`,
+    note: 'A week after. The long version: the argument, what you would change, links.',
+  },
+]
+
+export const BEAT_KEYS: readonly BeatKey[] = BEATS.map((b) => b.key)
+
+/** Platforms that carry long-form mail rather than posts. */
+export const NEWSLETTER_LIKE = /substack|newsletter|letter|mail|beehiiv|buttondown|ghost/i
+
+export interface CampaignPost {
+  key: BeatKey
+  label: string
+  date: string
+  text: string
+  note: string
+  /** Platform names, as given. */
+  platforms: string[]
+}
+
+export interface CampaignPlan {
+  posts: CampaignPost[]
+  /** Beats left out, each with why. */
+  skipped: string[]
+}
+
+/**
+ * Where each beat of a campaign lands. Posts before the event slide off a weekend to the Friday
+ * before, posts after it to the Monday after; the event's own post stays on its day. A beat whose
+ * day has passed is dropped, except that anything meant to run ahead of an event still to come
+ * goes out today. Two beats on one day keep the earlier one.
+ */
+export function planCampaign(o: { event: string; date: string; today: string; platforms: string[]; beats?: BeatKey[] }): CampaignPlan {
+  const wanted = o.beats?.length ? BEATS.filter((b) => o.beats?.includes(b.key)) : BEATS
+  const letters = o.platforms.filter((n) => NEWSLETTER_LIKE.test(n))
+  const social = o.platforms.filter((n) => !NEWSLETTER_LIKE.test(n))
+  const posts: CampaignPost[] = []
+  const skipped: string[] = []
+  const taken = new Set<string>()
+  for (const b of wanted) {
+    const platforms = b.newsletter ? letters : social.length ? social : o.platforms
+    if (!platforms.length) {
+      skipped.push(`${b.label}: no newsletter platform among ${o.platforms.join(', ')}`)
+      continue
+    }
+    let d = dayDate(o.date, b.offset)
+    if (b.offset !== 0 && !isWorkingDay(d)) d = b.offset < 0 ? prevWorkingDay(d) : nextWorkingDay(d)
+    let date = toISODate(d)
+    if (date < o.today) {
+      if (b.offset < 0 && o.date >= o.today) date = o.today
+      else {
+        skipped.push(`${b.label}: its day (${date}) has passed`)
+        continue
+      }
+    }
+    if (taken.has(date)) {
+      skipped.push(`${b.label}: would land on the same day as an earlier beat`)
+      continue
+    }
+    taken.add(date)
+    posts.push({ key: b.key, label: b.label, date, text: b.text(o.event), note: b.note, platforms })
+  }
+  return { posts, skipped }
 }
 
 /** How the page header sums itself up: ideas and drafts wherever they sit, and posts meant to go out. */

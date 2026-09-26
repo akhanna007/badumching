@@ -7,6 +7,7 @@ import {
   nextDayWithRoom,
   nextStage,
   pageCounts,
+  planCampaign,
   stageOf,
   stateOf,
   unconfirmed,
@@ -114,5 +115,50 @@ describe('the past and the targets', () => {
 
   it('sums the page up as ideas and drafts anywhere, plus posts meant to go out', () => {
     expect(pageCounts(page())).toEqual({ ideas: 3, drafts: 2, posts: 3 })
+  })
+})
+
+describe('a campaign around an event', () => {
+  const ALL = ['X', 'LinkedIn', 'Substack']
+  const dates = (plan: ReturnType<typeof planCampaign>) => plan.posts.map((p) => `${p.key} ${p.date}`)
+
+  it('lays five beats around a weekday event, the write-up on the newsletter platform', () => {
+    const plan = planCampaign({ event: 'the talk', date: '2026-10-12', today: TODAY, platforms: ALL })
+    expect(dates(plan)).toEqual(['announce 2026-09-28', 'teaser 2026-10-05', 'day-of 2026-10-12', 'recap 2026-10-14', 'newsletter 2026-10-19'])
+    expect(plan.posts[0].platforms).toEqual(['X', 'LinkedIn'])
+    expect(plan.posts[4].platforms).toEqual(['Substack'])
+    expect(plan.posts[0].text).toBe('Announcing: the talk')
+    expect(plan.skipped).toEqual([])
+  })
+
+  it('slides weekend beats to the working day on the event’s side, and keeps the event’s own day', () => {
+    // A Saturday talk: the announcement two weeks out is a Saturday too, and Friday the 25th has passed → today.
+    const plan = planCampaign({ event: 'the talk', date: '2026-10-10', today: TODAY, platforms: ALL })
+    expect(dates(plan)).toEqual(['announce 2026-09-26', 'teaser 2026-10-02', 'day-of 2026-10-10', 'recap 2026-10-12', 'newsletter 2026-10-19'])
+  })
+
+  it('collapses beats that no longer fit before a near event', () => {
+    const plan = planCampaign({ event: 'the talk', date: '2026-09-29', today: TODAY, platforms: ALL })
+    expect(dates(plan)).toEqual(['announce 2026-09-26', 'day-of 2026-09-29', 'recap 2026-10-01', 'newsletter 2026-10-06'])
+    expect(plan.skipped).toEqual(['Teaser: would land on the same day as an earlier beat'])
+  })
+
+  it('keeps only what is still ahead once the event has passed', () => {
+    const plan = planCampaign({ event: 'the talk', date: '2026-09-20', today: TODAY, platforms: ALL })
+    expect(dates(plan)).toEqual(['newsletter 2026-09-28'])
+    expect(plan.skipped).toHaveLength(4)
+  })
+
+  it('drops the write-up without a newsletter platform, and posts everywhere with only one', () => {
+    const social = planCampaign({ event: 'the talk', date: '2026-10-12', today: TODAY, platforms: ['X'] })
+    expect(social.posts.map((p) => p.key)).toEqual(['announce', 'teaser', 'day-of', 'recap'])
+    expect(social.skipped).toEqual(['Write-up: no newsletter platform among X'])
+    const letter = planCampaign({ event: 'the talk', date: '2026-10-12', today: TODAY, platforms: ['Substack'] })
+    expect(letter.posts.every((p) => p.platforms[0] === 'Substack')).toBe(true)
+  })
+
+  it('takes a subset of beats', () => {
+    const plan = planCampaign({ event: 'the talk', date: '2026-10-12', today: TODAY, platforms: ALL, beats: ['day-of', 'recap'] })
+    expect(dates(plan)).toEqual(['day-of 2026-10-12', 'recap 2026-10-14'])
   })
 })

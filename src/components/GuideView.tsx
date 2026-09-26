@@ -205,6 +205,17 @@ const SPECIAL: Special[] = [
       'Plan the hiring board back from the end of the quarter and call it “Hiring plan”.',
     ],
   },
+  {
+    title: 'Plan a campaign',
+    blurb:
+      'Lays the posts around a talk or a launch onto the social calendar: an announcement two weeks out, a teaser a week out, a post on the day, a recap two days after, and a write-up a week after on the newsletter. Each lands as a draft with a note on its role, on working days, and the plan is read back before anything is added.',
+    tools: ['plan_campaign', 'edit_item', 'edit_post'],
+    prompts: [
+      'Plan posts around the WebMCP talk on October 12.',
+      'Campaign for the launch on the 3rd, X and LinkedIn only, skip the teaser.',
+      'Write the announcement for the talk, then mark it scheduled.',
+    ],
+  },
 ]
 
 const SPEC = new Map(TOOL_SPECS.map((t) => [t.name, t]))

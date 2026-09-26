@@ -5,12 +5,15 @@ import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
 import { canStartNextWeek, carryCount, dayDate, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate, weekStart } from './week'
 import {
+  BEAT_KEYS,
   PLATFORMS_FIELD,
   STAGES,
   STATUS_FIELD,
+  committed,
   laneBlocks,
   nextDayWithRoom,
   pageCounts,
+  planCampaign,
   platformIds,
   scheduled,
   stageOf,
@@ -18,6 +21,7 @@ import {
   unconfirmed,
   weekTally,
   withStage,
+  type BeatKey,
   type Placed,
   type Stage,
 } from './social'
@@ -510,6 +514,14 @@ function postDate(value: string, list: List, post: Block): string {
 }
 
 const fmtPostDay = (iso: string) => parseISODate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+
+/** "day of", "write-up", "announcement" and the like → the beat they mean. */
+function beatKey(raw: string): BeatKey {
+  const q = raw.trim().toLowerCase().replace(/[\s_]+/g, '-')
+  const key = /^announc/.test(q) ? 'announce' : /^teas/.test(q) ? 'teaser' : /^day(-of)?$/.test(q) ? 'day-of' : /^recap/.test(q) ? 'recap' : /^(newsletter|write-?up|long-?form)$/.test(q) ? 'newsletter' : q
+  if (!(BEAT_KEYS as readonly string[]).includes(key)) throw new ToolError(`"${raw.trim()}" is not a beat. Choose from ${BEAT_KEYS.join(', ')}.`)
+  return key as BeatKey
+}
 
 /** One post by text or id, wherever it sits on the page: a lane or a day. */
 function findPost(list: List, query: string): Placed {
@@ -2097,6 +2109,68 @@ const RAW_SPECS: ToolSpec[] = [
       useStore.getState().setTagTarget(list.id, id, n || undefined)
       const shown = currentList(list.id).tags?.find((t) => t.id === id)?.name ?? name
       return n ? `${shown} now aims for ${n} ${n === 1 ? 'post' : 'posts'} a week on ${list.name}.` : `${shown} has no weekly target on ${list.name} now.`
+    },
+  },
+  {
+    name: 'plan_campaign',
+    description:
+      'Plan the posts around an event on a social media page, such as a talk or a launch: an announcement two weeks before, a teaser a week before, a post on the day, a recap two days after, and a write-up a week after on a newsletter platform. Each lands as a draft on a working day with a note on its role. Without confirmed it only describes the plan: read it back, ask, then call again with confirmed: true.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        event: { type: 'string', description: 'What it is for, as the user says it, e.g. "the WebMCP talk at JSConf".' },
+        date: { type: 'string', description: 'The event day: YYYY-MM-DD, today, tomorrow, or a weekday name.' },
+        page: { type: 'string', description: 'The social media page. Optional when there is only one.' },
+        platforms: { type: 'string', description: 'Comma-separated platform names. Defaults to every platform on the page; newsletter-like ones get the write-up.' },
+        beats: { type: 'string', description: 'Comma-separated subset of announce, teaser, day-of, recap, newsletter. Defaults to all five.' },
+        details: { type: 'string', description: 'A line kept under every post, such as the link or the venue. Optional.' },
+        confirmed: { type: 'boolean', description: 'true to add the drafts. Leave it out to get the plan read back first.' },
+      },
+      required: ['event', 'date'],
+    },
+    annotations: { consequentialHint: true },
+    execute: ({ event, date, page, platforms, beats, details, confirmed }) => {
+      const list = socialPage(str(page))
+      const what = str(event).trim()
+      if (!what) throw new ToolError('Say what the campaign is for, such as "the WebMCP talk at JSConf".')
+      const when = str(date).trim()
+      if (!when) throw new ToolError('Say the event day: YYYY-MM-DD, today, tomorrow, or a weekday name.')
+      if (/\b(room|open|none)\b/i.test(when)) throw new ToolError('The event needs a real day: YYYY-MM-DD, today, tomorrow, or a weekday name.')
+      const today = toISODate(new Date())
+      const eventDay = postDate(when, list, newBlock('bullet'))
+      const names = str(platforms).trim()
+        ? str(platforms).split(',').map((n) => n.trim()).filter(Boolean)
+        : (currentList(list.id).tags ?? []).map((t) => t.name)
+      if (!names.length) throw new ToolError(`${list.name} has no platforms yet. Name them, e.g. platforms: "X, LinkedIn, Substack".`)
+      const keys = str(beats).trim() ? str(beats).split(',').filter((b) => b.trim()).map(beatKey) : undefined
+      const plan = planCampaign({ event: what, date: eventDay, today, platforms: names, beats: keys })
+      if (!plan.posts.length) throw new ToolError(`Nothing left to plan: ${plan.skipped.join('; ')}. For something that has passed, add a recap with add_post.`)
+      const busy = plan.posts.filter((p) => (list.schedule?.[p.date] ?? []).some((b) => committed(stateOf(b, p.date, today))))
+
+      if (confirmed !== true) {
+        const lines = [`Campaign for "${what}" on ${fmtPostDay(eventDay)}: ${plan.posts.length} drafts on ${list.name}.`]
+        plan.posts.forEach((p, i) => lines.push(`${i + 1}. ${p.label} · ${fmtPostDay(p.date)} · ${p.platforms.join(', ')}: "${p.text}"`))
+        if (plan.skipped.length) lines.push(`Left out: ${plan.skipped.join('; ')}.`)
+        if (busy.length) lines.push(`Already posting those days: ${busy.map((p) => fmtPostDay(p.date)).join(', ')}; the drafts would sit beside what is there.`)
+        lines.push('Nothing is added yet. Read this back, adjust the date, platforms or beats if needed, then call again with confirmed: true.')
+        return lines.join('\n')
+      }
+
+      const ids = resolvePlatforms(list, names.join(','))
+      const idOf = new Map(names.map((n, i) => [n.toLowerCase(), ids[i]]))
+      const extra = str(details).trim()
+      const added: string[] = []
+      for (const p of plan.posts) {
+        const notes = [newBlock('text', esc(`${p.label}, for ${what}: ${p.note}`)), ...(extra ? [newBlock('text', esc(extra))] : [])]
+        const block: Block = {
+          ...newBlock('bullet', esc(p.text)),
+          fields: { [PLATFORMS_FIELD]: p.platforms.map((n) => idOf.get(n.toLowerCase())).filter(Boolean).join(','), [STATUS_FIELD]: 'draft' },
+          children: notes,
+        }
+        useStore.getState().insertBlocks({ kind: 'schedule', listId: list.id, date: p.date }, undefined, [block], undefined, false)
+        added.push(`${p.label} ${fmtPostDay(p.date)} (id ${shortId(block.id)})`)
+      }
+      return `Added ${added.length} drafts for "${what}" on ${list.name}: ${added.join('; ')}. Each carries a note on its role; write the words with edit_item, and edit_post marks one scheduled or moves it.`
     },
   },
   {
