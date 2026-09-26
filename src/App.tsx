@@ -4,6 +4,7 @@ import { Sidebar } from './components/Sidebar'
 import { WeekView } from './components/WeekView'
 import { ListView } from './components/ListView'
 import { ArchiveView } from './components/ArchiveView'
+import { WeekCelebration } from './components/WeekCelebration'
 import { ReviewView } from './components/ReviewView'
 import { CommandPalette } from './components/CommandPalette'
 import { FormatToolbar } from './components/FormatToolbar'
@@ -190,6 +191,7 @@ export default function App() {
       <Marquee />
       <ReviewView />
       <Toast />
+      <WeekCelebration />
       <CommandPalette />
       <WebMcpTools />
       <Assistant />

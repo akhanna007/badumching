@@ -13,6 +13,7 @@ import {
   type FormatState,
 } from '../format'
 import { normalizeUrl } from '../text'
+import { isGoalsList } from '../goals'
 import { imageBlocks } from './BlockItem'
 import { emptyRows } from './TableBlock'
 
@@ -57,8 +58,8 @@ export function DocToolbar({ list }: { list: List }) {
   const block = useStore((s) => (ref ? findBlock(s.data, ref) : undefined))
   const selected = useStore((s) => s.selected)
   const convertBlock = useStore((s) => s.convertBlock)
-  const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
-  const styles = list.id === goalsPageId ? [...STYLES, GOAL_STYLE] : STYLES
+  const onGoalsPage = useStore((s) => isGoalsList(s.data, list.id))
+  const styles = onGoalsPage ? [...STYLES, GOAL_STYLE] : STYLES
   const convertMany = useStore((s) => s.convertMany)
   const updateBlock = useStore((s) => s.updateBlock)
   const spliceAfter = useStore((s) => s.spliceAfter)

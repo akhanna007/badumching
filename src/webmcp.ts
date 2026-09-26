@@ -8,7 +8,7 @@ import { importWeekMeetings } from './calendar'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
-import { describeBalance, goalBalance, goalById, goals as goalsOf, goalStats, readout, weekAlignment, weekLinks, type Goal } from './goals'
+import { describeBalance, goalBalance, goalById, goals as goalsOf, goalsPages, goalStats, readout, weekAlignment, weekLinks, type Goal } from './goals'
 
 /**
  * WebMCP tools: the planner's actions exposed to browser agents through document.modelContext.
@@ -428,8 +428,8 @@ function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   const minutes = est ? parseMinutes(est) : undefined
   if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
   const g = str(a.goal).trim() ? resolveGoal(str(a.goal)) : undefined
-  // On the goals page itself, an item for a goal goes under that goal; it reaches the week only when moved there.
-  const underGoal = !!g && place.loc.kind === 'list' && place.loc.listId === useStore.getState().data.settings.goalsPageId
+  // On the goal's own page, an item for it goes under that goal; it reaches the week only when moved there.
+  const underGoal = !!g && place.loc.kind === 'list' && place.loc.listId === g.pageId
   const block: Block = { ...newBlock(kind, esc(t)), ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
   return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.name, underGoal }
 }
@@ -738,22 +738,24 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'get_goals',
     description:
-      'Read the goals: each goal on the goals page, how much of this week is on it (hours, open and done items), the items on the week with their day and id, the goal\'s own items still waiting on the goals page, and how much of the week is on any goal at all. Nothing moves onto the week on its own; use move_item or add_item for that. Goals are optional; a week with none on them is fine.',
+      'Read the goals: each goal from every page marked "Use for goals" (with its page when there is more than one), how much of this week is on it (hours, open and done items), the items on the week with their day and id, the goal\'s own items still waiting on the goals page, and how much of the week is on any goal at all. Nothing moves onto the week on its own; use move_item or add_item for that. Goals are optional; a week with none on them is fine.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     execute: () => {
       const { data } = useStore.getState()
       const all = goalsOf(data)
       if (!all.length) {
-        return data.settings.goalsPageId
+        return goalsPages(data).length
           ? 'The goals page has no Goal blocks yet. Add one with add_item (type goal) or by typing / then Goal on the page.'
           : 'No goals page yet. Open a page and press "Use for goals" in its header; its Goal blocks become the goals.'
       }
+      const pages = goalsPages(data)
+      const pageName = (g: Goal) => (pages.length > 1 ? ` · on ${pages.find((p) => p.id === g.pageId)?.name ?? 'a page'}` : '')
       const lines = all.map((g) => {
         const links = weekLinks(data.week, g.id)
         const items = links.map((l) => `    ${DAY_LABEL[l.day]}: ${describe(l.block).replace(/ \[goal:[^\]]*\]$/, '')} (id ${shortId(l.block.id)})`)
         const waiting = (g.block.children ?? []).map((b) => `    waiting: ${describe(b).replace(/ \[goal:[^\]]*\]$/, '')} (id ${shortId(b.id)})`)
-        return `◎ ${g.name} (id ${shortId(g.id)})\n  ${readout(goalStats(data.week, data.archive, g.id))}${items.length ? '\n' + items.join('\n') : ''}${waiting.length ? '\n' + waiting.join('\n') : ''}`
+        return `◎ ${g.name} (id ${shortId(g.id)})${pageName(g)}\n  ${readout(goalStats(data.week, data.archive, g.id))}${items.length ? '\n' + items.join('\n') : ''}${waiting.length ? '\n' + waiting.join('\n') : ''}`
       })
       const a = weekAlignment(data.week)
       return `${lines.join('\n')}\n\nThis week: ${a.linked} of ${a.total} to-dos are on a goal.`
@@ -799,7 +801,7 @@ const RAW_SPECS: ToolSpec[] = [
       const { data } = useStore.getState()
       const goalList = goalsOf(data)
       if (!goalList.length) {
-        return data.settings.goalsPageId
+        return goalsPages(data).length
           ? 'The goals page has no Goal blocks yet, so there is nothing to balance.'
           : 'No goals page yet. Open a page and press "Use for goals" in its header; its Goal blocks become the goals.'
       }
@@ -903,9 +905,6 @@ const RAW_SPECS: ToolSpec[] = [
         throw new ToolError('Not added. Show the user the exact items first (text, day, estimate), ask, and call again with confirmed: true once they agree.')
       }
       const g = resolveGoal(str(goal))
-      const { data } = useStore.getState()
-      const pageId = data.settings.goalsPageId
-      if (!pageId) throw new ToolError('There is no goals page any more; press "Use for goals" on a page first.')
       const list = Array.isArray(items) ? (items as Args[]) : []
       if (!list.length) throw new ToolError('Give at least one item: { text, where?, estimate? }.')
       if (list.length > 8) throw new ToolError('At most 8 items in one plan; agree on the first 8 and add the rest separately.')
@@ -919,7 +918,7 @@ const RAW_SPECS: ToolSpec[] = [
         if (est && !minutes) throw new ToolError(`"${est}" is not a length of time; use 30m, 2h, or 1h30.`)
         const extra = { goalId: g.id, ...(minutes ? { minutes } : {}) }
         if (!w || w === 'goal' || w === 'under the goal' || w === 'waiting') {
-          useStore.getState().addBlock({ kind: 'list', listId: pageId }, esc(text), 'todo', g.id, extra)
+          useStore.getState().addBlock({ kind: 'list', listId: g.pageId }, esc(text), 'todo', g.id, extra)
           added.push(`"${text}" under the goal${minutes ? ` (${formatMinutes(minutes)})` : ''}`)
           continue
         }
@@ -1456,7 +1455,7 @@ const RAW_SPECS: ToolSpec[] = [
       const { data } = useStore.getState()
       const s = data.settings
       const accent = ACCENTS.find((a) => a.id === s.accent)
-      const goalsPage = data.lists.find((l) => l.id === s.goalsPageId)
+      const goalPages = goalsPages(data).map((l) => l.name)
       const theme = s.theme === 'system' ? 'auto' : s.theme
       const cover = s.coverHidden ? 'hidden' : s.cover ? 'a photo' : 'the placeholder art'
       return [
@@ -1467,7 +1466,7 @@ const RAW_SPECS: ToolSpec[] = [
         `Goal labels: ${goalMarkerOf(s.goalMarker)}`,
         `Capacity: ${s.dayHours ?? DEFAULT_DAY_HOURS} hours of work in a weekday`,
         `Checked off: ${s.doneToTop ? 'rises to the top' : 'stays put'}`,
-        `Goals page: ${goalsPage ? goalsPage.name : 'none (goals are off)'}`,
+        `Goals ${goalPages.length > 1 ? 'pages' : 'page'}: ${goalPages.length ? goalPages.join(', ') : 'none (goals are off)'}`,
         `Cover: ${cover}`,
         `Calendar sync: ${s.calendar ? s.calendar.provider : 'off'}`,
         `Cloud sync: ${{ unconfigured: 'not set up', 'signed-out': 'signed out', syncing: 'on, syncing', synced: 'on', error: 'on, with an error' }[useSync.getState().status]}`,

@@ -15,7 +15,7 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
   plan_goal (add the agreed next steps, linked; refused until the user has confirmed the exact list);
 - Triage: get_stale (open to-dos carried over week after week, longest first, with room today; walk through them
   with move_item, complete_item and delete_item)
-  add_item takes a goal too. Goals are Goal blocks on the page marked "Use for goals".
+  add_item takes a goal too. Goals are Goal blocks on any page marked "Use for goals"; more than one page can be.
   (open_view also takes "review": the weekly review of last week, with what got done and what rolled into Notes)
 - Boards: set_card_field (Assignee, Due, Tags, Description, Estimate in working days, Depends on other cards), add_column
 - Journals: add_journal_entry (add_item and get_items take a date for a specific entry)

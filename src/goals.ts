@@ -6,8 +6,8 @@ import { blockMinutes, formatMinutes } from './capacity'
 import { formatWeekShort } from './week'
 
 /**
- * Goals: blocks of type `goal` on whichever page the settings name as the goals page. Any item
- * anywhere may carry one optional `goalId`; most carry none, and nothing here assumes otherwise.
+ * Goals: blocks of type `goal` on every page marked "Use for goals". Any item anywhere may carry
+ * one optional `goalId`; most carry none, and nothing here assumes otherwise.
  */
 
 export interface Goal {
@@ -17,10 +17,20 @@ export interface Goal {
   name: string
   /** The goal's colour, from the tag palette. */
   hue: string
+  /** The goals page it sits on. */
+  pageId: string
 }
 
-export const goalsPage = (data: AppData): List | undefined =>
-  data.settings.goalsPageId ? data.lists.find((l) => l.id === data.settings.goalsPageId) : undefined
+/** A page marked "Use for goals", or the one the older single-page setting names. */
+export const isGoalsPage = (data: AppData, list: List): boolean => !!list.goals || list.id === data.settings.goalsPageId
+
+/** Every goals page, in sidebar order. A fresh array each call; selectors want `goals()` or `isGoalsList()`. */
+export const goalsPages = (data: AppData): List[] => data.lists.filter((l) => isGoalsPage(data, l))
+
+export const isGoalsList = (data: AppData, listId?: string): boolean => {
+  const list = listId ? data.lists.find((l) => l.id === listId) : undefined
+  return !!list && isGoalsPage(data, list)
+}
 
 /** A stable palette index for a goal that never chose a colour. */
 function hueIndex(id: string): number {
@@ -31,32 +41,33 @@ function hueIndex(id: string): number {
 
 export const goalHue = (b: Block): string => TAG_COLORS[(b.hue ?? hueIndex(b.id)) % TAG_COLORS.length]
 
-function collect(blocks: Block[], out: Goal[]) {
+function collect(blocks: Block[], pageId: string, out: Goal[]) {
   for (const b of blocks) {
     if (b.type === 'goal') {
-      out.push({ id: b.id, block: b, name: plainText(b.text).trim() || 'Untitled goal', hue: goalHue(b) })
+      out.push({ id: b.id, block: b, name: plainText(b.text).trim() || 'Untitled goal', hue: goalHue(b), pageId })
     }
-    if (b.children?.length) collect(b.children, out)
+    if (b.children?.length) collect(b.children, pageId, out)
   }
 }
 
-let cache: { items: Block[] | undefined; list: Goal[] } | null = null
+let cache: { pages: { id: string; items: Block[] }[]; list: Goal[] } | null = null
 
-/** Every goal, in page order. The same array comes back until the goals page changes, so selectors stay stable. */
+/** Every goal on every goals page, in page order. The same array comes back until one of those pages changes, so selectors stay stable. */
 export function goals(data: AppData): Goal[] {
-  const items = goalsPage(data)?.items
-  if (cache && cache.items === items) return cache.list
+  const pages = goalsPages(data)
+  if (cache && cache.pages.length === pages.length && pages.every((p, i) => p.id === cache!.pages[i].id && p.items === cache!.pages[i].items)) {
+    return cache.list
+  }
   const list: Goal[] = []
-  if (items) collect(items, list)
-  cache = { items, list }
+  for (const p of pages) collect(p.items, p.id, list)
+  cache = { pages: pages.map((p) => ({ id: p.id, items: p.items })), list }
   return list
 }
 
 export const goalById = (data: AppData, id?: string): Goal | undefined =>
   id ? goals(data).find((g) => g.id === id) : undefined
 
-export const isGoalsLoc = (data: AppData, loc?: Loc): boolean =>
-  !!loc && loc.kind === 'list' && loc.listId === data.settings.goalsPageId
+export const isGoalsLoc = (data: AppData, loc?: Loc): boolean => !!loc && loc.kind === 'list' && isGoalsList(data, loc.listId)
 
 export interface Linked {
   day: DayKey

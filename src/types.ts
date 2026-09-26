@@ -163,6 +163,8 @@ export interface List {
   coverHidden?: boolean
   /** Sidebar folder this page lives in; absent → top level. */
   folderId?: string
+  /** True → this page's Goal blocks are goals items can link to. Any number of pages can carry it. */
+  goals?: boolean
 }
 
 export type Theme = 'light' | 'system' | 'dark'
@@ -211,7 +213,7 @@ export interface Settings {
   coverCredit?: CoverCredit
   /** Hours of work a weekday holds, for the capacity readout; absent → 8. */
   dayHours?: number
-  /** The page whose goal blocks items can link to; absent → goals are off. */
+  /** The one goals page from before pages carried `goals` themselves; still counts as a goals page. */
   goalsPageId?: string
   /** How a linked item shows its goal; absent → tag. */
   goalMarker?: GoalMarker

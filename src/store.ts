@@ -519,8 +519,8 @@ interface Store {
   setLook(look: Look): void
   /** How linked items show their goal. */
   setGoalMarker(marker: GoalMarker): void
-  /** Which page holds the goals; undefined turns goals off. */
-  setGoalsPage(listId?: string): void
+  /** Whether a page's Goal blocks are goals. Pages are marked one by one, so any number can be. */
+  setGoalsPage(listId: string, on: boolean): void
   /** Hours of work a weekday holds, for the capacity readout; undefined goes back to the default. */
   setDayHours(hours?: number): void
   /** Settings › Checked off: whether a to-do rises to the top of its list when checked. */
@@ -1468,7 +1468,13 @@ export const useStore = create<Store>((set, get) => {
     setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
     setLook: (look) => update((d) => ({ ...d, settings: { ...d.settings, look } })),
     setGoalMarker: (goalMarker) => update((d) => ({ ...d, settings: { ...d.settings, goalMarker } })),
-    setGoalsPage: (goalsPageId) => update((d) => ({ ...d, settings: { ...d.settings, goalsPageId } })),
+    setGoalsPage: (listId, on) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => (l.id === listId ? { ...l, goals: on || undefined } : l)),
+        // The older single-page setting still marks its page, so turning that page off clears it too.
+        settings: !on && d.settings.goalsPageId === listId ? { ...d.settings, goalsPageId: undefined } : d.settings,
+      })),
     setDayHours: (dayHours) => update((d) => ({ ...d, settings: { ...d.settings, dayHours } }), 'day-hours'),
     setDoneToTop: (on) => update((d) => ({ ...d, settings: { ...d.settings, doneToTop: on || undefined } })),
     setHideMeetingTimes: (hide) =>

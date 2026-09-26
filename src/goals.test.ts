@@ -13,7 +13,7 @@ vi.mock('./text', () => {
   }
 })
 
-import { describeBalance, goalBalance, goalStats, goals, plannedLinks, readout, weekLinks } from './goals'
+import { describeBalance, goalBalance, goalStats, goals, goalsPages, isGoalsList, plannedLinks, readout, weekLinks } from './goals'
 
 const todo = (id: string, text: string, extra: Partial<Block> = {}): Block => ({ id, type: 'todo', text, done: false, ...extra })
 const goal = (id: string, text: string): Block => ({ id, type: 'goal', text })
@@ -98,5 +98,41 @@ describe('weekLinks', () => {
     expect(stats.lastTouched).toBeUndefined()
     expect(readout(stats)).toBe('1 open')
     expect(readout(goalStats(d.week, d.archive, 'migration'))).toBe('2h45 this week · 1 open · 1 done')
+  })
+})
+
+describe('several goals pages', () => {
+  const withSecond = (): AppData => {
+    const d = data()
+    return { ...d, lists: [...d.lists, { id: 'side', name: 'Side projects', kind: 'doc', goals: true, items: [goal('book', 'The book')] }] }
+  }
+
+  it('keeps the first page\'s goals when a second page is marked', () => {
+    const d = withSecond()
+    expect(goalsPages(d).map((l) => l.id)).toEqual(['meta', 'side'])
+    expect(goals(d).map((g) => [g.id, g.pageId])).toEqual([
+      ['hiring', 'meta'],
+      ['migration', 'meta'],
+      ['mentoring', 'meta'],
+      ['book', 'side'],
+    ])
+    expect(isGoalsList(d, 'meta')).toBe(true)
+    expect(isGoalsList(d, 'side')).toBe(true)
+  })
+
+  it('returns the same array until one of the goals pages changes', () => {
+    const d = withSecond()
+    const first = goals(d)
+    expect(goals({ ...d, settings: { ...d.settings, accent: 'moss' } })).toBe(first)
+    const edited = { ...d, lists: d.lists.map((l) => (l.id === 'side' ? { ...l, items: [...l.items, goal('garden', 'The garden')] } : l)) }
+    expect(goals(edited)).not.toBe(first)
+    expect(goals(edited).map((g) => g.id)).toContain('garden')
+  })
+
+  it('drops a page\'s goals once it stops being used for goals', () => {
+    const d = withSecond()
+    const off = { ...d, lists: d.lists.map((l) => (l.id === 'side' ? { ...l, goals: undefined } : l)) }
+    expect(goals(off).map((g) => g.id)).toEqual(['hiring', 'migration', 'mentoring'])
+    expect(isGoalsList(off, 'side')).toBe(false)
   })
 })

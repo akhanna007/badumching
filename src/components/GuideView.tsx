@@ -277,8 +277,9 @@ export function GuideView() {
         <ul className="guide-list">
           <li>
             <b>Pick a goals page.</b> Open any page and press <b>Use for goals</b> in its header. Its Goal blocks
-            become the goals; headings, bullets and notes stay alongside them. <b>Stop using for goals</b> turns
-            it back into an ordinary page, and nothing is deleted.
+            become goals; headings, bullets and notes stay alongside them. Mark as many pages as you like, and
+            the goals on all of them can be linked to. <b>Stop using for goals</b> turns a page back into an
+            ordinary one, and nothing is deleted.
           </li>
           <li>
             <b>Make a goal.</b> Type <kbd>/goal</kbd> on that page, or pick Goal from the toolbar’s style menu. A

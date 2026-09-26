@@ -7,7 +7,7 @@ import { BoardBody } from './BoardView'
 import { GanttBody, GanttNotes } from './GanttView'
 import { SocialBody } from './SocialView'
 import { DocToolbar } from './DocToolbar'
-import { weekAlignment } from '../goals'
+import { isGoalsList, weekAlignment } from '../goals'
 
 const KIND_LABEL: Record<PageKind, string> = {
   list: 'Page',
@@ -26,14 +26,14 @@ export function ListView({ listId }: { listId: string }) {
   const setPageCoverPos = useStore((s) => s.setPageCoverPos)
   const setPageCoverHidden = useStore((s) => s.setPageCoverHidden)
   const addJournalEntry = useStore((s) => s.addJournalEntry)
-  const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
+  const usedForGoals = useStore((s) => isGoalsList(s.data, listId))
   const setGoalsPage = useStore((s) => s.setGoalsPage)
   const week = useStore((s) => s.data.week)
   if (!list) return null
 
   const kind: PageKind = list.kind ?? 'list'
   const isDoc = kind === 'list' || kind === 'doc'
-  const isGoals = isDoc && list.id === goalsPageId
+  const isGoals = isDoc && usedForGoals
   const open = list.items.filter((b) => b.type === 'todo' && !b.done).length
   const aligned = isGoals ? weekAlignment(week) : null
 
@@ -85,8 +85,8 @@ export function ListView({ listId }: { listId: string }) {
           {isDoc && (
             <button
               className="ghost-btn subtle"
-              title={isGoals ? 'Items elsewhere link to the Goal blocks on this page' : 'Make this the page whose Goal blocks items can link to'}
-              onClick={() => setGoalsPage(isGoals ? undefined : list.id)}
+              title={isGoals ? 'Items elsewhere link to the Goal blocks on this page' : 'Let items link to the Goal blocks on this page, alongside any other goals page'}
+              onClick={() => setGoalsPage(list.id, !isGoals)}
             >
               {isGoals ? 'Stop using for goals' : 'Use for goals'}
             </button>

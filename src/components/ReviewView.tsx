@@ -3,6 +3,7 @@ import type { Block, DayKey, List } from '../types'
 import { useStore, type BlockRef, type Loc } from '../store'
 import { carryCount, formatWeekRange, formatWeekTitle, reviewStats, weekNumber } from '../week'
 import { describeBalance, goalBalance, goals } from '../goals'
+import { celebrateWeek } from '../celebration'
 import { snoozeReview } from '../review'
 
 const DAY_LABEL: Record<DayKey, string> = {
@@ -276,6 +277,7 @@ export function ReviewView() {
   }
 
   const finish = () => {
+    celebrateWeek(week)
     markReviewed(week.id)
     close()
   }

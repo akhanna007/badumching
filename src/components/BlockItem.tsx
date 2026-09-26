@@ -11,7 +11,7 @@ import {
 } from 'react'
 import { WEEKDAYS, goalMarkerOf, type Align, type Block, type BlockType, type DayKey } from '../types'
 import { newBlock, sameLoc, TAG_COLORS, useStore, type Loc } from '../store'
-import { goalHue, goals as goalsOf, goalStats, readout, type Goal } from '../goals'
+import { goalHue, goals as goalsOf, goalStats, isGoalsList, readout, type Goal } from '../goals'
 import { GoalAdd, GoalBody } from './GoalBody'
 import { fileToDataUrl, imageFiles } from '../images'
 import { TableBlock } from './TableBlock'
@@ -378,7 +378,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const editorRef = useRef<HTMLDivElement>(null)
   const doc = useContext(DocContext)
   const goalMarker = useStore((s) => goalMarkerOf(s.data.settings.goalMarker))
-  const goalsPageId = useStore((s) => s.data.settings.goalsPageId)
+  const onGoalsPage = useStore((s) => loc?.kind === 'list' && isGoalsList(s.data, loc.listId))
   const hideTimes = useStore((s) => !!s.data.settings.hideMeetingTimes)
   // An imported meeting keeps its time in the text as a leading <b>. With times hidden the editor shows the
   // title alone, because a hidden element inside contentEditable throws the browser's editing commands off
@@ -392,7 +392,6 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const readOnly = !loc
   // A goal's own items sit right under it, so they don't repeat its name.
   const goal = block.goalId && parentId !== block.goalId ? allGoals.find((g) => g.id === block.goalId) : undefined
-  const onGoalsPage = loc?.kind === 'list' && loc.listId === goalsPageId
   const typeOptions = onGoalsPage ? [...TYPE_OPTIONS, GOAL_OPTION] : TYPE_OPTIONS
   /** Anything but a goal can point at one, once there are goals to point at. */
   const canLink = !readOnly && allGoals.length > 0 && block.type !== 'goal'
