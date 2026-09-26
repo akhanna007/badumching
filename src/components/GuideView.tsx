@@ -47,6 +47,19 @@ const GROUPS: Group[] = [
     prompts: ['Start today’s gratitude entry.', 'Add “the rain finally stopped” to today’s journal.'],
   },
   {
+    title: 'Social',
+    tools: ['add_post', 'edit_post', 'confirm_posts', 'set_target'],
+    prompts: [
+      'What’s on the social calendar?',
+      'Add an idea: a thread on React keys, for X.',
+      'Pencil the WebMCP draft onto next Tuesday.',
+      'Schedule the newsletter for Friday on Substack.',
+      'Everything went out this week except Wednesday’s.',
+      'Move Wednesday’s post to the next day with room.',
+      'Aim for three X posts a week.',
+    ],
+  },
+  {
     title: 'Timelines',
     tools: ['add_task', 'edit_task', 'delete_task'],
     prompts: ['Add “design review” to the Gantt from the 14th to the 18th.', 'Push the launch task out a week.'],

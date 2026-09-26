@@ -3,7 +3,24 @@ import { DAY_KEYS, GOAL_MARKERS, goalMarkerOf } from './types'
 import { useSync } from './sync'
 import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
-import { canStartNextWeek, carryCount, dayDate, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate } from './week'
+import { canStartNextWeek, carryCount, dayDate, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate, weekStart } from './week'
+import {
+  PLATFORMS_FIELD,
+  STAGES,
+  STATUS_FIELD,
+  laneBlocks,
+  nextDayWithRoom,
+  pageCounts,
+  platformIds,
+  scheduled,
+  stageOf,
+  stateOf,
+  unconfirmed,
+  weekTally,
+  withStage,
+  type Placed,
+  type Stage,
+} from './social'
 import { importWeekMeetings } from './calendar'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
@@ -146,6 +163,14 @@ function resolvePlace(where: string, column?: string, date?: string): Place {
     if (!entry) throw new ToolError(`Couldn't open the ${day} entry in "${list.name}".`)
     const when = day === toISODate(new Date()) ? "today's entry" : day
     return { label: `${list.name} (${when})`, loc: { kind: 'entry', listId: list.id, entryId: entry.id }, list }
+  }
+  if (kind === 'social') {
+    // Posts live in the lanes or on days; lookups cover both, additions go to the lanes.
+    const lanes: Loc = { kind: 'list', listId: list.id }
+    const days = Object.keys(list.schedule ?? {})
+      .sort()
+      .map((date) => ({ loc: { kind: 'schedule', listId: list.id, date } as Loc, label: `${list.name} · ${date}` }))
+    return { label: list.name, loc: lanes, list, searchLocs: [{ loc: lanes, label: `${list.name} › lanes` }, ...days] }
   }
   return { label: list.name, loc: { kind: 'list', listId: list.id }, list }
 }
@@ -329,6 +354,7 @@ function listPlace(place: Place): string {
       ? head + tasks.map((t) => `- ${t.name}: ${t.start} → ${t.end}${after(t)} (id ${shortId(t.id)})`).join('\n')
       : `${list.name} has no tasks yet.`
   }
+  if (list && list.kind === 'social') return listSocial(list)
   if (list && list.kind === 'board' && place.searchLocs) {
     return `${list.name} board:\n` + (list.columns ?? []).map((c) => `${c.name}: ${c.blocks.map((b) => `${describe(b)}${cardMeta(list, b)} (${shortId(b.id)})`).join(' · ') || '(empty)'}`).join('\n')
   }
@@ -424,6 +450,7 @@ function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   if (!t && kind !== 'rule') throw new ToolError('Give the item some text.')
   const place = resolvePlace(str(a.where).trim() || fallbackWhere, str(a.column) || undefined, str(a.date) || undefined)
   if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
+  if (place.list?.kind === 'social') throw new ToolError(`"${place.label}" is a social media page. Use add_post for it: it takes the stage, the platforms and the day.`)
   const est = str(a.estimate).trim()
   const minutes = est ? parseMinutes(est) : undefined
   if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
@@ -436,6 +463,112 @@ function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
 
 const describeAdded = (p: Prepared) =>
   `"${plain(p.block.text)}"${p.block.minutes ? ` (${formatMinutes(p.block.minutes)})` : ''}${p.goalName && !p.underGoal ? ` [goal: ${p.goalName}]` : ''} (id ${shortId(p.block.id)})`
+
+/* ————— social pages: posts in two lanes and on days ————— */
+
+const socialPage = (name: string) => pageByName(name, 'social')
+
+const currentList = (id: string): List => useStore.getState().data.lists.find((l) => l.id === id)!
+
+const platformNames = (list: List, b: Block): string =>
+  platformIds(b)
+    .map((id) => list.tags?.find((t) => t.id === id)?.name)
+    .filter(Boolean)
+    .join(', ')
+
+/** Platform names as the page shows them → tag ids, adding any the page has not seen. */
+function resolvePlatforms(list: List, csv: string): string[] {
+  const names = csv.split(',').map((n) => n.trim()).filter(Boolean)
+  return names.map((n) => {
+    const hit = (currentList(list.id).tags ?? []).find((t) => t.name.toLowerCase() === n.toLowerCase())
+    return hit ? hit.id : useStore.getState().addBoardTag(list.id, n)
+  })
+}
+
+const OFF_CALENDAR = /^(none|off|no|lane|lanes|unschedule|unscheduled|remove)$/i
+
+const WEEKDAY_INDEX: Record<string, number> = {
+  sunday: 0, sun: 0, monday: 1, mon: 1, tuesday: 2, tue: 2, tues: 2, wednesday: 3, wed: 3,
+  thursday: 4, thu: 4, thurs: 4, friday: 5, fri: 5, saturday: 6, sat: 6,
+}
+
+/** A day as the user said it: YYYY-MM-DD, today, tomorrow, a weekday (the next one), or "next day with room" for `post`. */
+function postDate(value: string, list: List, post: Block): string {
+  const q = value.trim().toLowerCase()
+  const today = toISODate(new Date())
+  if (isIsoDate(q)) return q
+  if (q === 'today') return today
+  if (q === 'tomorrow') return toISODate(dayDate(today, 1))
+  if (/\b(room|open)\b/.test(q)) return nextDayWithRoom(list, post, today, today)
+  const next = q.startsWith('next ')
+  const dow = WEEKDAY_INDEX[q.replace(/^next /, '')]
+  if (dow !== undefined) {
+    const ahead = (dow - new Date().getDay() + 7) % 7
+    return toISODate(dayDate(today, ahead === 0 && next ? 7 : ahead))
+  }
+  throw new ToolError('date must be YYYY-MM-DD, today, tomorrow, a weekday name, "next day with room", or "none" to take the post off the calendar.')
+}
+
+const fmtPostDay = (iso: string) => parseISODate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+
+/** One post by text or id, wherever it sits on the page: a lane or a day. */
+function findPost(list: List, query: string): Placed {
+  const q = query.trim()
+  if (!q) throw new ToolError('Say which post, by its text or the id from get_items.')
+  const lower = q.toLowerCase()
+  const pool: Placed[] = [...list.items.map((block) => ({ block, loc: { kind: 'list', listId: list.id } as Loc })), ...scheduled(list)]
+  const byId = pool.filter((p) => p.block.id === q || p.block.id.startsWith(lower))
+  const exact = pool.filter((p) => plain(p.block.text).toLowerCase() === lower)
+  const partial = pool.filter((p) => plain(p.block.text).toLowerCase().includes(lower))
+  const hits = byId.length ? byId : exact.length ? exact : partial
+  if (hits.length === 1) return hits[0]
+  if (hits.length > 1) {
+    const some = hits.slice(0, 6).map((p) => `"${plain(p.block.text)}" (${p.date ?? 'in a lane'}, id ${shortId(p.block.id)})`).join('; ')
+    throw new ToolError(`"${q}" matches ${hits.length} posts on ${list.name}: ${some}. Use more of the text, or the id.`)
+  }
+  throw new ToolError(`No post matching "${q}" on ${list.name}. get_items with where "${list.name}" lists them with ids.`)
+}
+
+/** `"text" [X, LinkedIn] scheduled, 2 notes (id abc123)`; the state is left out where the lane already says it. */
+function describePost(list: List, p: Placed, today: string, withState = true): string {
+  const names = platformNames(list, p.block)
+  const state = p.date ? stateOf(p.block, p.date, today) : stageOf(p.block, false)
+  const notes = p.block.children?.length ? `, ${p.block.children.length} ${p.block.children.length === 1 ? 'note' : 'notes'}` : ''
+  return `"${plain(p.block.text) || '(untitled)'}"${names ? ` [${names}]` : ''}${withState ? ` ${state}` : ''}${notes} (id ${shortId(p.block.id)})`
+}
+
+/** A social page for an agent: the lanes, what still needs a yes, and five weeks day by day. */
+function listSocial(list: List, from?: string): string {
+  const today = toISODate(new Date())
+  const start = from ? weekStart(parseISODate(from)) : weekStart()
+  const { ideas, drafts, posts } = pageCounts(list)
+  const platforms = (list.tags ?? []).map((t) => `${t.name}${t.target ? ` (${t.target}/wk)` : ''}`).join(', ')
+  const n = (count: number, one: string) => `${count} ${count === 1 ? one : one + 's'}`
+  const lines = [`${list.name}: ${n(ideas, 'idea')} · ${n(drafts, 'draft')} · ${n(posts, 'post')}. Platforms: ${platforms || '(none yet)'}.`]
+  for (const [stage, title] of [['idea', 'Ideas'], ['draft', 'Drafts']] as const) {
+    const rows = laneBlocks(list, stage)
+    lines.push(`${title}: ${rows.length ? rows.map((p) => `${describePost(list, p, today, false)}${p.date ? ` on ${p.date}` : ''}`).join('; ') : '(none)'}`)
+  }
+  const late = unconfirmed(list, today)
+  if (late.length) lines.push(`Unconfirmed, scheduled but the day passed (did they go out?): ${late.map((p) => `${p.date} ${describePost(list, p, today, false)}`).join('; ')}`)
+  for (let w = 0; w < 5; w++) {
+    const ws = toISODate(dayDate(start, w * 7))
+    const tally = weekTally(list, ws, today)
+      .filter((t) => t.tag.target)
+      .map((t) => `${t.tag.name} ${t.count} of ${t.tag.target}`)
+      .join(', ')
+    const days = Array.from({ length: 7 }, (_, i) => toISODate(dayDate(ws, i))).filter((d) => list.schedule?.[d]?.length)
+    if (!days.length) {
+      lines.push(`${formatWeekRange(ws)}: nothing yet`)
+      continue
+    }
+    const shown = days
+      .map((d) => `${d}: ${(list.schedule?.[d] ?? []).map((b) => describePost(list, { block: b, loc: { kind: 'schedule', listId: list.id, date: d }, date: d }, today)).join(' · ')}`)
+      .join('; ')
+    lines.push(`${formatWeekRange(ws)}${tally ? ` (${tally})` : ''}: ${shown}`)
+  }
+  return lines.join('\n')
+}
 
 /** A change made through a tool, as the undo stack saw it: how many steps it took and where the stack stood after. */
 interface Action {
@@ -453,12 +586,12 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'get_items',
     description:
-      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal or Gantt. Each item comes back with its done state, any time estimate, and a short id you can pass to the other tools; each weekday shows its hours of meetings and to-dos against its capacity.',
+      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal, Gantt, or a social media page (its Ideas and Drafts lanes, posts still to confirm, and five weeks of posts). Each item comes back with its done state, any time estimate, and a short id you can pass to the other tools; each weekday shows its hours of meetings and to-dos against its capacity.',
     inputSchema: {
       type: 'object',
       properties: {
         where: { type: 'string', description: 'A day (Monday…Friday, Weekend, Notes, today) or a page name. Leave out for the whole week.' },
-        date: { type: 'string', description: 'Journal pages only: one entry, as YYYY-MM-DD. Otherwise the newest entries are shown.' },
+        date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: one entry (default the newest). Social pages: the first of the five weeks shown (default this week).' },
       },
     },
     annotations: { readOnlyHint: true },
@@ -466,7 +599,9 @@ const RAW_SPECS: ToolSpec[] = [
       const w = str(where).trim()
       if (!w || /^(this )?week$/i.test(w)) return listWeek()
       const d = str(date).trim()
+      if (d && !isIsoDate(d)) throw new ToolError('date must be written as YYYY-MM-DD.')
       const place = resolvePlace(w, undefined, d || undefined)
+      if (place.list?.kind === 'social') return listSocial(place.list, d || undefined)
       if (d && place.loc?.kind === 'entry') {
         const items = allItems(place)
         return items.length ? `${place.label}:\n` + items.map((f) => `${describe(f.block)} (id ${shortId(f.block.id)})`).join('\n') : `${place.label} is empty.`
@@ -1812,6 +1947,156 @@ const RAW_SPECS: ToolSpec[] = [
         lines.push(`- ${t.name}: ${t.start} → ${t.end}, ${t.days}d${t.dependsOn.length ? ` after ${t.dependsOn.map((id) => q(names.get(id) ?? '?')).join(', ')}` : ''}`)
       }
       return lines.join('\n')
+    },
+  },
+  {
+    name: 'add_post',
+    description:
+      'Add a post to a social media page. Without a date it goes into the Ideas or Drafts lane; with a date it sits on that day at its stage, so an idea or a draft can be pencilled onto a day while a scheduled post is one meant to go out. Platforms are named the way the page shows them (X, LinkedIn…); new names are added. Notes go under the post.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', description: 'The post, or the idea for one, as the user phrased it.' },
+        page: { type: 'string', description: 'The social media page. Optional when there is only one.' },
+        stage: { type: 'string', enum: ['idea', 'draft', 'scheduled', 'posted'], description: 'Defaults to idea without a date, scheduled with one (posted for a past day).' },
+        date: { type: 'string', description: 'The day: YYYY-MM-DD, today, tomorrow, a weekday name, or "next day with room" under the platform targets.' },
+        platforms: { type: 'string', description: 'Comma-separated platform names, e.g. "X, LinkedIn".' },
+        notes: { type: 'string', description: 'Lines to keep under the post: the angle, a draft, links. One per line.' },
+      },
+      required: ['text'],
+    },
+    execute: (a) => {
+      const list = socialPage(str(a.page))
+      const text = str(a.text).trim()
+      if (!text) throw new ToolError('Give the post some text.')
+      const stageIn = str(a.stage).trim().toLowerCase()
+      if (stageIn && !(STAGES as readonly string[]).includes(stageIn)) throw new ToolError('stage must be idea, draft, scheduled, or posted.')
+      const ids = str(a.platforms).trim() ? resolvePlatforms(list, str(a.platforms)) : []
+      const block: Block = { ...newBlock('bullet', esc(text)), fields: { [PLATFORMS_FIELD]: ids.join(','), [STATUS_FIELD]: 'idea' } }
+      const notes = str(a.notes).split('\n').map((l) => l.trim()).filter(Boolean)
+      if (notes.length) block.children = notes.map((l) => newBlock('text', esc(l)))
+      const today = toISODate(new Date())
+      const dateIn = str(a.date).trim()
+      const date = dateIn && !OFF_CALENDAR.test(dateIn) ? postDate(dateIn, list, block) : undefined
+      const stage = (stageIn || (date ? (date < today ? 'posted' : 'scheduled') : 'idea')) as Stage
+      if (!date && (stage === 'scheduled' || stage === 'posted')) throw new ToolError(`A ${stage} post needs a day. Give a date, or make it an idea or a draft.`)
+      block.fields![STATUS_FIELD] = stage
+      const loc: Loc = date ? { kind: 'schedule', listId: list.id, date } : { kind: 'list', listId: list.id }
+      useStore.getState().insertBlocks(loc, undefined, [block], undefined, false)
+      const names = platformNames(currentList(list.id), block)
+      const as = stage === 'idea' ? 'an idea' : stage === 'draft' ? 'a draft' : stage
+      const where = date ? `on ${fmtPostDay(date)}` : `in ${stage === 'idea' ? 'Ideas' : 'Drafts'}`
+      return `Added "${text}" as ${as}${names ? ` for ${names}` : ''} ${where}${notes.length ? `, with ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}` : ''} (id ${shortId(block.id)}).`
+    },
+  },
+  {
+    name: 'edit_post',
+    description:
+      'Change a post on a social media page: its stage (idea, draft, scheduled, posted), its platforms, or the day it sits on; a date of "none" takes it off the calendar back to its lane. A past post asking "did it go out?" is answered with stage posted, or given a new day when it did not. The words themselves change with edit_item.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        post: { type: 'string', description: 'The post, by text or the id from get_items.' },
+        page: { type: 'string', description: 'The social media page. Optional when there is only one.' },
+        stage: { type: 'string', enum: ['idea', 'draft', 'scheduled', 'posted'], description: 'Scheduled and posted need the post on a day.' },
+        date: { type: 'string', description: 'YYYY-MM-DD, today, tomorrow, a weekday name, "next day with room", or "none" to take it off the calendar.' },
+        platforms: { type: 'string', description: 'Comma-separated platform names; replaces the current ones. Empty clears them.' },
+      },
+      required: ['post'],
+    },
+    execute: ({ post, page, stage, date, platforms }) => {
+      const list = socialPage(str(page))
+      const p = findPost(list, str(post))
+      const text = plain(p.block.text)
+      const s = str(stage).trim().toLowerCase()
+      if (s && !(STAGES as readonly string[]).includes(s)) throw new ToolError('stage must be idea, draft, scheduled, or posted.')
+      const d = str(date).trim()
+      const hasPlatforms = platforms !== undefined && platforms !== null
+      if (!s && !d && !hasPlatforms) throw new ToolError('Say what to change: stage, date, or platforms.')
+      const store = useStore.getState()
+      const ref: BlockRef = { id: p.block.id, loc: p.loc }
+      const changes: string[] = []
+      if (d && OFF_CALENDAR.test(d)) {
+        if (s === 'scheduled' || s === 'posted') throw new ToolError(`A ${s} post lives on a day. Give it a date, or make it an idea or a draft.`)
+        const lane = (s || stageOf(p.block, false)) as Stage
+        if (p.date) store.moveMany([ref], { kind: 'list', listId: list.id }, undefined, undefined, (b) => withStage(b, lane))
+        else if (s) store.updateBlock(p.loc, p.block.id, withStage(p.block, lane))
+        changes.push(`off the calendar, ${lane === 'idea' ? 'in Ideas' : 'in Drafts'}`)
+      } else if (d) {
+        const to = postDate(d, list, p.block)
+        const keep = (s || stageOf(p.block, !!p.date)) as Stage
+        if (to !== p.date) store.moveMany([ref], { kind: 'schedule', listId: list.id, date: to }, undefined, undefined, (b) => withStage(b, keep))
+        else if (s) store.updateBlock(p.loc, p.block.id, withStage(p.block, keep))
+        changes.push(`${keep} on ${fmtPostDay(to)}`)
+      } else if (s) {
+        if ((s === 'scheduled' || s === 'posted') && !p.date) throw new ToolError(`"${text}" is not on a day yet. Give it a date too, or make it an idea or a draft.`)
+        store.updateBlock(p.loc, p.block.id, withStage(p.block, s as Stage))
+        changes.push(s)
+      }
+      if (hasPlatforms) {
+        const ids = resolvePlatforms(list, str(platforms))
+        const now = findPost(currentList(list.id), p.block.id)
+        store.updateBlock(now.loc, now.block.id, { fields: { ...now.block.fields, [PLATFORMS_FIELD]: ids.join(',') } })
+        const names = platformNames(currentList(list.id), { ...now.block, fields: { ...now.block.fields, [PLATFORMS_FIELD]: ids.join(',') } })
+        changes.push(names ? `for ${names}` : 'with no platform')
+      }
+      return `"${text}" is now ${changes.join(', ')}.`
+    },
+  },
+  {
+    name: 'confirm_posts',
+    description:
+      'Mark scheduled posts whose day has passed as posted, answering the "did it go out?" they ask on a social media page: every one of them, only the ones named, or all but the ones named. A post that did not go out keeps asking until edit_post gives it a new day.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', description: 'The social media page. Optional when there is only one.' },
+        posts: { type: 'string', description: 'Comma-separated posts (text or id) to confirm. Leave out for all of them.' },
+        except: { type: 'string', description: 'Comma-separated posts that did not go out; they stay unconfirmed.' },
+      },
+    },
+    execute: ({ page, posts, except }) => {
+      const list = socialPage(str(page))
+      const today = toISODate(new Date())
+      const late = unconfirmed(list, today)
+      if (!late.length) return `Nothing to confirm on ${list.name}: every scheduled post whose day has passed is marked posted.`
+      const named = (csv: string) => csv.split(',').map((n) => n.trim()).filter(Boolean).map((n) => findPost(list, n))
+      const only = str(posts).trim() ? named(str(posts)) : undefined
+      const skip = new Set(named(str(except)).map((p) => p.block.id))
+      for (const p of only ?? []) {
+        if (!late.some((l) => l.block.id === p.block.id)) throw new ToolError(`"${plain(p.block.text)}" is not waiting to be confirmed: it is ${p.date ? stateOf(p.block, p.date, today) : 'in a lane'}.`)
+      }
+      const chosen = (only ?? late).filter((p) => !skip.has(p.block.id))
+      if (!chosen.length) throw new ToolError('Every post named was excepted, so nothing changed.')
+      useStore.getState().setFieldsMany(chosen.map((p) => ({ id: p.block.id, loc: p.loc })), { [STATUS_FIELD]: 'posted' })
+      const left = late.filter((p) => !chosen.some((c) => c.block.id === p.block.id))
+      const done = chosen.map((p) => `"${plain(p.block.text)}" (${p.date})`).join(', ')
+      return `Marked ${chosen.length === 1 ? '' : `${chosen.length} `}as posted: ${done}.${left.length ? ` Still asking: ${left.map((p) => `"${plain(p.block.text)}" (${p.date})`).join(', ')}.` : ''}`
+    },
+  },
+  {
+    name: 'set_target',
+    description:
+      'Set how many posts a week a platform aims for on a social media page; the calendar counts scheduled and posted ones against it week by week. A platform the page has not seen yet is added. A target of 0 clears it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        platform: { type: 'string', description: 'The platform, as the page names it (X, LinkedIn, Substack…).' },
+        target: { type: 'number', description: 'Posts a week to aim for; 0 clears the target.' },
+        page: { type: 'string', description: 'The social media page. Optional when there is only one.' },
+      },
+      required: ['platform', 'target'],
+    },
+    execute: ({ platform, target, page }) => {
+      const list = socialPage(str(page))
+      const name = str(platform).trim()
+      if (!name) throw new ToolError('Say which platform.')
+      const n = Number(target)
+      if (!Number.isInteger(n) || n < 0 || n > 99) throw new ToolError('target must be a whole number of posts a week, 0 to clear it.')
+      const [id] = resolvePlatforms(list, name)
+      useStore.getState().setTagTarget(list.id, id, n || undefined)
+      const shown = currentList(list.id).tags?.find((t) => t.id === id)?.name ?? name
+      return n ? `${shown} now aims for ${n} ${n === 1 ? 'post' : 'posts'} a week on ${list.name}.` : `${shown} has no weekly target on ${list.name} now.`
     },
   },
   {
