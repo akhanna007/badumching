@@ -90,7 +90,17 @@ function slotAt(container: HTMLElement, x: number, y: number, nested: boolean): 
  * empty space puts it at the end; with `nested`, dragging out to the right under a row puts the
  * block inside it. `slot` is where the next drop would land, for drawing a line.
  */
-export function useTodoDrop(to: Loc | undefined, nested = false) {
+export interface DropOptions {
+  /** Changes each dropped block as it lands, in the same undo step as the move. */
+  patch?: (block: Block, ref: BlockRef) => Partial<Block>
+  /**
+   * Turns the slot's row index into an index in the destination, when the rows shown are only some of
+   * the destination's blocks (a lane showing one stage). Undefined puts the block at the end.
+   */
+  mapIndex?: (rowIndex: number) => number | undefined
+}
+
+export function useTodoDrop(to: Loc | undefined, nested = false, options: DropOptions = {}) {
   const moveMany = useStore((s) => s.moveMany)
   const clearSelection = useStore((s) => s.clearSelection)
   const [over, setOver] = useState(false)
@@ -125,7 +135,8 @@ export function useTodoDrop(to: Loc | undefined, nested = false) {
       e.preventDefault()
       const target = slotAt(e.currentTarget as HTMLElement, e.clientX, e.clientY, nested)
       const { loc, id, parentId, refs } = JSON.parse(raw) as { loc: Loc; id: string; parentId?: string; refs?: BlockRef[] }
-      moveMany(refs?.length ? refs : [{ loc, id, parentId }], to, target?.index, target?.parentId)
+      const index = target && options.mapIndex ? options.mapIndex(target.index) : target?.index
+      moveMany(refs?.length ? refs : [{ loc, id, parentId }], to, index, target?.parentId, options.patch)
       if (refs?.length) clearSelection()
     },
   }

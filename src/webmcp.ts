@@ -1817,7 +1817,7 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'create_page',
     description:
-      'Create a new page in the sidebar and show it: a doc (a simple list), a kanban board, a journal with dated entries, a Gantt timeline, or a social media page (ideas over a week of posts tagged by platform). New pages come with starter content to edit.',
+      'Create a new page in the sidebar and show it: a doc (a simple list), a kanban board, a journal with dated entries, a Gantt timeline, or a social media page (ideas and drafts over the weeks ahead, posts tagged by platform). New pages come with starter content to edit.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -25,6 +25,7 @@ import { earlyRollover, emptyWeek, parseISODate, rolloverIfNeeded, stampRoutines
 import { meetingMinutes } from './capacity'
 import { textLength } from './text'
 import { settleDone } from './order'
+import { PLATFORMS_FIELD, STATUS_FIELD } from './social'
 
 /** A button on a notice, e.g. reloading into a new version. */
 export interface NoticeAction {
@@ -131,8 +132,7 @@ function seedBoard(): Partial<List> {
 }
 
 /** Post properties on a social page, stored on the block like board card fields. */
-export const PLATFORMS_FIELD = 'platforms'
-export const STATUS_FIELD = 'status'
+export { PLATFORMS_FIELD, STATUS_FIELD }
 
 /** A social page's starter content: three platforms with weekly targets, two ideas and one post today. */
 function seedSocial(today: string): Partial<List> {
@@ -450,7 +450,12 @@ interface Store {
    * Move blocks (in their current order) into another container, at `index` or the end; with
    * `parentId`, inside that block's children instead. A block never lands inside itself.
    */
-  moveMany(refs: BlockRef[], to: Loc, index?: number, parentId?: string): void
+  /** `patch` changes each block as it lands (a social post's stage, say), in the same undo step as the move. */
+  moveMany(refs: BlockRef[], to: Loc, index?: number, parentId?: string, patch?: (block: Block, ref: BlockRef) => Partial<Block>): void
+  /** Sets the same field values on several blocks at once, wherever they sit. */
+  setFieldsMany(refs: BlockRef[], fields: Record<string, string>): void
+  /** Social pages: show one week or the month ahead. */
+  setCalendarView(listId: string, view: 'week' | 'month'): void
   /** Nudge a block among its siblings by `delta` places (−1 up, +1 down). */
   shiftBlock(loc: Loc, id: string, delta: number, parentId?: string): void
   /** Delete a block; any children move up to its place. */
@@ -982,7 +987,12 @@ export const useStore = create<Store>((set, get) => {
       get().notify(refs.length === 1 ? 'Deleted 1 item' : `Deleted ${refs.length} items`)
     },
 
-    moveMany: (refs, to, index, parentId) =>
+    setFieldsMany: (refs, fields) =>
+      update((d) =>
+        editRefs(d, refs, (blocks, ids) => blocks.map((b) => (ids.has(b.id) ? { ...b, fields: { ...b.fields, ...fields } } : b))),
+      ),
+
+    moveMany: (refs, to, index, parentId, patch) =>
       update((d) => {
         if (parentId) {
           const path = pathTo(getBlocks(d, to), parentId)
@@ -996,8 +1006,13 @@ export const useStore = create<Store>((set, get) => {
         })
         // Leaving a goal's list, or landing in one, keeps the item on the goal: the link goes with it.
         const from = new Map(refs.map((r) => [r.id, linkUnder(d, r.loc, r.parentId)]))
+        const byId = new Map(refs.map((r) => [r.id, r]))
         const into = linkUnder(d, to, parentId)
-        const carried = moved.map((b) => into((from.get(b.id) ?? ((x: Block) => x))(b)))
+        const carried = moved.map((b) => {
+          const placed = into((from.get(b.id) ?? ((x: Block) => x))(b))
+          const ref = byId.get(b.id)
+          return patch && ref ? { ...placed, ...patch(placed, ref) } : placed
+        })
         const dest = containerBlocks(removed, to, parentId)
         let at = dest.length
         if (index !== undefined) {
@@ -1468,6 +1483,9 @@ export const useStore = create<Store>((set, get) => {
     setTheme: (theme) => update((d) => ({ ...d, settings: { ...d.settings, theme } })),
     setLook: (look) => update((d) => ({ ...d, settings: { ...d.settings, look } })),
     setGoalMarker: (goalMarker) => update((d) => ({ ...d, settings: { ...d.settings, goalMarker } })),
+    setCalendarView: (listId, view) =>
+      update((d) => ({ ...d, lists: d.lists.map((l) => (l.id === listId ? { ...l, calendar: view } : l)) })),
+
     setGoalsPage: (listId, on) =>
       update((d) => ({
         ...d,

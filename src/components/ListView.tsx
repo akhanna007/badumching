@@ -1,5 +1,5 @@
 import { useStore } from '../store'
-import type { PageKind } from '../types'
+import type { List, PageKind } from '../types'
 import { Cover } from './Cover'
 import { TodoSection } from './TodoSection'
 import { JournalBody } from './JournalView'
@@ -8,6 +8,7 @@ import { GanttBody, GanttNotes } from './GanttView'
 import { SocialBody } from './SocialView'
 import { DocToolbar } from './DocToolbar'
 import { isGoalsList, weekAlignment } from '../goals'
+import { pageCounts } from '../social'
 
 const KIND_LABEL: Record<PageKind, string> = {
   list: 'Page',
@@ -16,6 +17,13 @@ const KIND_LABEL: Record<PageKind, string> = {
   board: 'Board',
   gantt: 'Gantt',
   social: 'Social',
+}
+
+/** "5 ideas · 3 drafts · 18 posts": ideas and drafts wherever they sit, posts meant to go out. */
+function socialMeta(list: List): string {
+  const { ideas, drafts, posts } = pageCounts(list)
+  const n = (count: number, one: string) => `${count} ${count === 1 ? one : one + 's'}`
+  return `${n(ideas, 'idea')} · ${n(drafts, 'draft')} · ${n(posts, 'post')}`
 }
 
 export function ListView({ listId }: { listId: string }) {
@@ -77,10 +85,10 @@ export function ListView({ listId }: { listId: string }) {
             <span className="view-meta" title="To-dos on the week with a goal, over all of them">
               This week · {aligned.linked} of {aligned.total} items on a goal
             </span>
+          ) : kind === 'social' ? (
+            <span className="view-meta">{socialMeta(list)}</span>
           ) : (
-            kind !== 'journal' && kind !== 'gantt' && kind !== 'social' && open > 0 && (
-              <span className="view-meta">{open} open</span>
-            )
+            kind !== 'journal' && kind !== 'gantt' && open > 0 && <span className="view-meta">{open} open</span>
           )}
           {isDoc && (
             <button

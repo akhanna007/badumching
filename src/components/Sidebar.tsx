@@ -481,7 +481,7 @@ const PANEL_KINDS: { id: PanelKind; icon: IconName; label: string; desc: string 
   { id: 'journal', icon: 'journal', label: 'Journal', desc: 'Dated entries from a template' },
   { id: 'board', icon: 'board', label: 'Board', desc: 'Kanban columns & cards' },
   { id: 'gantt', icon: 'gantt', label: 'Gantt', desc: 'Tasks on a timeline' },
-  { id: 'social', icon: 'social', label: 'Social', desc: 'Ideas over a week of posts' },
+  { id: 'social', icon: 'social', label: 'Social', desc: 'Ideas and drafts over the month ahead' },
   { id: 'folder', icon: 'folder', label: 'Folder', desc: 'Group pages in the sidebar' },
 ]
 

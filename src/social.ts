@@ -1,0 +1,162 @@
+import type { Block, BoardTag, List } from './types'
+import type { Loc } from './store'
+import { dayDate, toISODate, weekStart } from './week'
+
+/**
+ * Social pages: ideas and drafts in two lanes up top, and the weeks ahead below. A post's stage
+ * (idea, draft, scheduled, posted) and its place (a lane, or a day) are independent: an idea can be
+ * pencilled onto a day and still show in the Ideas lane, a draft likewise. Only scheduled and posted
+ * count toward a platform's weekly target.
+ */
+
+/** Post properties on a social page, stored on the block like board card fields. */
+export const PLATFORMS_FIELD = 'platforms'
+export const STATUS_FIELD = 'status'
+
+export type Stage = 'idea' | 'draft' | 'scheduled' | 'posted'
+export const STAGES: readonly Stage[] = ['idea', 'draft', 'scheduled', 'posted']
+export const STAGE_LABEL: Record<Stage, string> = { idea: 'Idea', draft: 'Draft', scheduled: 'Scheduled', posted: 'Posted' }
+
+/** What a post on a day shows: its stage, or the question a scheduled post asks once its day has passed. */
+export type PostState = Stage | 'unconfirmed'
+
+export const platformIds = (b: Block): string[] => (b.fields?.[PLATFORMS_FIELD] ?? '').split(',').filter(Boolean)
+
+const isStage = (s: unknown): s is Stage => typeof s === 'string' && (STAGES as readonly string[]).includes(s)
+
+/**
+ * Where a post stands. Older data carries no stage, so a bare block in the lanes is an idea and a
+ * bare block on a day is a draft (what the week view used to show). Scheduled and posted only mean
+ * something on a day; off the calendar they read as drafts.
+ */
+export function stageOf(b: Block, onCalendar: boolean): Stage {
+  const s = b.fields?.[STATUS_FIELD]
+  if (!isStage(s)) return onCalendar ? 'draft' : 'idea'
+  if (!onCalendar && (s === 'scheduled' || s === 'posted')) return 'draft'
+  return s
+}
+
+/** A scheduled post whose day has passed is unconfirmed until someone says it went out. */
+export function stateOf(b: Block, date: string, today: string): PostState {
+  const stage = stageOf(b, true)
+  return stage === 'scheduled' && date < today ? 'unconfirmed' : stage
+}
+
+/** Counts toward a platform's target: on a day and meant to go out, or gone out. Ideas and drafts do not. */
+export const committed = (state: PostState): boolean => state === 'scheduled' || state === 'posted' || state === 'unconfirmed'
+
+/** The patch that puts a block at a stage, keeping its other fields. */
+export const withStage = (b: Block, stage: Stage): Partial<Block> => ({ fields: { ...b.fields, [STATUS_FIELD]: stage } })
+
+/** The next stage a click on the status moves to. Off the calendar only idea and draft make sense. */
+export function nextStage(stage: Stage, onCalendar: boolean): Stage {
+  if (!onCalendar) return stage === 'idea' ? 'draft' : 'idea'
+  return STAGES[(STAGES.indexOf(stage) + 1) % STAGES.length]
+}
+
+export interface Placed {
+  block: Block
+  loc: Loc
+  /** Set when the block sits on a day. */
+  date?: string
+}
+
+const laneLoc = (list: List): Loc => ({ kind: 'list', listId: list.id })
+
+/** Every block on the page's days, by date. */
+export function scheduled(list: List): Placed[] {
+  const out: Placed[] = []
+  for (const date of Object.keys(list.schedule ?? {}).sort()) {
+    for (const block of list.schedule?.[date] ?? []) out.push({ block, loc: { kind: 'schedule', listId: list.id, date }, date })
+  }
+  return out
+}
+
+/** Every idea (or draft) on the page: the lane's own rows in their order, then the ones pencilled onto days, by date. */
+export function laneBlocks(list: List, stage: 'idea' | 'draft'): Placed[] {
+  const own = list.items.filter((b) => stageOf(b, false) === stage).map((block) => ({ block, loc: laneLoc(list) }))
+  const placed = scheduled(list).filter((p) => stageOf(p.block, true) === stage)
+  return [...own, ...placed]
+}
+
+/** Scheduled posts whose day has passed without a yes, oldest first. */
+export function unconfirmed(list: List, today: string): Placed[] {
+  return scheduled(list).filter((p) => stateOf(p.block, p.date!, today) === 'unconfirmed')
+}
+
+/** Committed posts per platform in the week starting `start`, leaving out the block `except` (one being moved). */
+export function weekCounts(list: List, start: string, today: string, except?: string): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (let i = 0; i < 7; i++) {
+    const date = toISODate(dayDate(start, i))
+    for (const b of list.schedule?.[date] ?? []) {
+      if (b.id === except || !committed(stateOf(b, date, today))) continue
+      for (const id of platformIds(b)) counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+  }
+  return counts
+}
+
+export interface Tally {
+  tag: BoardTag
+  count: number
+  /** True when the week has met this platform's target (or it has none). */
+  met: boolean
+}
+
+/** Each platform's committed count for the week against its target, for the gutter beside the row. */
+export function weekTally(list: List, start: string, today: string): Tally[] {
+  const counts = weekCounts(list, start, today)
+  return (list.tags ?? []).map((tag) => {
+    const count = counts.get(tag.id) ?? 0
+    return { tag, count, met: !tag.target || count >= tag.target }
+  })
+}
+
+/**
+ * The first day from `from` on where this post fits under its platforms' weekly targets; with no
+ * targets to respect, the first day with nothing committed on it. Looks eight weeks ahead and falls
+ * back to `from` itself.
+ */
+export function nextDayWithRoom(list: List, block: Block, from: string, today: string): string {
+  const tags = list.tags ?? []
+  const targets = platformIds(block)
+    .map((id) => tags.find((t) => t.id === id))
+    .filter((t): t is BoardTag => !!t?.target)
+  const weeks = new Map<string, Map<string, number>>()
+  for (let i = 0; i < 56; i++) {
+    const d = dayDate(from, i)
+    const date = toISODate(d)
+    if (targets.length === 0) {
+      const busy = (list.schedule?.[date] ?? []).some((b) => b.id !== block.id && committed(stateOf(b, date, today)))
+      if (!busy) return date
+      continue
+    }
+    const start = weekStart(d)
+    let counts = weeks.get(start)
+    if (!counts) {
+      counts = weekCounts(list, start, today, block.id)
+      weeks.set(start, counts)
+    }
+    if (targets.every((t) => (counts?.get(t.id) ?? 0) < (t.target ?? 0))) return date
+  }
+  return from
+}
+
+/** How the page header sums itself up: ideas and drafts wherever they sit, and posts meant to go out. */
+export function pageCounts(list: List): { ideas: number; drafts: number; posts: number } {
+  let ideas = 0
+  let drafts = 0
+  let posts = 0
+  for (const b of list.items) {
+    if (stageOf(b, false) === 'idea') ideas++
+    else drafts++
+  }
+  for (const { block } of scheduled(list)) {
+    const stage = stageOf(block, true)
+    if (stage === 'idea') ideas++
+    else if (stage === 'draft') drafts++
+    else posts++
+  }
+  return { ideas, drafts, posts }
+}

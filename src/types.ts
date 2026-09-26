@@ -151,8 +151,10 @@ export interface List {
   tags?: BoardTag[]
   /** Gantt pages: scheduled tasks. */
   tasks?: GanttTask[]
-  /** Social pages: posts by the ISO date they go out; `items` holds the ideas. */
+  /** Social pages: posts by the ISO date they go out; `items` holds the ideas and drafts not yet on a day. */
   schedule?: Record<string, Block[]>
+  /** Social pages: how much of the calendar shows; absent → the month ahead. */
+  calendar?: 'week' | 'month'
   /** Gantt pages built by a workback: the board they came from and the date they work back from. */
   workback?: { boardId: string; due: string }
   /** Per-page cover image (data URL or Unsplash URL) and vertical crop. */

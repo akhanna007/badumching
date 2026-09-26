@@ -2540,7 +2540,7 @@ body.marquee-active .block-text { cursor: crosshair; }
 }
 
 .social-title {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 11.5px;
   font-weight: 650;
   text-transform: uppercase;
@@ -2548,33 +2548,121 @@ body.marquee-active .block-text { cursor: crosshair; }
   color: var(--muted);
 }
 
-/* Ideas: each idea's platform chips sit at the end of its line. */
-.social-ideas { max-width: 620px; }
+/* Ideas and Drafts: two lanes side by side. A row can also sit on a day, and says which. */
+.social-lane-tabs { display: none; }
 
-.social-ideas .block {
+.social-lanes {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 8px;
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
 }
 
-.social-ideas .block > .block-row { grid-column: 1; }
-.social-ideas .block > .post-meta { grid-column: 2; margin-top: 5px; }
-.social-ideas .block > .nest-children,
-.social-ideas .block > .toggle-children { grid-column: 1 / -1; }
+.social-lane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 55%, var(--bg));
+  transition: background 0.15s ease;
+}
 
-.social-ideas .add-input { width: 100%; }
+.social-lane.drag-over {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+}
 
-/* The week: a switcher, the count per platform, and a day-by-day grid of post cards. */
-.social-week-bar {
+.social-lane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px 10px;
+}
+
+.lane-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: var(--hover);
+}
+
+.lane-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--faint);
+}
+
+.social-lane .todos {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 8px;
+}
+
+/* Lane rows are cards: the text at the left, the platforms and controls at the right. */
+.social-lane .block.lane-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: start;
+  padding: 8px 10px 9px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.social-lane .block.lane-row:hover {
+  border-color: transparent;
+  box-shadow: var(--card-lift);
+}
+
+.social-lane .lane-row > .block-row {
+  grid-column: 1;
+  padding: 0;
+}
+
+.social-lane .lane-row > .post-meta {
+  grid-column: 2;
+  margin-top: 1px;
+}
+
+.social-lane .lane-row > .nest-children,
+.social-lane .lane-row > .toggle-children { grid-column: 1 / -1; }
+
+.social-lane .lane-row .marker { display: none; }
+
+.social-lane .lane-row .block-text {
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.social-lane .add-input {
+  width: 100%;
+  padding: 8px 10px 2px;
+  font-size: 12.5px;
+}
+
+/* The calendar bar: the range, the count still to confirm, a key to the cards, and how much to show. */
+.social-cal-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 0 0 10px -4px;
+  margin: 0 0 12px -4px;
   font-size: 12.5px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.social-range {
+  font-weight: 500;
+  color: var(--text);
 }
 
 .week-nav {
@@ -2593,33 +2681,194 @@ body.marquee-active .block-text { cursor: crosshair; }
 
 .social-today { padding: 3px 9px; }
 
-.social-tally {
-  margin-left: auto;
+.confirm-wrap { position: relative; }
+
+.confirm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 9px 3px 7px;
+  border-radius: 99px;
+}
+
+.confirm-pill:hover,
+.confirm-pill[aria-expanded='true'] { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+
+.status-ring {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent);
+}
+
+.confirm-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 45;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lift);
+  animation: pop-in 0.16s ease;
+}
+
+.pop-head {
+  padding: 6px 8px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.confirm-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.confirm-row .when,
+.pop-item .when {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.confirm-row .what {
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.social-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  border-bottom: 1px solid var(--border);
+.pop-rule {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 4px 2px;
 }
 
+.confirm-all {
+  margin: 2px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: center;
+}
+
+.confirm-all:hover { filter: brightness(1.06); }
+
+.social-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.social-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.social-legend i {
+  width: 14px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+
+.social-legend i.idea {
+  border-style: dotted;
+  background: transparent;
+}
+
+.social-legend i.draft { border-style: dashed; }
+
+.social-legend i.scheduled {
+  border-color: var(--border);
+  box-shadow: var(--shadow);
+}
+
+.social-seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.social-seg button {
+  padding: 3px 10px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+
+.social-seg button[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-weight: 500;
+}
+
+/* The grid: day names once at the top, then a row per week with a gutter for the week's tally. */
+.social-dow,
+.social-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) 92px;
+}
+
+.social-dow span {
+  padding: 0 0 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.social-dow .gutter-label {
+  padding-left: 12px;
+  color: var(--faint);
+}
+
+.social-week { border-top: 1px solid var(--border); }
+.social-week:last-child { border-bottom: 1px solid var(--border); }
+.social-week-label { display: none; }
+
 .social-day {
+  position: relative;
   display: flex;
   flex-direction: column;
-  min-height: 200px;
+  min-height: 156px;
   border-left: 1px solid var(--border);
   transition: background 0.15s ease;
 }
 
-.social-day:first-child { border-left: none; }
-
-.social-day.today {
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
-  border-radius: 6px 6px 0 0;
-}
-
-.social-day.weekend .social-day-body { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.social-day.first { border-left: none; }
+.social-day.weekend { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.social-day.today { background: color-mix(in srgb, var(--accent) 6%, transparent); }
 
 .social-day.drag-over {
   outline: 1.5px dashed var(--accent);
@@ -2629,14 +2878,16 @@ body.marquee-active .block-text { cursor: crosshair; }
 
 .social-day-head {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 0 8px 10px;
-  border-bottom: 1px solid var(--border);
+  align-items: baseline;
+  gap: 6px;
+  padding: 8px 8px 0 10px;
+  min-height: 26px;
 }
 
+/* The day name lives in the header row on wide screens; phones stack the days and need it back. */
 .social-day-name {
-  font-size: 11px;
+  display: none;
+  font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -2645,31 +2896,46 @@ body.marquee-active .block-text { cursor: crosshair; }
 
 .social-day-num {
   font-family: var(--serif);
-  font-size: 20px;
+  font-size: 18px;
   line-height: 0.9;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
-.social-day.today .social-day-name,
-.social-day.today .social-day-num { color: var(--accent); }
+.social-day.past .social-day-num { color: var(--faint); }
+
+.social-day.today .social-day-num,
+.social-day.today .social-day-name { color: var(--accent); }
+
+.social-day-month {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
 
 .social-day-body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 8px 6px 10px 8px;
+  padding: 6px 6px 10px 8px;
 }
 
-.social-posts { min-height: 8px; }
+.social-posts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 8px;
+}
 
-/* Post cards, styled like board cards but a size down to fit a day column. */
+/* Post cards, a size down from board cards. Solidity says the stage: an idea is a dotted outline, a
+   draft dashed, a scheduled post a solid card, and a posted one recedes into the record. */
 .social-posts > .block {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 8px 10px;
-  margin-bottom: 8px;
+  border-radius: 8px;
+  padding: 7px 8px;
   box-shadow: var(--shadow);
   transition: box-shadow 0.18s ease, border-color 0.18s ease;
 }
@@ -2683,26 +2949,65 @@ body.marquee-active .block-text { cursor: crosshair; }
 .social-posts .marker { display: none; }
 
 .social-posts .block-text {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.35;
 }
 
 .social-posts .remove { padding-top: 1px; }
 
+.social-posts > .block.post.idea {
+  border-style: dotted;
+  border-color: var(--border-strong);
+  background: transparent;
+  box-shadow: none;
+}
+
+.social-posts > .block.post.idea .block-text { color: var(--muted); }
+.social-posts > .block.post.idea .tag-chip { opacity: 0.65; }
+
+.social-posts > .block.post.draft {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+
+.social-posts > .block.post.posted {
+  background: transparent;
+  box-shadow: none;
+}
+
+.social-posts > .block.post.posted .block-text { color: var(--muted); }
+
+.social-posts > .block.post.unconfirmed { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+
+.social-posts > .block.post.idea:hover,
+.social-posts > .block.post.draft:hover,
+.social-posts > .block.post.posted:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
+}
+
 .social-day .add-input {
   width: 100%;
   padding: 2px 0 0 4px;
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
-/* Platform chips and status under a post's text; the tag popover opens from the chips. */
+/* Thirty-five "+ Post" prompts would shout: today keeps its own, the rest appear as the pointer arrives. */
+@media (hover: hover) {
+  .social-day:not(.today) .add-input { opacity: 0; }
+  .social-day:hover .add-input,
+  .social-day:focus-within .add-input { opacity: 1; }
+}
+
+/* Platform chips and the stage under a post's text; the tag popover opens from the chips. */
 .post-meta {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px 8px;
-  margin-top: 7px;
+  margin-top: 6px;
 }
 
 /* Not stretched like a board card's tag field: the status follows the chips. */
@@ -2727,6 +3032,11 @@ body.marquee-active .block-text { cursor: crosshair; }
   right: 0;
 }
 
+.social-posts .post-meta .tag-chip {
+  font-size: 10.5px;
+  padding: 0 6px;
+}
+
 .post-status {
   display: inline-flex;
   align-items: center;
@@ -2736,6 +3046,7 @@ body.marquee-active .block-text { cursor: crosshair; }
   white-space: nowrap;
 }
 
+.social-posts .post-status { font-size: 10.5px; }
 .post-status:hover { color: var(--text); }
 
 .post-status-dot {
@@ -2743,35 +3054,132 @@ body.marquee-active .block-text { cursor: crosshair; }
   height: 6px;
   border-radius: 50%;
   background: var(--faint);
+  flex-shrink: 0;
+}
+
+.post-status.idea .post-status-dot {
+  background: transparent;
+  border: 1px solid var(--faint);
 }
 
 .post-status.scheduled .post-status-dot { background: var(--accent); }
 .post-status.posted .post-status-dot { background: #30a46c; }
 
-/* Ideas read as cards you can pick up: a wash on hover, and the expand control at the end of the meta row. */
-.social-ideas .block {
-  padding: 2px 8px 3px 6px;
-  margin-left: -6px;
-  border-radius: 8px;
-  transition: background 0.15s ease;
+.post-status.unconfirmed .post-status-dot {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+  border: 1.5px solid var(--accent);
 }
 
-.social-ideas .block:hover { background: var(--hover); }
+/* In a lane, the day a row is pencilled onto. */
+.post-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 
+/* A scheduled post whose day has passed asks, with two one-tap answers. */
+.post-ask {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 5px;
+}
+
+.post-acts {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.post-act {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--muted);
+  background: var(--hover);
+}
+
+.post-act:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.post-act.ok { color: #30a46c; }
+
+.post-act[aria-expanded='true'] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.resched-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 45;
+  width: 224px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow-lift);
+  animation: pop-in 0.16s ease;
+}
+
+.social-day:nth-child(-n + 2) .resched-pop {
+  right: auto;
+  left: 0;
+}
+
+.pop-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--text);
+}
+
+.pop-item:hover { background: var(--hover); }
+
+.pop-date { cursor: pointer; }
+.pop-date > span { white-space: nowrap; }
+.pop-date .idea-date { width: 118px; }
+
+/* Ideas read as cards you can pick up; the expand control sits at the end of the meta row. */
 .post-open {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 1px 4px;
-  border-radius: 5px;
-  font-size: 11px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 6px;
   color: var(--faint);
   opacity: 0;
-  transition: opacity 0.12s ease, color 0.12s ease;
+  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
 }
 
 .post-open.has-notes,
 .post-open:focus-visible { opacity: 1; }
+
 @media (hover: hover) {
   .block:hover .post-open { opacity: 1; }
 }
@@ -2782,6 +3190,35 @@ body.marquee-active .block-text { cursor: crosshair; }
 .post-open:hover { color: var(--text); background: var(--hover); }
 
 .post-notes { color: var(--muted); }
+
+/* The gutter beside each week: committed posts per platform against its target. */
+.social-gutter {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 0 0 12px;
+  border-left: 1px solid var(--border);
+}
+
+.social-tally {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.social-tally i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  flex-shrink: 0;
+}
+
+.social-tally i.met { background: currentColor; }
 
 /* ————— idea mode: one idea opened into a window of its own ————— */
 .idea-overlay { padding: 24px 16px; }
@@ -2953,40 +3390,130 @@ body.marquee-active .block-text { cursor: crosshair; }
 .tag-target::placeholder { color: var(--faint); }
 .tag-target:focus { border-color: var(--accent); }
 
-/* Phones: the week stacks day by day, the numeral beside the cards. */
+/* Phones: one lane at a time behind a switch, and the weeks as an agenda of the days that have posts. */
 @media (max-width: 760px) {
-  .social-grid {
+  .social { gap: 18px; }
+  /* The count would squeeze the title; the lane switch carries the numbers here. */
+  .kind-social .view-meta { display: none; }
+  .social-lane-tabs {
+    display: flex;
+    padding: 3px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .social-lane-tabs button {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 38px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .social-lane-tabs button[aria-selected='true'] {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+    font-weight: 500;
+  }
+  .social-lane-tabs button[aria-selected='true'] .lane-count {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .social-lanes {
+    display: block;
+    margin-top: -8px;
+  }
+  .social-lane {
+    padding: 0;
+    border: none;
+    background: none;
+  }
+  .social-lane.off { display: none; }
+  /* The switch above carries the title and the count. */
+  .social-lane-head { display: none; }
+  .social-lane .block.lane-row {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px 12px 11px;
+    min-height: 44px;
+  }
+  .social-lane .lane-row > .post-meta {
+    grid-column: 1;
+    margin-top: 6px;
+  }
+  .social-lane .lane-row .block-text { font-size: 14px; }
+  .social-dow,
+  .social-legend { display: none; }
+  .social-week {
     display: flex;
     flex-direction: column;
-    border-bottom: none;
+    border-top: none;
+  }
+  .social-week:last-child { border-bottom: none; }
+  .social-week-label {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    order: -2;
+    margin: 18px 0 4px;
+  }
+  .social-week-range {
+    font-size: 11.5px;
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+  }
+  .social-gutter {
+    order: -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    padding: 0 0 6px;
+    border-left: none;
   }
   .social-day {
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr);
-    gap: 10px;
-    min-height: 44px;
-    padding: 8px 6px 8px 4px;
+    gap: 8px;
+    min-height: 0;
+    padding: 9px 6px 11px 4px;
     border-left: none;
     border-top: 1px solid var(--border);
   }
-  .social-grid::after {
-    content: '';
-    border-top: 1px solid var(--border);
+  .social-day.empty:not(.today) { display: none; }
+  .social-day.weekend { background: none; }
+  .social-day.today {
+    border-radius: 10px;
+    border-top-color: transparent;
   }
-  .social-day.today { border-radius: 6px; }
-  .social-day.weekend { background: color-mix(in srgb, var(--text) 3%, transparent); }
-  .social-day.weekend .social-day-body { background: none; }
+  .social-day.today + .social-day { border-top-color: transparent; }
   .social-day-head {
-    padding: 2px 0 0;
-    border-bottom: none;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 1px 0 0;
+    min-height: 0;
   }
-  .social-day-num { font-size: 17px; }
+  .social-day-name { display: block; }
+  .social-day-num { font-size: 22px; }
   .social-day-body { padding: 0; }
-  .social-tally {
-    margin-left: 0;
-    width: 100%;
-    white-space: normal;
+  .social-posts .block-text { font-size: 13.5px; }
+  .social-posts .post-status,
+  .social-posts .post-meta .tag-chip { font-size: 11px; }
+  .social-day .add-input { opacity: 1; }
+  .post-act {
+    width: 44px;
+    height: 36px;
+    border-radius: 8px;
   }
+  .resched-pop,
+  .social-day:nth-child(-n + 2) .resched-pop {
+    right: 0;
+    left: auto;
+  }
+  .confirm-pop { width: min(340px, calc(100vw - 32px)); }
 }
 
 /* ————— new page panel ————— */

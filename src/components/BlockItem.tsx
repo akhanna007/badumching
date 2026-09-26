@@ -182,9 +182,11 @@ interface AddBlockProps {
   /** Block type created for plain text (markdown prefixes still win). */
   defaultType?: BlockType
   placeholder?: string
+  /** Extra properties every block added here starts with (a social post's stage, say). */
+  extra?: Partial<Block>
 }
 
-export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+ Add' }: AddBlockProps) {
+export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+ Add', extra }: AddBlockProps) {
   const addBlock = useStore((s) => s.addBlock)
   const insertBlocks = useStore((s) => s.insertBlocks)
   const [text, setText] = useState('')
@@ -209,7 +211,7 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
           const parsed = parseQuickAdd(text.trim(), defaultType)
           // "Write the docs 2h" → a to-do that will take two hours.
           const timed = parsed.type === 'todo' ? stripDuration(parsed.text) : { text: parsed.text }
-          addBlock(loc, esc(timed.text), parsed.type, parentId, timed.minutes ? { minutes: timed.minutes } : undefined)
+          addBlock(loc, esc(timed.text), parsed.type, parentId, timed.minutes || extra ? { ...extra, ...(timed.minutes ? { minutes: timed.minutes } : {}) } : undefined)
           setText('')
         }
         if (e.key === 'ArrowUp' && e.currentTarget.selectionStart === 0) {
@@ -342,9 +344,11 @@ interface Props {
   hideChildren?: boolean
   /** Pick the block up from anywhere on its row except the text, not only the handle. */
   grabAnywhere?: boolean
+  /** Extra classes on the row, for a host that styles blocks by their state (a social post's stage). */
+  className?: string
 }
 
-export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren, grabAnywhere }: Props) {
+export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren, grabAnywhere, className }: Props) {
   const insertAfter = useStore((s) => s.insertAfter)
   const insertBlocks = useStore((s) => s.insertBlocks)
   const spliceAfter = useStore((s) => s.spliceAfter)
@@ -844,7 +848,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
 
   return (
     <li
-      className={'block type-' + block.type + (block.done ? ' done' : '') + (block.eventId ? ' event' : '')}
+      className={'block type-' + block.type + (block.done ? ' done' : '') + (block.eventId ? ' event' : '') + (className ? ' ' + className : '')}
       data-block-id={block.id}
       data-ref={loc ? JSON.stringify({ id: block.id, loc, parentId }) : undefined}
       // A selected row can be picked up anywhere, not only by its handle.
