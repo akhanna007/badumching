@@ -26,7 +26,9 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
   confirm_posts (scheduled posts whose day passed: all, some, or all but some, marked posted),
   set_target (posts a week a platform aims for); dates as YYYY-MM-DD, today, tomorrow, a weekday, or "next day with room";
   plan_campaign (the posts around a talk or a launch: announce, teaser, day-of, recap, write-up, as drafts on working
-  days with a note on each one's role; describes the plan until confirmed)
+  days with a note on each one's role; describes the plan until confirmed),
+  mine_ideas (things to post about from finished to-dos, journal lines and goals that moved, weightiest first with a
+  platform each; lists them, then files the picks into Ideas with a note pointing back at the source)
 - Gantt timelines: add_task, edit_task, delete_task, create_workback (schedules a board's cards
   backwards from a due date on working days, using their estimates and dependencies)
 - Pages: create_page, delete_page

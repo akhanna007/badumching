@@ -6,6 +6,7 @@ import { ACCENTS } from './components/Sidebar'
 import { canStartNextWeek, carryCount, dayDate, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate, weekStart } from './week'
 import {
   BEAT_KEYS,
+  NEWSLETTER_LIKE,
   PLATFORMS_FIELD,
   STAGES,
   STATUS_FIELD,
@@ -19,12 +20,14 @@ import {
   stageOf,
   stateOf,
   unconfirmed,
+  weekCounts,
   weekTally,
   withStage,
   type BeatKey,
   type Placed,
   type Stage,
 } from './social'
+import { SOURCE_FIELD, mineIdeas, minedSources, type Candidate } from './mine'
 import { importWeekMeetings } from './calendar'
 import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
 import { plainText } from './text'
@@ -514,6 +517,21 @@ function postDate(value: string, list: List, post: Block): string {
 }
 
 const fmtPostDay = (iso: string) => parseISODate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+
+/**
+ * The platform to suggest for something mined: long-form material goes to a newsletter when the
+ * page has one, the rest to the platform with the most room under its target this week.
+ */
+function suggestPlatform(list: List, c: Candidate, today: string): string | undefined {
+  const tags = currentList(list.id).tags ?? []
+  if (!tags.length) return undefined
+  const letters = tags.filter((t) => NEWSLETTER_LIKE.test(t.name))
+  const social = tags.filter((t) => !NEWSLETTER_LIKE.test(t.name))
+  const pool = c.longForm && letters.length ? letters : social.length ? social : tags
+  const counts = weekCounts(list, weekStart(), today)
+  const room = (t: { id: string; target?: number }) => (t.target ?? 0) - (counts.get(t.id) ?? 0)
+  return [...pool].sort((a, b) => room(b) - room(a))[0].name
+}
 
 /** "day of", "write-up", "announcement" and the like → the beat they mean. */
 function beatKey(raw: string): BeatKey {
@@ -2109,6 +2127,82 @@ const RAW_SPECS: ToolSpec[] = [
       useStore.getState().setTagTarget(list.id, id, n || undefined)
       const shown = currentList(list.id).tags?.find((t) => t.id === id)?.name ?? name
       return n ? `${shown} now aims for ${n} ${n === 1 ? 'post' : 'posts'} a week on ${list.name}.` : `${shown} has no weekly target on ${list.name} now.`
+    },
+  },
+  {
+    name: 'mine_ideas',
+    description:
+      'Find things worth posting about in what the planner already knows: to-dos finished this week and the weeks before, journal lines, and goals that moved, weightiest first (a goal, an estimate, notes), each with a platform to suggest. Without confirmed it only lists them: offer the user a hook for each, then call again with confirmed: true and picks to file the chosen ones into Ideas on the social page, each with a note on where it came from.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        page: { type: 'string', description: 'The social media page. Optional when there is only one.' },
+        weeks: { type: 'number', description: 'How many past weeks to look back over besides this one. Defaults to 3, at most 12.' },
+        limit: { type: 'number', description: 'How many to list. Defaults to 8, at most 15.' },
+        picks: {
+          type: 'array',
+          description: 'With confirmed: the ones to file, in order.',
+          items: {
+            type: 'object',
+            properties: {
+              pick: { type: 'string', description: 'The number or the id from the list.' },
+              text: { type: 'string', description: 'The idea reworded as a hook. Defaults to the listed text.' },
+              platforms: { type: 'string', description: 'Comma-separated platform names. Defaults to the suggestion.' },
+            },
+            required: ['pick'],
+          },
+        },
+        confirmed: { type: 'boolean', description: 'true to file the picks. Leave it out to get the list first.' },
+      },
+    },
+    annotations: { consequentialHint: true },
+    execute: ({ page, weeks, limit, picks, confirmed }) => {
+      const list = socialPage(str(page))
+      const back = str(weeks).trim() === '' ? 3 : Number(weeks)
+      if (!Number.isInteger(back) || back < 0 || back > 12) throw new ToolError('weeks must be a whole number from 0 to 12.')
+      const max = str(limit).trim() === '' ? 8 : Number(limit)
+      if (!Number.isInteger(max) || max < 1 || max > 15) throw new ToolError('limit must be a whole number from 1 to 15.')
+      const today = toISODate(new Date())
+      const all = mineIdeas(useStore.getState().data, { weeks: back, used: minedSources(currentList(list.id)) })
+      const shown = all.slice(0, max)
+      const span = back ? `this week and the ${back === 1 ? 'one' : back} before it` : 'this week'
+      if (!shown.length) throw new ToolError(`Nothing to mine from ${span}: no finished to-dos, journal lines or goal progress that ${list.name} has not already turned into an idea. Try more weeks.`)
+      const suggest = (c: Candidate) => suggestPlatform(list, c, today)
+
+      if (confirmed !== true) {
+        const lines = [`${shown.length} things you could post about, from ${span}:`]
+        shown.forEach((c, i) => {
+          const p = suggest(c)
+          lines.push(`${i + 1}. "${c.text}" · ${c.source}${p ? ` · ${p}` : ''} (id ${shortId(c.id)})`)
+        })
+        if (all.length > shown.length) lines.push(`${all.length - shown.length} more behind these; raise limit to see them.`)
+        lines.push('Nothing is filed yet. Offer the user a hook for each, then call again with confirmed: true and picks (number or id, with text and platforms if reworded) for the ones they want.')
+        return lines.join('\n')
+      }
+
+      const wanted = Array.isArray(picks) ? (picks as Args[]) : []
+      if (!wanted.length) throw new ToolError('With confirmed, say which to file: picks: [{ pick: "1" }, …], using the numbers or ids from the list.')
+      const filed: string[] = []
+      const taken = new Set<string>()
+      for (const w of wanted) {
+        const key = str(w.pick).trim()
+        const n = Number(key)
+        const c = Number.isInteger(n) && n >= 1 && n <= shown.length ? shown[n - 1] : all.find((x) => x.id === key || x.id.startsWith(key.toLowerCase()))
+        if (!c) throw new ToolError(`"${key}" is not in the list. Use a number from 1 to ${shown.length}, or an id the list shows.`)
+        if (taken.has(c.id)) continue
+        taken.add(c.id)
+        const text = str(w.text).trim() || c.text
+        const platform = str(w.platforms).trim() || suggest(c) || ''
+        const ids = platform ? resolvePlatforms(list, platform) : []
+        const block: Block = {
+          ...newBlock('bullet', esc(text)),
+          fields: { [PLATFORMS_FIELD]: ids.join(','), [STATUS_FIELD]: 'idea', [SOURCE_FIELD]: c.id },
+          children: [c.note, ...c.lines].map((l) => newBlock('text', esc(l))),
+        }
+        useStore.getState().insertBlocks({ kind: 'list', listId: list.id }, undefined, [block], undefined, false)
+        filed.push(`"${text}"${platform ? ` [${platform}]` : ''} (id ${shortId(block.id)})`)
+      }
+      return `Filed ${filed.length} into Ideas on ${list.name}: ${filed.join('; ')}. Each carries a note on where it came from.`
     },
   },
   {

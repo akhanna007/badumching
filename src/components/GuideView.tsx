@@ -206,6 +206,13 @@ const SPECIAL: Special[] = [
     ],
   },
   {
+    title: 'Mine the week',
+    blurb:
+      'Reads what the planner already knows, the to-dos you finished this week and in the weeks before, your journal lines and the goals that moved, and proposes things to post about, weightiest first, each with a platform. The ones you pick are filed into Ideas on the social page with a note pointing back at where they came from.',
+    tools: ['mine_ideas', 'add_post'],
+    prompts: ['What could I post about?', 'Mine the last six weeks for post ideas.', 'File the first three, the merge one for Substack.'],
+  },
+  {
     title: 'Plan a campaign',
     blurb:
       'Lays the posts around a talk or a launch onto the social calendar: an announcement two weeks out, a teaser a week out, a post on the day, a recap two days after, and a write-up a week after on the newsletter. Each lands as a draft with a note on its role, on working days, and the plan is read back before anything is added.',
