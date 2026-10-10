@@ -289,7 +289,7 @@ function describe(b: Block): string {
     b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'number' ? '1.' : b.type === 'h1' || b.type === 'h2' ? '#' : b.type === 'image' ? '[image]' : b.type === 'table' ? '[table]' : b.type === 'goal' ? '◎' : '–'
   const { minutes, assumed } = blockMinutes(b)
   const goal = goalById(useStore.getState().data, b.goalId)
-  return `${mark} ${t}${minutes ? ` (${assumed ? '~' : ''}${formatMinutes(minutes)})` : ''}${goal ? ` [goal: ${goal.name}]` : ''}`
+  return `${mark} ${t}${minutes ? ` (${assumed ? '~' : ''}${formatMinutes(minutes)})` : ''}${goal ? ` [goal: ${goal.label}]` : ''}`
 }
 
 /** A goal by what the user called it; misses list what exists, and none at all says how to start. */
@@ -299,12 +299,27 @@ function resolveGoal(name: string): Goal {
   if (!all.length) {
     throw new ToolError('There are no goals yet. Open a page, press "Use for goals" in its header, and add Goal blocks to it (type / then Goal).')
   }
-  if (!q) throw new ToolError(`Say which goal: ${all.map((g) => `"${g.name}"`).join(', ')}.`)
-  const exact = all.filter((g) => g.name.toLowerCase() === q)
-  const hits = exact.length ? exact : all.filter((g) => g.name.toLowerCase().includes(q))
+  if (!q) throw new ToolError(`Say which goal: ${all.map((g) => `"${g.label}"`).join(', ')}.`)
+  const one = (hits: Goal[]) => (hits.length === 1 ? hits[0] : undefined)
+  const exact = one(all.filter((g) => g.name.toLowerCase() === q)) ?? one(all.filter((g) => g.label.toLowerCase() === q))
+  if (exact) return exact
+  // Two pages with a "Launch" each: "Launch on Q4 plan", "Launch · Q4 plan" or "Launch (Q4 plan)" picks one.
+  const qualified = /^(.+?)\s*(?:\((.+)\)|·\s*(.+)|\bon\s+(.+))$/.exec(q)
+  if (qualified) {
+    const goalName = qualified[1].trim()
+    const pageName = (qualified[2] ?? qualified[3] ?? qualified[4]).trim()
+    const onPage = one(all.filter((g) => g.name.toLowerCase() === goalName && g.page.toLowerCase().includes(pageName)))
+    if (onPage) return onPage
+  }
+  const hits = all.filter((g) => g.label.toLowerCase().includes(q))
   if (hits.length === 1) return hits[0]
-  if (hits.length > 1) throw new ToolError(`"${name}" matches ${hits.length} goals: ${hits.map((g) => `"${g.name}"`).join(', ')}. Use more of the name.`)
-  throw new ToolError(`No goal matching "${name}". Goals: ${all.map((g) => `"${g.name}"`).join(', ')}.`)
+  if (hits.length > 1) {
+    const shared = hits.some((g) => g.label !== g.name)
+    throw new ToolError(
+      `"${name}" matches ${hits.length} goals: ${hits.map((g) => `"${g.label}"`).join(', ')}. ${shared ? `Name the page too, like "${hits[0].name} on ${hits[0].page}".` : 'Use more of the name.'}`,
+    )
+  }
+  throw new ToolError(`No goal matching "${name}". Goals: ${all.map((g) => `"${g.label}"`).join(', ')}.`)
 }
 
 /** " (5h of 8h, over by 1h: 3h meetings, 2h to-dos)" for a day with hours on it. */
@@ -465,7 +480,7 @@ function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   // On the goal's own page, an item for it goes under that goal; it reaches the week only when moved there.
   const underGoal = !!g && place.loc.kind === 'list' && place.loc.listId === g.pageId
   const block: Block = { ...newBlock(kind, esc(t)), ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
-  return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.name, underGoal }
+  return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.label, underGoal }
 }
 
 const describeAdded = (p: Prepared) =>
@@ -974,7 +989,7 @@ const RAW_SPECS: ToolSpec[] = [
       }
       const target = resolveGoal(g)
       useStore.getState().updateBlock(f.ref.loc, f.ref.id, { goalId: target.id }, f.ref.parentId)
-      return `"${plain(f.block.text)}" on ${f.where} now serves "${target.name}".`
+      return `"${plain(f.block.text)}" on ${f.where} now serves "${target.label}".`
     },
   },
   {
@@ -1012,9 +1027,9 @@ const RAW_SPECS: ToolSpec[] = [
       }
       const b = goalBalance(goalList, w, earlier)
       const rows = b.goals.map((s) => {
-        if (s.starving) return `◎ ${s.goal.name} — nothing planned${s.lastTouched ? ` · last touched ${formatWeekShort(s.lastTouched)}` : ' · never touched'}`
+        if (s.starving) return `◎ ${s.goal.label} — nothing planned${s.lastTouched ? ` · last touched ${formatWeekShort(s.lastTouched)}` : ' · never touched'}`
         const share = b.totalDoneMinutes && s.doneMinutes ? ` · ${Math.round((s.doneMinutes / b.totalDoneMinutes) * 100)}% of finished time` : ''
-        return `◎ ${s.goal.name} — finished ${formatMinutes(s.doneMinutes)} (${s.doneCount} done)${share} · open ${formatMinutes(s.openMinutes)} (${s.openCount})`
+        return `◎ ${s.goal.label} — finished ${formatMinutes(s.doneMinutes)} (${s.doneCount} done)${share} · open ${formatMinutes(s.openMinutes)} (${s.openCount})`
       })
       return `${describeBalance(b, when)}\n\n${rows.join('\n')}${b.unlinkedDoneCount ? `\nNot on a goal — finished ${formatMinutes(b.unlinkedDoneMinutes)} (${b.unlinkedDoneCount} done)` : ''}`
     },
@@ -1032,7 +1047,7 @@ const RAW_SPECS: ToolSpec[] = [
     execute: ({ goal }) => {
       const g = resolveGoal(str(goal))
       const { data } = useStore.getState()
-      const lines: string[] = [`◎ ${g.name} (id ${shortId(g.id)})`]
+      const lines: string[] = [`◎ ${g.label} (id ${shortId(g.id)})`]
       const item = (b: Block) => `${describe(b).replace(/ \[goal:[^\]]*\]$/, '')} (id ${shortId(b.id)})`
 
       const links = weekLinks(data.week, g.id)
@@ -1118,7 +1133,7 @@ const RAW_SPECS: ToolSpec[] = [
         useStore.getState().addBlock(place.loc, esc(text), 'todo', undefined, extra)
         added.push(`"${text}" on ${place.label}${minutes ? ` (${formatMinutes(minutes)})` : ''}`)
       }
-      return `Added for "${g.name}": ${added.join('; ')}.`
+      return `Added for "${g.label}": ${added.join('; ')}.`
     },
   },
   {
@@ -1154,7 +1169,7 @@ const RAW_SPECS: ToolSpec[] = [
         const b = f.block
         const goal = goalById(data, b.goalId)
         const { minutes } = blockMinutes(b)
-        const bits = [weeksLabel(carryCount(b)), f.where, minutes ? formatMinutes(minutes) : null, goal ? `goal: ${goal.name}` : null].filter(Boolean)
+        const bits = [weeksLabel(carryCount(b)), f.where, minutes ? formatMinutes(minutes) : null, goal ? `goal: ${goal.label}` : null].filter(Boolean)
         lines.push(`${i + 1}. "${plain(b.text)}" · ${bits.join(' · ')} (id ${shortId(b.id)})`)
       })
       if (stale.length > max) lines.push(`… and ${stale.length - max} more; raise limit to see them.`)
@@ -1178,7 +1193,7 @@ const RAW_SPECS: ToolSpec[] = [
           const goal = goalById(data, r.goalId)
           const instances = (['mon', 'tue', 'wed', 'thu', 'fri'] as DayKey[]).flatMap((d) => data.week.days[d].filter((b) => b.routineId === r.id))
           const done = instances.filter((b) => b.done).length
-          return `↻ ${plain(r.text)}${r.minutes ? ` (${formatMinutes(r.minutes)})` : ''}${goal ? ` [goal: ${goal.name}]` : ''} · every weekday · this week ${done} of ${instances.length} done (id ${shortId(r.id)})`
+          return `↻ ${plain(r.text)}${r.minutes ? ` (${formatMinutes(r.minutes)})` : ''}${goal ? ` [goal: ${goal.label}]` : ''} · every weekday · this week ${done} of ${instances.length} done (id ${shortId(r.id)})`
         })
         .join('\n')
     },
@@ -1206,7 +1221,7 @@ const RAW_SPECS: ToolSpec[] = [
       const dup = data.routines.find((r) => plain(r.text).toLowerCase() === t.toLowerCase())
       if (dup) throw new ToolError(`"${t}" already repeats every weekday. edit_routine changes it; remove_routine stops it.`)
       const id = useStore.getState().addRoutine(esc(t), { ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) })
-      return `"${t}" now repeats every weekday${minutes ? `, ${formatMinutes(minutes)} each` : ''}${g ? `, for the goal "${g.name}"` : ''}: it is on this week's Monday to Friday and comes back each Monday (id ${shortId(id)}).`
+      return `"${t}" now repeats every weekday${minutes ? `, ${formatMinutes(minutes)} each` : ''}${g ? `, for the goal "${g.label}"` : ''}: it is on this week's Monday to Friday and comes back each Monday (id ${shortId(id)}).`
     },
   },
   {
@@ -1251,7 +1266,7 @@ const RAW_SPECS: ToolSpec[] = [
         } else {
           const g = resolveGoal(gq)
           patch.goalId = g.id
-          changes.push(`it serves "${g.name}"`)
+          changes.push(`it serves "${g.label}"`)
         }
       }
       if (!changes.length) throw new ToolError('Give new text, an estimate, a goal, or a mix of them.')
@@ -1460,7 +1475,7 @@ const RAW_SPECS: ToolSpec[] = [
         }
       }
 
-      const what = [words.length ? `"${words.join(' ')}"` : null, g ? `goal "${g.name}"` : null, want !== 'any' ? want : null].filter(Boolean).join(', ')
+      const what = [words.length ? `"${words.join(' ')}"` : null, g ? `goal "${g.label}"` : null, want !== 'any' ? want : null].filter(Boolean).join(', ')
       const span = lo || hi ? ` between ${lo || 'the start'} and ${hi || 'now'}` : ''
       if (!hits.length) return `Nothing matches ${what}${span}${dated && scope !== 'archive' && scope !== 'week' ? ' (page items have no dates, so a date range skips them)' : ''}.`
       const lines = [`${hits.length} hit${hits.length === 1 ? '' : 's'} for ${what}${span}: ${inWeek} this week, ${inArchive} in past weeks, ${onPages} on pages.`]

@@ -1008,7 +1008,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
               <button
                 className={'goal-tag' + (goalMarker === 'plain' ? ' plain' : '')}
                 style={goalMarker === 'tag' ? ({ '--goal': goal.hue } as CSSProperties) : undefined}
-                title={`Goal: ${goal.name}`}
+                title={`Goal: ${goal.label}`}
                 onClick={() => setTypeMenu(true)}
               >
                 {goal.name}
@@ -1151,7 +1151,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
                 }}
               >
                 <span className="goal-swatch" style={{ background: g.hue }} aria-hidden="true" />
-                {g.name}
+                {g.label}
               </button>
             ))}
             <div className="menu-hint-row">Enter links it · Esc keeps typing</div>

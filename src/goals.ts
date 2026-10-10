@@ -15,10 +15,17 @@ export interface Goal {
   block: Block
   /** The goal's name as plain text. */
   name: string
+  /**
+   * The name to show and match: the name alone, or "name · page" when another goal on another
+   * page has the same name, so two "Launch" goals can be told apart.
+   */
+  label: string
   /** The goal's colour, from the tag palette. */
   hue: string
   /** The goals page it sits on. */
   pageId: string
+  /** That page's name. */
+  page: string
 }
 
 /** A page marked "Use for goals", or the one the older single-page setting names. */
@@ -41,27 +48,42 @@ function hueIndex(id: string): number {
 
 export const goalHue = (b: Block): string => TAG_COLORS[(b.hue ?? hueIndex(b.id)) % TAG_COLORS.length]
 
-function collect(blocks: Block[], pageId: string, out: Goal[]) {
+function collect(blocks: Block[], page: List, out: Goal[]) {
   for (const b of blocks) {
     if (b.type === 'goal') {
-      out.push({ id: b.id, block: b, name: plainText(b.text).trim() || 'Untitled goal', hue: goalHue(b), pageId })
+      const name = plainText(b.text).trim() || 'Untitled goal'
+      out.push({ id: b.id, block: b, name, label: name, hue: goalHue(b), pageId: page.id, page: page.name })
     }
-    if (b.children?.length) collect(b.children, pageId, out)
+    if (b.children?.length) collect(b.children, page, out)
   }
 }
 
-let cache: { pages: { id: string; items: Block[] }[]; list: Goal[] } | null = null
+/** Goals that share a name with one on another page take their page into their label. */
+function labelled(list: Goal[]): Goal[] {
+  const pagesByName = new Map<string, Set<string>>()
+  for (const g of list) {
+    const key = g.name.toLowerCase()
+    pagesByName.set(key, (pagesByName.get(key) ?? new Set()).add(g.pageId))
+  }
+  return list.map((g) => ((pagesByName.get(g.name.toLowerCase())?.size ?? 0) > 1 ? { ...g, label: `${g.name} · ${g.page}` } : g))
+}
+
+let cache: { pages: { id: string; name: string; items: Block[] }[]; list: Goal[] } | null = null
 
 /** Every goal on every goals page, in page order. The same array comes back until one of those pages changes, so selectors stay stable. */
 export function goals(data: AppData): Goal[] {
   const pages = goalsPages(data)
-  if (cache && cache.pages.length === pages.length && pages.every((p, i) => p.id === cache!.pages[i].id && p.items === cache!.pages[i].items)) {
+  if (
+    cache &&
+    cache.pages.length === pages.length &&
+    pages.every((p, i) => p.id === cache!.pages[i].id && p.name === cache!.pages[i].name && p.items === cache!.pages[i].items)
+  ) {
     return cache.list
   }
   const list: Goal[] = []
-  for (const p of pages) collect(p.items, p.id, list)
-  cache = { pages: pages.map((p) => ({ id: p.id, items: p.items })), list }
-  return list
+  for (const p of pages) collect(p.items, p, list)
+  cache = { pages: pages.map((p) => ({ id: p.id, name: p.name, items: p.items })), list: labelled(list) }
+  return cache.list
 }
 
 export const goalById = (data: AppData, id?: string): Goal | undefined =>
@@ -240,17 +262,17 @@ export function describeBalance(b: Balance, when = 'this week'): string {
   if (b.totalDoneMinutes > 0) {
     const parts = withTime.map((s, i) =>
       i === 0
-        ? `${pct(s.doneMinutes, b.totalDoneMinutes)} of your finished time went to ${s.goal.name} (${formatMinutes(s.doneMinutes)}, ${s.doneCount} done)`
-        : `${s.goal.name} got ${formatMinutes(s.doneMinutes)} (${s.doneCount} done)`,
+        ? `${pct(s.doneMinutes, b.totalDoneMinutes)} of your finished time went to ${s.goal.label} (${formatMinutes(s.doneMinutes)}, ${s.doneCount} done)`
+        : `${s.goal.label} got ${formatMinutes(s.doneMinutes)} (${s.doneCount} done)`,
     )
-    for (const s of countOnly) parts.push(`${s.goal.name} had ${s.doneCount} done with no estimate`)
-    for (const s of nothingDone) parts.push(`${s.goal.name} got nothing`)
+    for (const s of countOnly) parts.push(`${s.goal.label} had ${s.doneCount} done with no estimate`)
+    for (const s of nothingDone) parts.push(`${s.goal.label} got nothing`)
     lines.push(list(parts) + '.')
     if (b.unlinkedDoneMinutes > 0) {
       lines.push(`${pct(b.unlinkedDoneMinutes, b.totalDoneMinutes)} (${formatMinutes(b.unlinkedDoneMinutes)}, ${b.unlinkedDoneCount} done) wasn't on any goal.`)
     }
   } else if (b.totalDoneCount > 0) {
-    const parts = countOnly.map((s) => `${s.goal.name} ${s.doneCount}`)
+    const parts = countOnly.map((s) => `${s.goal.label} ${s.doneCount}`)
     if (b.unlinkedDoneCount) parts.push(`not on a goal ${b.unlinkedDoneCount}`)
     lines.push(`Finished ${when} by count, since none of it had an estimate: ${parts.join(', ')}.`)
   } else {
@@ -259,7 +281,7 @@ export function describeBalance(b: Balance, when = 'this week'): string {
   const starving = b.goals.filter((s) => s.starving)
   if (starving.length) {
     lines.push(
-      `Nothing planned ${when} for ${list(starving.map((s) => `${s.goal.name} (${s.lastTouched ? `last touched ${formatWeekShort(s.lastTouched)}` : 'never'})`))}.`,
+      `Nothing planned ${when} for ${list(starving.map((s) => `${s.goal.label} (${s.lastTouched ? `last touched ${formatWeekShort(s.lastTouched)}` : 'never'})`))}.`,
     )
   } else {
     lines.push(`Every goal had something on the week.`)
