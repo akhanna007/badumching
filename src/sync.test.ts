@@ -221,7 +221,7 @@ const H = vi.hoisted(() => {
   }
 })
 
-vi.mock('./supabase', () => ({ supabase: H.proxy }))
+vi.mock('./supabase', () => ({ supabase: H.proxy, openedFromSignInLink: false, signInLinkError: null }))
 vi.mock('./covers', () => ({
   isDataUrl: (s: unknown) => typeof s === 'string' && s.startsWith('data:'),
   migrateCovers: async () => null,

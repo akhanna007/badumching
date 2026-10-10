@@ -1,5 +1,17 @@
 import { useState } from 'react'
-import { contentCount, listBackups, restoreBackup, signIn, signInWithEmailToken, signOut, useSync, type Backup } from '../sync'
+import {
+  contentCount,
+  isStandalone,
+  listBackups,
+  offerHandoff,
+  onTouchScreen,
+  restoreBackup,
+  signIn,
+  signInWithEmailToken,
+  signOut,
+  useSync,
+  type Backup,
+} from '../sync'
 
 function since(ms: number | null): string {
   if (!ms) return ''
@@ -22,6 +34,9 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
   const [verifyError, setVerifyError] = useState<string | null>(null)
   const [backups, setBackups] = useState<Backup[]>(() => listBackups())
   const [restored, setRestored] = useState<number | null>(null)
+  // Inside the installed app the email's link cannot land here, so the code is the way in.
+  const standalone = isStandalone()
+  const phoneBrowser = !standalone && onTouchScreen()
 
   const send = async () => {
     setSending(true)
@@ -82,8 +97,9 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
               }}
             />
             <p className="field-help">
-              You’ll get a link that signs you in, no password. Whatever is on this device now becomes the
-              synced copy if the account is new.
+              {standalone
+                ? 'You’ll get an email with a code to type here, no password. Whatever is on this device now becomes the synced copy if the account is new.'
+                : 'You’ll get a link that signs you in, no password. Whatever is on this device now becomes the synced copy if the account is new.'}
             </p>
             {sendError && <p className="field-help error">{sendError}</p>}
           </div>
@@ -91,16 +107,25 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
 
         {status === 'signed-out' && sent && (
           <div className="field">
-            <label>Check your email</label>
-            <p className="field-help">
-              A sign-in link is on its way to <strong>{address.trim()}</strong>. In a browser, opening it brings
-              you straight back here, signed in.
-            </p>
-            <p className="field-help">
-              In the app on a phone, the link opens Safari instead, so bring it here by hand: long-press the link
-              in the email, choose <strong>Copy Link</strong>, and paste it below. A link works once, so copy it
-              rather than tapping it. If the email shows a code, that works here too.
-            </p>
+            <label>{standalone ? 'Type the code from the email' : 'Check your email'}</label>
+            {standalone ? (
+              <>
+                <p className="field-help">
+                  An email is on its way to <strong>{address.trim()}</strong>. Type its code below. Tapping the link in
+                  the email opens the browser instead of this app; if that happens, the browser offers a code to copy,
+                  and that pastes here too.
+                </p>
+                <p className="field-help">
+                  Email with a link only? Long-press the link, choose <strong>Copy Link</strong>, and paste it here. A
+                  link works once, so copy it rather than tapping it.
+                </p>
+              </>
+            ) : (
+              <p className="field-help">
+                A sign-in link is on its way to <strong>{address.trim()}</strong>. Opening it brings you straight back
+                here, signed in. Or type the code from the email below.
+              </p>
+            )}
             <input
               className="text-field"
               autoComplete="one-time-code"
@@ -108,7 +133,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
               autoCorrect="off"
               spellCheck={false}
               value={code}
-              placeholder="Paste the link, or type the code"
+              placeholder={standalone ? 'Code, or the pasted link' : 'Code from the email'}
               onChange={(e) => setCode(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && code.trim()) void verify()
@@ -134,6 +159,22 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
                 </>
               )}
             </p>
+            {phoneBrowser && (
+              <>
+                <p className="field-help">
+                  Using badumching from your Home Screen? The app keeps its own sign-in, so hand this one over to it.
+                </p>
+                <button
+                  className="ghost-btn"
+                  onClick={() => {
+                    offerHandoff()
+                    onClose()
+                  }}
+                >
+                  Hand this sign-in to the app
+                </button>
+              </>
+            )}
           </div>
         )}
 

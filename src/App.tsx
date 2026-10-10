@@ -12,6 +12,8 @@ import { SelectionBar } from './components/SelectionBar'
 import { Marquee } from './components/Marquee'
 import { WebMcpTools } from './components/WebMcpTools'
 import { Toast } from './components/Toast'
+import { HandoffSheet } from './components/Handoff'
+import { signInLinkError } from './supabase'
 import { GuideView } from './components/GuideView'
 import { Assistant } from './components/Assistant'
 import { importWeekMeetings } from './calendar'
@@ -53,6 +55,13 @@ export default function App() {
   const redo = useStore((s) => s.redo)
   const lastChangeWasTyping = useStore((s) => s.lastChangeWasTyping)
   const pendingId = useStore((s) => pendingReview(s.data)?.id ?? null)
+
+  // The sign-in link that opened this page was no good (used already, or expired): say so rather than land silently.
+  useEffect(() => {
+    if (!signInLinkError) return
+    const { notify, requestPanel } = useStore.getState()
+    notify('That sign-in link has expired or was already used. Send a new one.', { label: 'Sign in', run: () => requestPanel('sync') })
+  }, [])
 
   // Multi-block selection clears on Escape or any click away from the handles/menus.
   // ⌘Z / ⇧⌘Z step the document back and forward; while typing, the field's own undo takes precedence.
@@ -191,6 +200,7 @@ export default function App() {
       <Marquee />
       <ReviewView />
       <Toast />
+      <HandoffSheet />
       <WeekCelebration />
       <CommandPalette />
       <WebMcpTools />

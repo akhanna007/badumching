@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import type { AppData } from './types'
-import { supabase } from './supabase'
+import { openedFromSignInLink, supabase } from './supabase'
 import { storage } from './storage'
 import { useStore } from './store'
 import { migrate, rolloverIfNeeded } from './week'
@@ -33,6 +33,11 @@ interface SyncState {
   syncedAt: number | null
   /** True while this device holds changes the cloud copy doesn't have yet. */
   pending: boolean
+  /**
+   * True in a phone's browser that a sign-in link just signed in: the Home Screen app keeps its own
+   * storage, so the app offers to hand the sign-in over (see HandoffSheet).
+   */
+  handoff: boolean
 }
 
 export const useSync = create<SyncState>(() => ({
@@ -41,7 +46,19 @@ export const useSync = create<SyncState>(() => ({
   error: null,
   syncedAt: null,
   pending: false,
+  handoff: false,
 }))
+
+/** Running as an installed app (from the Home Screen or a desktop dock) rather than in a browser tab. */
+export const isStandalone = (): boolean =>
+  typeof window !== 'undefined' &&
+  (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true)
+
+/** A touch screen as the main pointer: a phone or a tablet, where links from Mail open the browser, never the app. */
+export const onTouchScreen = (): boolean => typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches
+
+/** Whether this page should offer to hand its sign-in to the installed app; made once, then stood down. */
+let handoffOffered = false
 
 const TABLE = 'planners'
 /** localStorage ring of this device's documents from just before a merge changed them (newest first). */
@@ -526,6 +543,11 @@ async function onSession(session: Session | null) {
     return
   }
   useSync.setState({ email: session?.user.email ?? null })
+  // A link tapped on a phone lands in the browser, not the Home Screen app: offer to carry the sign-in over.
+  if (openedFromSignInLink && !handoffOffered && !isStandalone() && onTouchScreen()) {
+    handoffOffered = true
+    useSync.setState({ handoff: true })
+  }
   await run(async () => {
     if (userId !== uid) return
     const saved = await kvGet<unknown>(baseKey(uid))
@@ -585,14 +607,22 @@ export async function signIn(email: string): Promise<void> {
   if (error) throw error
 }
 
+/** What a signed-in browser tab hands to the installed app: its refresh token behind a marker the parser knows. */
+const HANDOFF_PREFIX = 'bdc1:'
+
 /**
  * What the user pasted or typed from the sign-in email: the link itself (its `token` query
- * parameter is the token hash the link would have verified), or a code, when the Supabase
- * "Magic Link" template includes {{ .Token }}. Null when it is neither.
+ * parameter is the token hash the link would have verified), a code, when the Supabase
+ * "Magic Link" template includes {{ .Token }}, or the handoff a signed-in browser tab copied
+ * for the app. Null when it is none of those.
  */
-export function parseEmailToken(input: string): { tokenHash: string; type: string } | { code: string } | null {
+export function parseEmailToken(input: string): { tokenHash: string; type: string } | { code: string } | { refreshToken: string } | null {
   const text = input.trim()
   if (!text) return null
+  if (text.startsWith(HANDOFF_PREFIX)) {
+    const refreshToken = text.slice(HANDOFF_PREFIX.length).trim()
+    return refreshToken ? { refreshToken } : null
+  }
   const link = /https?:\/\/\S+/.exec(text)?.[0]
   if (link) {
     let url: URL
@@ -619,7 +649,13 @@ export function parseEmailToken(input: string): { tokenHash: string; type: strin
 export async function signInWithEmailToken(email: string, input: string): Promise<void> {
   if (!supabase) throw new Error('Supabase is not configured')
   const parsed = parseEmailToken(input)
-  if (!parsed) throw new Error('Paste the whole sign-in link from the email, or its code.')
+  if (!parsed) throw new Error('Type the code from the email, or paste the whole sign-in link, or the code the browser copied for the app.')
+  if ('refreshToken' in parsed) {
+    // The browser tab let go of this session when it copied the code; from here on it lives in the app.
+    const { error } = await supabase.auth.refreshSession({ refresh_token: parsed.refreshToken })
+    if (error) throw new Error(`${error.message}. A handoff works once: copy a fresh one from the signed-in browser tab, or send a new link.`)
+    return
+  }
   const { error } =
     'code' in parsed
       ? await supabase.auth.verifyOtp({ email, token: parsed.code, type: 'email' })
@@ -632,6 +668,31 @@ export async function signInWithEmailToken(email: string, input: string): Promis
     )
   }
 }
+
+/**
+ * The code a signed-in browser tab hands to the installed app, to paste under Sign in there.
+ * It is this session's refresh token behind a marker, so the app can tell it from a link or a code.
+ */
+export async function handoffCode(): Promise<string | null> {
+  if (!supabase) return null
+  const { data } = await supabase.auth.getSession()
+  return data.session ? HANDOFF_PREFIX + data.session.refresh_token : null
+}
+
+/**
+ * Lets this tab go of its session without ending it anywhere else, once the handoff is copied.
+ * Supabase rotates refresh tokens: if this tab kept its copy and refreshed with it later, the whole
+ * session family, the app's included, would be revoked for reuse. Signing out locally avoids that.
+ */
+export async function releaseSession(): Promise<void> {
+  await supabase?.auth.signOut({ scope: 'local' })
+}
+
+/** The browser tab offers the handoff once; this takes the offer down. A signed-in tab can ask again from Sync. */
+export const dismissHandoff = () => useSync.setState({ handoff: false })
+
+/** Offer the handoff again from a signed-in browser tab, for someone who installed the app after signing in here. */
+export const offerHandoff = () => useSync.setState({ handoff: true })
 
 /** Sign out on this device; the local copy of the planner stays. */
 export async function signOut(): Promise<void> {

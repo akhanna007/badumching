@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('./supabase', () => ({ supabase: null }))
+vi.mock('./supabase', () => ({ supabase: null, openedFromSignInLink: false, signInLinkError: null }))
 vi.mock('./store', () => ({ useStore: { subscribe: () => {}, getState: () => ({}) } }))
 vi.mock('./covers', () => ({ isDataUrl: () => false, migrateCovers: async () => null, withoutEmbeddedImages: (d: unknown) => d }))
 
@@ -21,6 +21,11 @@ describe('parseEmailToken', () => {
   it('accepts a code with spaces or dashes', () => {
     expect(parseEmailToken(' 123 456 ')).toEqual({ code: '123456' })
     expect(parseEmailToken('123-456')).toEqual({ code: '123456' })
+  })
+
+  it('reads the handoff a signed-in browser tab copied for the app', () => {
+    expect(parseEmailToken(' bdc1:v1.abc-DEF_123 ')).toEqual({ refreshToken: 'v1.abc-DEF_123' })
+    expect(parseEmailToken('bdc1:')).toBeNull()
   })
 
   it('rejects links without a token and text that is neither', () => {
