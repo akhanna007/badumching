@@ -129,10 +129,24 @@ describe('several goals pages', () => {
     expect(goals(edited).map((g) => g.id)).toContain('garden')
   })
 
-  it('drops a page\'s goals once it stops being used for goals', () => {
+  it('keeps a page\'s goals after it is unmarked, as long as a Goal block is still on it', () => {
     const d = withSecond()
     const off = { ...d, lists: d.lists.map((l) => (l.id === 'side' ? { ...l, goals: undefined } : l)) }
-    expect(goals(off).map((g) => g.id)).toEqual(['hiring', 'migration', 'mentoring'])
-    expect(isGoalsList(off, 'side')).toBe(false)
+    expect(goals(off).map((g) => g.id)).toEqual(['hiring', 'migration', 'mentoring', 'book'])
+    expect(isGoalsList(off, 'side')).toBe(true)
+    // With the last goal gone, the unmarked page is an ordinary one again.
+    const empty = { ...off, lists: off.lists.map((l) => (l.id === 'side' ? { ...l, items: [todo('x', 'Just a to-do')] } : l)) }
+    expect(goals(empty).map((g) => g.id)).toEqual(['hiring', 'migration', 'mentoring'])
+    expect(isGoalsList(empty, 'side')).toBe(false)
+  })
+
+  it('counts a page that was never marked once a Goal block sits on it, even nested', () => {
+    const d = data()
+    const toggle: Block = { id: 't', type: 'toggle', text: 'Later', children: [goal('garden', 'The garden')] }
+    const lists = [...d.lists, { id: 'plain', name: 'Scratch', kind: 'doc' as const, items: [todo('y', 'Buy soil'), toggle] }]
+    const withNested = { ...d, lists }
+    expect(isGoalsList(withNested, 'plain')).toBe(true)
+    expect(goals(withNested).map((g) => [g.id, g.pageId])).toContainEqual(['garden', 'plain'])
+    expect(isGoalsList({ ...d, lists: [...d.lists, { id: 'bare', name: 'Bare', kind: 'doc' as const, items: [todo('z', 'Nothing here')] }] }, 'bare')).toBe(false)
   })
 })

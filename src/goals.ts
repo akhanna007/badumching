@@ -6,8 +6,8 @@ import { blockMinutes, formatMinutes } from './capacity'
 import { formatWeekShort } from './week'
 
 /**
- * Goals: blocks of type `goal` on every page marked "Use for goals". Any item anywhere may carry
- * one optional `goalId`; most carry none, and nothing here assumes otherwise.
+ * Goals: blocks of type `goal` on every page marked "Use for goals", and on any page that holds one.
+ * Any item anywhere may carry one optional `goalId`; most carry none, and nothing here assumes otherwise.
  */
 
 export interface Goal {
@@ -28,8 +28,25 @@ export interface Goal {
   page: string
 }
 
-/** A page marked "Use for goals", or the one the older single-page setting names. */
-export const isGoalsPage = (data: AppData, list: List): boolean => !!list.goals || list.id === data.settings.goalsPageId
+const holds = new WeakMap<Block[], boolean>()
+
+/** Whether a Goal block sits anywhere in these blocks. Remembered per array, so a page is scanned once per edit. */
+export function holdsGoal(blocks: Block[]): boolean {
+  let hit = holds.get(blocks)
+  if (hit === undefined) {
+    hit = blocks.some((b) => b.type === 'goal' || (!!b.children?.length && holdsGoal(b.children)))
+    holds.set(blocks, hit)
+  }
+  return hit
+}
+
+/**
+ * A page marked "Use for goals", the one the older single-page setting names, or any page that holds
+ * a Goal block: a goal is a goal wherever it sits, so a link to it never goes quiet because its page
+ * was unmarked (or was never marked on this device).
+ */
+export const isGoalsPage = (data: AppData, list: List): boolean =>
+  !!list.goals || list.id === data.settings.goalsPageId || holdsGoal(list.items)
 
 /** Every goals page, in sidebar order. A fresh array each call; selectors want `goals()` or `isGoalsList()`. */
 export const goalsPages = (data: AppData): List[] => data.lists.filter((l) => isGoalsPage(data, l))

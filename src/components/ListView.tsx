@@ -7,7 +7,7 @@ import { BoardBody } from './BoardView'
 import { GanttBody, GanttNotes } from './GanttView'
 import { SocialBody } from './SocialView'
 import { DocToolbar } from './DocToolbar'
-import { isGoalsList, weekAlignment } from '../goals'
+import { holdsGoal, isGoalsList, weekAlignment } from '../goals'
 import { pageCounts } from '../social'
 
 const KIND_LABEL: Record<PageKind, string> = {
@@ -42,6 +42,8 @@ export function ListView({ listId }: { listId: string }) {
   const kind: PageKind = list.kind ?? 'list'
   const isDoc = kind === 'list' || kind === 'doc'
   const isGoals = isDoc && usedForGoals
+  // A page with Goal blocks on it is a goals page because of them; the toggle is for pages without any.
+  const hasGoals = isDoc && holdsGoal(list.items)
   const open = list.items.filter((b) => b.type === 'todo' && !b.done).length
   const aligned = isGoals ? weekAlignment(week) : null
 
@@ -90,7 +92,7 @@ export function ListView({ listId }: { listId: string }) {
           ) : (
             kind !== 'journal' && kind !== 'gantt' && open > 0 && <span className="view-meta">{open} open</span>
           )}
-          {isDoc && (
+          {isDoc && !hasGoals && (
             <button
               className="ghost-btn subtle"
               title={isGoals ? 'Items elsewhere link to the Goal blocks on this page' : 'Let items link to the Goal blocks on this page, alongside any other goals page'}

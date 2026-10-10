@@ -310,8 +310,9 @@ export function GuideView() {
           <li>
             <b>Pick a goals page.</b> Open any page and press <b>Use for goals</b> in its header. Its Goal blocks
             become goals; headings, bullets and notes stay alongside them. Mark as many pages as you like, and
-            the goals on all of them can be linked to. <b>Stop using for goals</b> turns a page back into an
-            ordinary one, and nothing is deleted.
+            the goals on all of them can be linked to. A page that holds a Goal block is a goals page on its
+            own, marked or not, so a link to a goal never goes quiet; <b>Stop using for goals</b> turns a page
+            with no goals left on it back into an ordinary one.
           </li>
           <li>
             <b>Make a goal.</b> Type <kbd>/goal</kbd> on that page, or pick Goal from the toolbar’s style menu. A
