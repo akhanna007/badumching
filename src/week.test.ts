@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppData, Block, DayKey, Week } from './types'
-import { canStartNextWeek, earlyRollover, nextWeekStart, rolloverIfNeeded, stableId } from './week'
+import { canStartNextWeek, dealAcross, earlyRollover, nextWeekStart, rolloverIfNeeded, stableId, weekdaysAhead } from './week'
 
 const todo = (id: string, text: string, extra: Partial<Block> = {}): Block => ({ id, type: 'todo', text, done: false, ...extra })
 
@@ -100,5 +100,54 @@ describe('earlyRollover', () => {
     vi.setSystemTime(mon)
     const late = rolloverIfNeeded(d)
     expect(late).toEqual(early)
+  })
+})
+
+describe('weekdaysAhead', () => {
+  it('runs from today to Friday mid-week', () => {
+    expect(weekdaysAhead('2026-09-07', new Date(2026, 8, 9, 15))).toEqual(['wed', 'thu', 'fri'])
+  })
+
+  it('is the whole week on Monday and just Friday on Friday', () => {
+    expect(weekdaysAhead('2026-09-07', new Date(2026, 8, 7, 8))).toEqual(['mon', 'tue', 'wed', 'thu', 'fri'])
+    expect(weekdaysAhead('2026-09-07', new Date(2026, 8, 11, 23))).toEqual(['fri'])
+  })
+
+  it('is empty on the weekend while the board still shows the week ending', () => {
+    expect(weekdaysAhead('2026-09-07', new Date(2026, 8, 12))).toEqual([])
+    expect(weekdaysAhead('2026-09-07', new Date(2026, 8, 13))).toEqual([])
+  })
+
+  it('is all five once next week is up early', () => {
+    expect(weekdaysAhead('2026-09-14', new Date(2026, 8, 12))).toEqual(['mon', 'tue', 'wed', 'thu', 'fri'])
+  })
+})
+
+describe('dealAcross', () => {
+  /** A fixed sequence stands in for Math.random, so the shuffle is repeatable. */
+  const fixed = (...seq: number[]) => {
+    let i = 0
+    return () => seq[i++ % seq.length]
+  }
+
+  it('gives every day one before any day gets a second', () => {
+    const days = ['mon', 'tue', 'wed'] as const
+    const out = dealAcross(days, 7, fixed(0.1, 0.7, 0.4, 0.9, 0.2))
+    expect(out).toHaveLength(7)
+    const count = (d: string) => out.filter((x) => x === d).length
+    expect([count('mon'), count('tue'), count('wed')].sort()).toEqual([2, 2, 3])
+    expect(new Set(out.slice(0, 3)).size).toBe(3)
+    expect(new Set(out.slice(3, 6)).size).toBe(3)
+  })
+
+  it('shuffles, so the first item does not always go to Monday', () => {
+    const days = ['mon', 'tue', 'wed', 'thu', 'fri'] as const
+    const firsts = new Set(Array.from({ length: 40 }, (_, i) => dealAcross(days, 1, fixed((i * 0.37) % 1, (i * 0.61) % 1, (i * 0.83) % 1))[0]))
+    expect(firsts.size).toBeGreaterThan(1)
+  })
+
+  it('is empty with no days or nothing to deal', () => {
+    expect(dealAcross([], 3)).toEqual([])
+    expect(dealAcross(['mon'], 0)).toEqual([])
   })
 })

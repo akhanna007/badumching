@@ -123,12 +123,13 @@ const SPECIAL: Special[] = [
   {
     title: 'Brain dump',
     blurb:
-      'Say a whole list in one breath. The agent gives each item a day, a page or Notes, an estimate or a goal where it can tell, and adds them all in one go. If any item doesn’t make sense, nothing is added and it asks about that one.',
+      'Say a whole list in one breath. The agent gives each item a day, a page or Notes, an estimate or a goal where it can tell, and adds them all in one go. Anything you didn’t give a day lands on a random weekday still ahead this week, spread out so no one day gets the pile. If any item doesn’t make sense, nothing is added and it asks about that one.',
     tools: ['add_items'],
     prompts: [
       'Sort this into my week: dentist on Tuesday, call Sam, finish the deck by Thursday, book the flights, write up the retro.',
       'Put these in the Icebox: a dark mode for the widget, the onboarding rewrite, a pricing page.',
       'Add three things to Friday: clear the inbox, half an hour; expenses; plan next week.',
+      'Brain dump, put them anywhere this week: renew the passport, email the landlord, outline the talk, fix the bike.',
     ],
   },
   {

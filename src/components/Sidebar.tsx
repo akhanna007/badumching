@@ -35,14 +35,7 @@ const LOOKS: { id: Look; label: string }[] = [
   { id: 'modern', label: 'Modern' },
 ]
 
-const SYNC_LABEL: Record<SyncStatus, string> = {
-  unconfigured: 'Off',
-  'signed-out': 'Sign in',
-  syncing: 'Syncing',
-  synced: 'On',
-  error: 'Error',
-}
-
+/** The dot beside "Logged in": green while the account syncs, red when the last sync failed. */
 const SYNC_DOT: Record<SyncStatus, string> = {
   unconfigured: '',
   'signed-out': '',
@@ -777,6 +770,42 @@ export function Sidebar() {
       </footer>
       {settingsOpen && (
         <div className={'settings-drawer' + (settingsClosing ? ' closing' : '')} role="dialog" aria-label="Settings">
+          {/* The account comes first: one big sign-in, or a quiet "logged in" that opens the account panel. */}
+          {sync.status !== 'unconfigured' && (
+            <div className="settings-group">
+              {sync.status === 'signed-out' ? (
+                <>
+                  <button className="primary-btn sign-in-btn" onClick={() => setSyncOpen(true)}>
+                    Sign in
+                  </button>
+                  <span className="account-note">Sync across your devices</span>
+                </>
+              ) : (
+                <button
+                  className="ghost-btn account-btn"
+                  title={sync.email ? `Signed in as ${sync.email}` : 'Signed in'}
+                  onClick={() => setSyncOpen(true)}
+                >
+                  <span className={'cal-dot' + SYNC_DOT[sync.status]} />
+                  Logged in
+                </button>
+              )}
+            </div>
+          )}
+          <div className="settings-group">
+            <div className="panel-title">Help</div>
+            <button
+              className="nav-item quiet cal-link"
+              onClick={() => {
+                // Closing the guide goes back to whatever was open; a guide opened from the guide keeps the first origin.
+                openView({ name: 'guide', from: currentView.name === 'guide' ? currentView.from : currentView })
+                closeSettings()
+              }}
+            >
+              <Icon name="book" />
+              <span className="nav-text">How this works</span>
+            </button>
+          </div>
           <div className="settings-group">
             <div className="panel-title">Appearance</div>
         <div className="swatches" role="group" aria-label="Accent color">
@@ -881,20 +910,6 @@ export function Sidebar() {
             </div>
           </div>
           <div className="settings-group">
-            <div className="panel-title">Help</div>
-        <button
-          className="nav-item quiet cal-link"
-          onClick={() => {
-            // Closing the guide goes back to whatever was open; a guide opened from the guide keeps the first origin.
-            openView({ name: 'guide', from: currentView.name === 'guide' ? currentView.from : currentView })
-            closeSettings()
-          }}
-        >
-          <Icon name="book" />
-          <span className="nav-text">How this works</span>
-        </button>
-          </div>
-          <div className="settings-group">
             <div className="panel-title">Connections</div>
         <button className="nav-item quiet cal-link" onClick={() => setCalOpen(true)}>
           <Icon name="sync" />
@@ -902,14 +917,6 @@ export function Sidebar() {
           <span className="cal-provider">
             <span className={'cal-dot' + (calendar ? ' on' : '')} />
             {calendar ? (calendar.provider === 'google' ? 'Google' : 'Outlook') : 'Off'}
-          </span>
-        </button>
-        <button className="nav-item quiet cal-link" onClick={() => setSyncOpen(true)}>
-          <Icon name="cloud" />
-          <span className="nav-text">Sync</span>
-          <span className="cal-provider">
-            <span className={'cal-dot' + SYNC_DOT[sync.status]} />
-            {SYNC_LABEL[sync.status]}
           </span>
         </button>
         <button className="nav-item quiet cal-link" onClick={() => setGeminiOpen(true)}>
@@ -920,6 +927,11 @@ export function Sidebar() {
             {settings.geminiKey ? 'Gemini' : 'Off'}
           </span>
         </button>
+          </div>
+          <div className="settings-group">
+            <button className="ghost-btn drawer-close" onClick={closeSettings}>
+              Close settings
+            </button>
           </div>
         </div>
       )}

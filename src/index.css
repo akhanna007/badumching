@@ -3720,6 +3720,36 @@ body.marquee-active .block-text { cursor: crosshair; }
 
 .settings-group .panel-title { margin-bottom: -2px; }
 
+/* Taller than a short window: the drawer scrolls rather than running off the top. */
+.settings-drawer {
+  max-height: calc(100dvh - 70px);
+  overflow-y: auto;
+}
+
+/* The account at the top: one big sign-in, or a quiet "logged in" that opens the account panel. */
+.sign-in-btn {
+  width: 100%;
+  padding: 9px 14px;
+  font-size: 13.5px;
+}
+
+.account-note {
+  margin-top: -4px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.account-btn,
+.drawer-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 12px;
+}
+
 /* ————— sidebar folders ————— */
 .folder-row { cursor: pointer; user-select: none; }
 

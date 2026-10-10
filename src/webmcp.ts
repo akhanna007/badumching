@@ -3,7 +3,7 @@ import { DAY_KEYS, GOAL_MARKERS, goalMarkerOf } from './types'
 import { useSync } from './sync'
 import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
-import { canStartNextWeek, carryCount, dayDate, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate, weekStart } from './week'
+import { canStartNextWeek, carryCount, dayDate, dealAcross, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate, weekdaysAhead, weekStart } from './week'
 import {
   BEAT_KEYS,
   NEWSLETTER_LIKE,
@@ -471,6 +471,27 @@ function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
 const describeAdded = (p: Prepared) =>
   `"${plain(p.block.text)}"${p.block.minutes ? ` (${formatMinutes(p.block.minutes)})` : ''}${p.goalName && !p.underGoal ? ` [goal: ${p.goalName}]` : ''} (id ${shortId(p.block.id)})`
 
+/**
+ * Where `count` items land when no day or page was named: weekdays still ahead this week,
+ * picked at random and spread evenly, so a brain dump fills the week instead of piling up
+ * in Notes. On a weekend, once the week is the one ending, they wait in Notes for Monday.
+ */
+function unplacedDays(count: number, what = count === 1 ? 'it was' : 'they were'): { where: string[]; note: string } {
+  const ahead = weekdaysAhead(useStore.getState().data.week.start)
+  if (!ahead.length) {
+    return {
+      where: Array<string>(count).fill('Notes'),
+      note: `No day was named and none of this week's weekdays is left, so ${what.replace(/ (was|were)$/, '')} went to Notes; start next week to spread things over its days.`,
+    }
+  }
+  const names = ahead.map((d) => DAY_LABEL[d])
+  const spread =
+    names.length === 1 ? `put on ${names[0]}, the only weekday left`
+    : count === 1 ? 'put on a weekday still ahead, picked at random'
+    : `spread at random across the weekdays still ahead (${names.join(', ')})`
+  return { where: dealAcross(ahead, count).map((d) => DAY_LABEL[d]), note: `No day was named, so ${what} ${spread}.` }
+}
+
 /* ————— social pages: posts in two lanes and on days ————— */
 
 const socialPage = (name: string) => pageByName(name, 'social')
@@ -642,30 +663,31 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'add_item',
     description:
-      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a numbered item, a heading, or plain text. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry.',
+      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a numbered item, a heading, or plain text. With no where, it lands on a random weekday still ahead this week. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The item, as the user phrased it.' },
-        where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name.' },
+        where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Leave out when the user named none: a weekday still ahead this week is picked at random.' },
         type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
         column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
         date: { type: 'string', description: 'Journal pages only: which entry, as YYYY-MM-DD. Defaults to today; created if missing.' },
         estimate: { type: 'string', description: 'How long a to-do will take, such as 30m, 2h, or 1h30. Counts toward the day\'s hours.' },
         goal: { type: 'string', description: 'A goal from the goals page this item serves, by name. Optional; most items have none.' },
       },
-      required: ['text', 'where'],
+      required: ['text'],
     },
     execute: (args) => {
-      const p = prepareAdd(args)
+      const picked = str(args.where).trim() ? undefined : unplacedDays(1)
+      const p = prepareAdd(args, picked?.where[0])
       useStore.getState().insertBlocks(p.loc, undefined, [p.block], p.parentId, false)
-      return `Added ${describeAdded(p)} ${p.underGoal ? `under "${p.goalName}" on ${p.label}` : `to ${p.label}`}.`
+      return `Added ${describeAdded(p)} ${p.underGoal ? `under "${p.goalName}" on ${p.label}` : `to ${p.label}`}.${picked ? ` ${picked.note}` : ''}`
     },
   },
   {
     name: 'add_items',
     description:
-      'Add several items at once, each to its own day or page: a brain dump sorted into the week in one call instead of one call per item. Every item takes the same fields as add_item. All of them are checked first, so either they all land or none do and the answer says which one was the problem.',
+      'Add several items at once, each to its own day or page: a brain dump sorted into the week in one call instead of one call per item. Every item takes the same fields as add_item. Items given no where are spread at random across the weekdays still ahead this week, so a plain list fills the week. All of them are checked first, so either they all land or none do and the answer says which one was the problem.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -676,7 +698,7 @@ const RAW_SPECS: ToolSpec[] = [
             type: 'object',
             properties: {
               text: { type: 'string', description: 'The item, as the user phrased it.' },
-              where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Falls back to the call\'s where.' },
+              where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Falls back to the call\'s where; with neither, a random weekday still ahead this week.' },
               type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
               column: { type: 'string', description: 'Board pages only: the column.' },
               date: { type: 'string', description: 'Journal pages only: the entry, as YYYY-MM-DD.' },
@@ -686,7 +708,7 @@ const RAW_SPECS: ToolSpec[] = [
             required: ['text'],
           },
         },
-        where: { type: 'string', description: 'Where items without a where of their own go. Defaults to Notes.' },
+        where: { type: 'string', description: 'Where items without a where of their own go. Leave out to spread them at random across the weekdays still ahead this week; say Notes to park them there instead.' },
       },
       required: ['items'],
     },
@@ -694,10 +716,14 @@ const RAW_SPECS: ToolSpec[] = [
       const list = Array.isArray(items) ? (items as Args[]) : []
       if (!list.length) throw new ToolError('Give at least one item: { text, where?, type?, estimate?, goal? }.')
       if (list.length > 30) throw new ToolError('At most 30 items in one call; send the rest in another.')
-      const fallback = str(where).trim() || 'Notes'
+      const fallback = str(where).trim()
+      // Items that name nowhere, with no call-wide where either, are dealt across the week.
+      const loose = fallback ? 0 : list.filter((it) => !str(it.where).trim()).length
+      const dealt = loose ? unplacedDays(loose, loose === list.length ? (loose === 1 ? 'it was' : 'they were') : `${loose} of them ${loose === 1 ? 'was' : 'were'}`) : undefined
+      let k = 0
       const prepared = list.map((it, i) => {
         try {
-          return prepareAdd(it, fallback)
+          return prepareAdd(it, str(it.where).trim() ? '' : fallback || dealt!.where[k++])
         } catch (e) {
           const what = str(it.text).trim()
           throw new ToolError(`Item ${i + 1}${what ? ` ("${what}")` : ''}: ${e instanceof Error ? e.message : String(e)} Nothing was added.`)
@@ -720,7 +746,7 @@ const RAW_SPECS: ToolSpec[] = [
         if (xs) xs.push(describeAdded(p))
         else byLabel.set(label, [describeAdded(p)])
       }
-      return `Added ${prepared.length} items.\n` + [...byLabel].map(([label, xs]) => `${label}: ${xs.join('; ')}`).join('\n')
+      return `Added ${prepared.length} ${prepared.length === 1 ? 'item' : 'items'}.${dealt ? ` ${dealt.note}` : ''}\n` + [...byLabel].map(([label, xs]) => `${label}: ${xs.join('; ')}`).join('\n')
     },
   },
   {

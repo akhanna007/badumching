@@ -1,5 +1,5 @@
 import type { AppData, Block, BlockType, DayKey, Routine, Week } from './types'
-import { DAY_KEYS } from './types'
+import { DAY_KEYS, WEEKDAYS } from './types'
 
 const uid = () => crypto.randomUUID()
 
@@ -192,6 +192,33 @@ export function nextWeekStart(d = new Date()): string {
   const date = parseISODate(weekStart(d))
   date.setDate(date.getDate() + 7)
   return toISODate(date)
+}
+
+/**
+ * The weekdays of the week beginning `start` that are still ahead, today included: where
+ * something new can land. All five once next week is up early; none on a weekend while the
+ * board still shows the week that is ending.
+ */
+export function weekdaysAhead(start: string, now = new Date()): DayKey[] {
+  const today = toISODate(now)
+  return WEEKDAYS.filter((d) => toISODate(dayDate(start, d.offset)) >= today).map((d) => d.key)
+}
+
+/**
+ * `count` picks from `days` at random but spread evenly: every pass hands one to each day in
+ * a fresh shuffled order before any day gets a second. Empty when there are no days.
+ */
+export function dealAcross<T>(days: readonly T[], count: number, random: () => number = Math.random): T[] {
+  const out: T[] = []
+  while (days.length && out.length < count) {
+    const pass = [...days]
+    for (let i = pass.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1))
+      ;[pass[i], pass[j]] = [pass[j], pass[i]]
+    }
+    out.push(...pass.slice(0, count - out.length))
+  }
+  return out
 }
 
 /**
