@@ -759,11 +759,17 @@ input {
 }
 
 /* ————— week grid ————— */
+/*
+ * Two rows that size on their own: the weekdays take whatever height the window leaves (or their own
+ * content, once that is taller), and Weekend + Notes below take only theirs. A long Monday no longer
+ * stretches Notes, and a long Notes no longer stretches the weekdays.
+ */
 .week-grid {
   flex: 1;
   display: grid;
   grid-template-columns: repeat(10, 1fr);
-  grid-auto-rows: 1fr;
+  grid-template-rows: 1fr auto;
+  grid-auto-rows: auto;
   gap: 14px;
 }
 
@@ -1426,7 +1432,8 @@ body.marquee-active .block-text { cursor: crosshair; }
 
 /* ————— responsive ————— */
 @media (max-width: 1100px) {
-  .week-grid { grid-template-columns: repeat(6, 1fr); }
+  /* Three rows here (Mon–Wed, Thu–Fri + Weekend, Notes): each sizes to its own content. */
+  .week-grid { grid-template-columns: repeat(6, 1fr); grid-template-rows: auto; }
   .day-card { grid-column: span 2; }
   .day-card.weekend { grid-column: span 2; }
   .day-card.notes { grid-column: span 6; }
@@ -1510,7 +1517,7 @@ body.marquee-active .block-text { cursor: crosshair; }
   .sidebar.open .sidebar-foot { animation-delay: 0.3s; }
   .content { padding: 20px 16px 40px; }
   .view-title { font-size: 28px; }
-  .week-grid { grid-template-columns: 1fr; grid-auto-rows: auto; }
+  .week-grid { grid-template-columns: 1fr; grid-template-rows: auto; grid-auto-rows: auto; }
   .day-card,
   .day-card.weekend,
   .day-card.notes { grid-column: span 1; min-height: 0; }
