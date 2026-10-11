@@ -79,7 +79,10 @@ export const tagChipStyle = (color: string) => ({
   background: `color-mix(in srgb, ${color} 16%, transparent)`,
 })
 
-/** Date value rendered as a chip that colors itself when due soon or overdue. */
+/**
+ * Date value rendered as a chip that colors itself when due soon or overdue. The field stays a field
+ * while it has focus, so a date typed in piece by piece is not swapped for the chip half way through.
+ */
 function DueField({ loc, block, def }: { loc: Loc; block: Block; def: CardFieldDef }) {
   const updateBlock = useStore((s) => s.updateBlock)
   const [editing, setEditing] = useState(false)
@@ -94,6 +97,7 @@ function DueField({ loc, block, def }: { loc: Loc; block: Block; def: CardFieldD
         autoFocus={editing}
         value={value}
         onChange={(e) => set(e.target.value)}
+        onFocus={() => setEditing(true)}
         onBlur={() => setEditing(false)}
       />
     )
@@ -297,7 +301,11 @@ function TagsField({
   )
 }
 
-/** Working-day estimate: a chip once it reads as a number of days, a field until then or while editing. */
+/**
+ * Working-day estimate: a chip once it reads as a number of days, a field until then or while editing.
+ * Editing starts on focus, not only from the chip: otherwise the first digit of "10" already reads
+ * as a number, the field turns into the chip under the caret, and the second digit is lost.
+ */
 function EstimateField({ loc, block, def }: { loc: Loc; block: Block; def: CardFieldDef }) {
   const updateBlock = useStore((s) => s.updateBlock)
   const [editing, setEditing] = useState(false)
@@ -314,6 +322,7 @@ function EstimateField({ loc, block, def }: { loc: Loc; block: Block; def: CardF
         placeholder={`${def.name} (days)`}
         value={value}
         onChange={(e) => set(e.target.value)}
+        onFocus={() => setEditing(true)}
         onBlur={() => {
           // Keep the number of days, so "2w" reads back as 10d everywhere.
           if (days != null && String(days) !== value) set(String(days))

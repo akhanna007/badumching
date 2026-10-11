@@ -31,8 +31,14 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
   mine_ideas (things to post about from finished to-dos, journal lines and goals that moved, weightiest first with a
   platform each; lists them, then files the picks into Ideas with a note pointing back at the source)
 - Gantt timelines: add_task, edit_task, delete_task, create_workback (schedules a board's cards
-  backwards from a due date on working days, using their estimates and dependencies)
+  backwards from a due date on working days, using their estimates and dependencies), plan_forward
+  (schedules them forwards from a start date, today by default: cards that wait for nothing start
+  first, the rest follow their dependencies; names what to start with, when it finishes, and whether
+  it fits a due date)
 - Pages: create_page, delete_page
+- Kickoff: kickoff (a launch, a talk or any dated project in one go: a board of cards with estimates and what each
+  waits for, a goal, a timeline worked back from the day, and the campaign posts when there is a social page;
+  tasks as {text, estimate, after} or a starter set; describes it all until confirmed; one undo_last takes it back)
 - Weekly review: get_review (how a past week went and what is waiting in Notes, with ids),
   finish_review (marks last week reviewed; anything left in Notes stays there)
 - Settings: get_settings (everything in Settings, read-only), set_appearance (theme, accent, look, meeting times),

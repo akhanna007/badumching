@@ -478,8 +478,8 @@ interface Store {
   outdentMany(refs: BlockRef[]): void
   /** Shift+Tab: move the block out to sit after its parent. */
   outdentBlock(loc: Loc, id: string, parentId: string): void
-  /** Create a page and switch to it; returns the new page's id. */
-  addList(name: string, kind?: PageKind): string
+  /** Create a page and switch to it; returns the new page's id. `init` replaces the starter content. */
+  addList(name: string, kind?: PageKind, init?: Partial<List>): string
   renameList(id: string, name: string): void
   deleteList(id: string): void
   addFolder(name: string): void
@@ -517,7 +517,7 @@ interface Store {
   deleteTask(listId: string, taskId: string): void
   /** Give tasks saved before colors were stored a color each, once. */
   ensureTaskHues(listId: string): void
-  /** Replace a Gantt page's tasks wholesale (a workback), noting the board and due date they came from. */
+  /** Replace a Gantt page's tasks wholesale (a workback or a forward plan), noting the board and the date they were planned from. */
   setTasks(listId: string, tasks: GanttTask[], workback?: List['workback']): void
   setAccent(accent: string): void
   setTheme(theme: Theme): void
@@ -1200,8 +1200,8 @@ export const useStore = create<Store>((set, get) => {
         return { ...d, lists, order: [...seq.slice(0, at), id, ...seq.slice(at)] }
       }),
 
-    addList: (name, kind = 'doc') => {
-      const list = newList(name, kind)
+    addList: (name, kind = 'doc', init) => {
+      const list = { ...newList(name, kind), ...init }
       update((d) => ({ ...d, lists: [...d.lists, list] }))
       set({ view: { name: 'list', listId: list.id } })
       return list.id

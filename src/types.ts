@@ -44,7 +44,7 @@ export interface Block {
 
 /**
  * Card field kinds. `estimate` holds a number of working days; `depends` holds ids of other cards
- * on the same board (CSV) that must finish first. Both feed the Gantt workback.
+ * on the same board (CSV) that must finish first. Both feed the Gantt planners, workback and forward.
  */
 export type CardFieldType = 'text' | 'date' | 'person' | 'tags' | 'estimate' | 'depends'
 
@@ -155,8 +155,11 @@ export interface List {
   schedule?: Record<string, Block[]>
   /** Social pages: how much of the calendar shows; absent → the month ahead. */
   calendar?: 'week' | 'month'
-  /** Gantt pages built by a workback: the board they came from and the date they work back from. */
-  workback?: { boardId: string; due: string }
+  /**
+   * Gantt pages built from a board: the board, and the date the plan was anchored to: `due` for a
+   * workback, `start` for a forward plan. The key predates forward plans.
+   */
+  workback?: { boardId: string; due?: string; start?: string }
   /** Per-page cover image (data URL or Unsplash URL) and vertical crop. */
   cover?: string
   coverPos?: number

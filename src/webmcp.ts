@@ -24,12 +24,14 @@ import {
   weekTally,
   withStage,
   type BeatKey,
+  type CampaignPlan,
   type Placed,
   type Stage,
 } from './social'
 import { SOURCE_FIELD, mineIdeas, minedSources, type Candidate } from './mine'
 import { importWeekMeetings } from './calendar'
-import { formatEstimate, parseEstimate, planWorkback, type WorkbackCard } from './workback'
+import { STARTER_TASKS, parseKickoffTasks, planKickoff, type KickoffTask } from './kickoff'
+import { formatEstimate, parseEstimate, planForward, planWorkback, prevWorkingDay, workingDaysBetween, type PlannedTask, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
 import { describeBalance, goalBalance, goalById, goals as goalsOf, goalsPages, goalStats, readout, weekAlignment, weekLinks, type Goal } from './goals'
@@ -362,6 +364,85 @@ function cardMeta(list: List, b: Block): string {
   return parts.length ? ` · ${parts.join(' · ')}` : ''
 }
 
+/** A board's cards as planner input: every column but Done, leaving out checked-off to-dos and dividers. */
+function boardCards(list: List): { cards: WorkbackCard[]; skipped: number } {
+  const estimateDef = (list.cardFields ?? []).find((c) => c.type === 'estimate')
+  const dependsDef = (list.cardFields ?? []).find((c) => c.type === 'depends')
+  const cards: WorkbackCard[] = []
+  let skipped = 0
+  for (const col of list.columns ?? []) {
+    if (/^done$/i.test(col.name.trim())) {
+      skipped += col.blocks.length
+      continue
+    }
+    for (const b of col.blocks) {
+      if (b.type === 'rule') continue
+      if (b.type === 'todo' && b.done) {
+        skipped++
+        continue
+      }
+      const est = estimateDef ? parseEstimate(b.fields?.[estimateDef.id] ?? '') : undefined
+      cards.push({
+        id: b.id,
+        name: plain(b.text) || 'Untitled card',
+        estimate: est ?? undefined,
+        dependsOn: dependsDef ? (b.fields?.[dependsDef.id] ?? '').split(',').filter(Boolean) : [],
+      })
+    }
+  }
+  if (!cards.length) throw new ToolError(`"${list.name}" has no cards to schedule${skipped ? ' outside Done' : ''}. Add some with add_item first.`)
+  return { cards, skipped }
+}
+
+/**
+ * Put a plan's tasks on the Gantt page built from this board, making the page when there is none:
+ * the one named, else the board's page planned the same way (a workback and a forward plan of one
+ * board are two pages). Tasks keep their id and colour across re-runs, matched by their card.
+ */
+function buildPlanPage(
+  board: List,
+  tasks: PlannedTask[],
+  wanted: string,
+  defaultName: string,
+  from: NonNullable<List['workback']>,
+): { name: string; id: string; existing: boolean; built: GanttTask[] } {
+  const store = useStore.getState()
+  const gantts = store.data.lists.filter((l) => l.kind === 'gantt')
+  const sameWay = (l: List) => l.workback?.boardId === board.id && !!l.workback.start === !!from.start
+  const existing = wanted ? gantts.find((l) => l.name.toLowerCase() === wanted.toLowerCase()) : gantts.find(sameWay)
+  if (existing && existing.workback?.boardId !== board.id && (existing.tasks ?? []).length) {
+    throw new ToolError(`"${existing.name}" is a Gantt page with ${existing.tasks!.length} tasks that were not built from ${board.name}. Give the plan another name.`)
+  }
+  const name = existing?.name ?? (wanted || defaultName)
+  const id = existing?.id ?? store.addList(name, 'gantt')
+
+  const prev = existing?.tasks ?? []
+  const built: GanttTask[] = []
+  const idFor = new Map<string, string>()
+  for (const t of tasks) {
+    const old = prev.find((p) => p.cardId === t.cardId)
+    const taskId = old?.id ?? crypto.randomUUID()
+    idFor.set(t.cardId, taskId)
+    built.push({ id: taskId, name: t.name, start: t.start, end: t.end, cardId: t.cardId, hue: old?.hue ?? nextHue(built) })
+  }
+  tasks.forEach((t, i) => {
+    const deps = t.dependsOn.map((c) => idFor.get(c)).filter((x): x is string => !!x)
+    if (deps.length) built[i].dependsOn = deps
+  })
+  store.setTasks(id, built, from)
+  store.setView({ name: 'list', listId: id })
+  return { name, id, existing: !!existing, built }
+}
+
+/** One line per task in plan order, naming what each one waits for. */
+function taskLines(cards: WorkbackCard[], tasks: PlannedTask[]): string[] {
+  const names = new Map(cards.map((c) => [c.id, c.name]))
+  const q = (n: string) => `"${n}"`
+  return tasks.map(
+    (t) => `- ${t.name}: ${t.start} → ${t.end}, ${t.days}d${t.dependsOn.length ? ` after ${t.dependsOn.map((id) => q(names.get(id) ?? '?')).join(', ')}` : ''}`,
+  )
+}
+
 function listPlace(place: Place): string {
   const list = place.list
   if (list && (list.kind ?? 'doc') === 'gantt') {
@@ -371,7 +452,8 @@ function listPlace(place: Place): string {
       const deps = (t.dependsOn ?? []).map((id) => names.get(id)).filter(Boolean)
       return deps.length ? `, after ${deps.map((n) => `"${n}"`).join(', ')}` : ''
     }
-    const head = list.workback ? `${list.name} (workback due ${list.workback.due}) tasks:\n` : `${list.name} tasks:\n`
+    const from = list.workback?.start ? ` (planned forward from ${list.workback.start})` : list.workback?.due ? ` (workback due ${list.workback.due})` : ''
+    const head = `${list.name}${from} tasks:\n`
     return tasks.length
       ? head + tasks.map((t) => `- ${t.name}: ${t.start} → ${t.end}${after(t)} (id ${shortId(t.id)})`).join('\n')
       : `${list.name} has no tasks yet.`
@@ -570,6 +652,28 @@ function suggestPlatform(list: List, c: Candidate, today: string): string | unde
 }
 
 /** "day of", "write-up", "announcement" and the like → the beat they mean. */
+/** The campaign's beats, one numbered line each. */
+const campaignLines = (plan: CampaignPlan): string[] =>
+  plan.posts.map((p, i) => `${i + 1}. ${p.label} · ${fmtPostDay(p.date)} · ${p.platforms.join(', ')}: "${p.text}"`)
+
+/** Files a campaign's posts on the page as drafts, each with a note on its role and `extra` under it; one line per post back. */
+function placeCampaign(list: List, what: string, plan: CampaignPlan, names: string[], extra: string): string[] {
+  const ids = resolvePlatforms(list, names.join(','))
+  const idOf = new Map(names.map((n, i) => [n.toLowerCase(), ids[i]]))
+  const added: string[] = []
+  for (const p of plan.posts) {
+    const notes = [newBlock('text', esc(`${p.label}, for ${what}: ${p.note}`)), ...(extra ? [newBlock('text', esc(extra))] : [])]
+    const block: Block = {
+      ...newBlock('bullet', esc(p.text)),
+      fields: { [PLATFORMS_FIELD]: p.platforms.map((n) => idOf.get(n.toLowerCase())).filter(Boolean).join(','), [STATUS_FIELD]: 'draft' },
+      children: notes,
+    }
+    useStore.getState().insertBlocks({ kind: 'schedule', listId: list.id, date: p.date }, undefined, [block], undefined, false)
+    added.push(`${p.label} ${fmtPostDay(p.date)} (id ${shortId(block.id)})`)
+  }
+  return added
+}
+
 function beatKey(raw: string): BeatKey {
   const q = raw.trim().toLowerCase().replace(/[\s_]+/g, '-')
   const key = /^announc/.test(q) ? 'announce' : /^teas/.test(q) ? 'teaser' : /^day(-of)?$/.test(q) ? 'day-of' : /^recap/.test(q) ? 'recap' : /^(newsletter|write-?up|long-?form)$/.test(q) ? 'newsletter' : q
@@ -1933,7 +2037,7 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'create_workback',
     description:
-      "Plan a board backwards from a due date onto a Gantt page: each card becomes a task sized by its Estimate (working days, 1 when unset) and placed so whatever it depends on finishes first, with the final tasks ending on the due date. Cards in a Done column are left out. Running it again for the same board rebuilds that page.",
+      "Plan a board backwards from a due date onto a Gantt page: each card becomes a task sized by its Estimate (working days, 1 when unset) and placed so whatever it depends on finishes first, with the final tasks ending on the due date. Cards in a Done column are left out. Running it again for the same board rebuilds that page. To plan from a start date instead, use plan_forward.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -1947,80 +2051,85 @@ const RAW_SPECS: ToolSpec[] = [
       const list = pageByName(str(board), 'board')
       const d = str(due).trim()
       if (!isIsoDate(d)) throw new ToolError('due must be a date written as YYYY-MM-DD.')
-      const estimateDef = (list.cardFields ?? []).find((c) => c.type === 'estimate')
-      const dependsDef = (list.cardFields ?? []).find((c) => c.type === 'depends')
-      const cards: WorkbackCard[] = []
-      let skipped = 0
-      for (const col of list.columns ?? []) {
-        if (/^done$/i.test(col.name.trim())) {
-          skipped += col.blocks.length
-          continue
-        }
-        for (const b of col.blocks) {
-          if (b.type === 'rule') continue
-          if (b.type === 'todo' && b.done) {
-            skipped++
-            continue
-          }
-          const est = estimateDef ? parseEstimate(b.fields?.[estimateDef.id] ?? '') : undefined
-          cards.push({
-            id: b.id,
-            name: plain(b.text) || 'Untitled card',
-            estimate: est ?? undefined,
-            dependsOn: dependsDef ? (b.fields?.[dependsDef.id] ?? '').split(',').filter(Boolean) : [],
-          })
-        }
-      }
-      if (!cards.length) throw new ToolError(`"${list.name}" has no cards to schedule${skipped ? ' outside Done' : ''}. Add some with add_item first.`)
+      const { cards, skipped } = boardCards(list)
       let plan: ReturnType<typeof planWorkback>
       try {
         plan = planWorkback(cards, d)
       } catch (e) {
         throw new ToolError(`${(e as Error).message} Change a "Depends on" with set_card_field, then try again.`)
       }
-
-      const store = useStore.getState()
-      const wanted = str(name).trim()
-      const gantts = store.data.lists.filter((l) => l.kind === 'gantt')
-      const existing = wanted
-        ? gantts.find((l) => l.name.toLowerCase() === wanted.toLowerCase())
-        : gantts.find((l) => l.workback?.boardId === list.id)
-      if (existing && existing.workback?.boardId !== list.id && (existing.tasks ?? []).length) {
-        throw new ToolError(`"${existing.name}" is a Gantt page with ${existing.tasks!.length} tasks that were not built from ${list.name}. Give the workback another name.`)
-      }
-      const pageName = existing?.name ?? (wanted || `${list.name} workback`)
-      const pageId = existing?.id ?? store.addList(pageName, 'gantt')
-
-      // Tasks keep their id and colour across re-runs, matched by the card they came from.
-      const prev = existing?.tasks ?? []
-      const built: GanttTask[] = []
-      const idFor = new Map<string, string>()
-      for (const t of plan.tasks) {
-        const old = prev.find((p) => p.cardId === t.cardId)
-        const id = old?.id ?? crypto.randomUUID()
-        idFor.set(t.cardId, id)
-        built.push({ id, name: t.name, start: t.start, end: t.end, cardId: t.cardId, hue: old?.hue ?? nextHue(built) })
-      }
-      plan.tasks.forEach((t, i) => {
-        const deps = t.dependsOn.map((c) => idFor.get(c)).filter((x): x is string => !!x)
-        if (deps.length) built[i].dependsOn = deps
-      })
-      store.setTasks(pageId, built, { boardId: list.id, due: d })
-      store.setView({ name: 'list', listId: pageId })
+      const page = buildPlanPage(list, plan.tasks, str(name).trim(), `${list.name} workback`, { boardId: list.id, due: d })
 
       const q = (n: string) => `"${n}"`
       const lines = [
-        `${existing ? 'Rebuilt' : 'Created'} "${pageName}": ${built.length} tasks working back from ${plan.due}${plan.due !== d ? ` (${d} is a weekend)` : ''} on working days${skipped ? `; ${skipped} done card${skipped === 1 ? '' : 's'} left out` : ''}.`,
+        `${page.existing ? 'Rebuilt' : 'Created'} "${page.name}": ${page.built.length} tasks working back from ${plan.due}${plan.due !== d ? ` (${d} is a weekend)` : ''} on working days${skipped ? `; ${skipped} done card${skipped === 1 ? '' : 's'} left out` : ''}.`,
       ]
       if (plan.late.length) {
         lines.push(`Warning: "${plan.late[0].name}" would have to start ${plan.late[0].start}, which has passed${plan.late.length > 1 ? ` (${plan.late.length} tasks start in the past)` : ''}. Move the due date out or cut estimates.`)
       }
       if (plan.defaulted.length) lines.push(`No estimate on ${plan.defaulted.map(q).join(', ')}: given 1 day each. Set one with set_card_field.`)
-      if (plan.unlinked.length) lines.push(`Not linked to anything: ${plan.unlinked.map(q).join(', ')}. They run side by side and end on the due date; add a "Depends on" to sequence them.`)
-      const names = new Map(cards.map((c) => [c.id, c.name]))
-      for (const t of plan.tasks) {
-        lines.push(`- ${t.name}: ${t.start} → ${t.end}, ${t.days}d${t.dependsOn.length ? ` after ${t.dependsOn.map((id) => q(names.get(id) ?? '?')).join(', ')}` : ''}`)
+      if (plan.unlinked.length) {
+        const one = plan.unlinked.length === 1
+        lines.push(`Not linked to anything: ${plan.unlinked.map(q).join(', ')}. ${one ? 'It ends' : 'They run side by side and end'} on the due date; add a "Depends on" to sequence ${one ? 'it' : 'them'}.`)
       }
+      lines.push(...taskLines(cards, plan.tasks))
+      return lines.join('\n')
+    },
+  },
+  {
+    name: 'plan_forward',
+    description:
+      "Plan a board forwards from a start date onto a Gantt page, today unless a date is given: each card becomes a task sized by its Estimate (working days, 1 when unset); the cards that wait for nothing start on the first day, side by side, and every other card starts the working day after the last card it depends on ends. The reply names what to start with and the day it all finishes, and given a due date says whether the plan fits. Cards in a Done column are left out. Running it again for the same board rebuilds that page. To plan back from a due date instead, use create_workback.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        board: { type: 'string', description: 'The board page. Optional when there is only one.' },
+        start: { type: 'string', description: 'The day to start, as YYYY-MM-DD. Defaults to today; a weekend slides to the Monday after.' },
+        due: { type: 'string', description: 'Optional: a date everything should be finished by, as YYYY-MM-DD, to check the plan against.' },
+        name: { type: 'string', description: 'Name for the Gantt page. Defaults to "<board> plan".' },
+      },
+    },
+    execute: ({ board, start, due, name }) => {
+      const list = pageByName(str(board), 'board')
+      const s = str(start).trim()
+      if (s && !isIsoDate(s)) throw new ToolError('start must be a date written as YYYY-MM-DD.')
+      const d = str(due).trim()
+      if (d && !isIsoDate(d)) throw new ToolError('due must be a date written as YYYY-MM-DD.')
+      const from = s || toISODate(new Date())
+      const { cards, skipped } = boardCards(list)
+      let plan: ReturnType<typeof planForward>
+      try {
+        plan = planForward(cards, from)
+      } catch (e) {
+        throw new ToolError(`${(e as Error).message} Change a "Depends on" with set_card_field, then try again.`)
+      }
+      const page = buildPlanPage(list, plan.tasks, str(name).trim(), `${list.name} plan`, { boardId: list.id, start: plan.start })
+
+      const q = (n: string) => `"${n}"`
+      const n = page.built.length
+      const lines = [
+        `${page.existing ? 'Rebuilt' : 'Created'} "${page.name}": ${n} task${n === 1 ? '' : 's'} planned forward from ${plan.start}${plan.start !== from ? ` (${from} is a weekend)` : ''} on working days, finishing ${plan.finish}${skipped ? `; ${skipped} done card${skipped === 1 ? '' : 's'} left out` : ''}.`,
+      ]
+      if (plan.unlinked.length === n && n > 1) {
+        lines.push(`No card depends on another, so all ${n} start on ${plan.start} side by side and the plan is only as long as the longest estimate. Add a "Depends on" with set_card_field to sequence them.`)
+      } else {
+        lines.push(`Start with ${plan.first.map(q).join(', ')}: ${plan.first.length === 1 ? 'it waits for nothing' : 'they wait for nothing, so they run side by side'}.`)
+        if (plan.unlinked.length) {
+          const one = plan.unlinked.length === 1
+          lines.push(`Not linked to anything: ${plan.unlinked.map(q).join(', ')}. ${one ? 'It starts' : 'They start'} on the first day beside the rest; add a "Depends on" to sequence ${one ? 'it' : 'them'}.`)
+        }
+      }
+      if (d) {
+        const dueDay = toISODate(prevWorkingDay(parseISODate(d)))
+        const dueText = dueDay === d ? `the due date ${d}` : `${dueDay}, the last working day before ${d}`
+        const over = workingDaysBetween(dueDay, plan.finish)
+        const days = (k: number) => `${k} working day${k === 1 ? '' : 's'}`
+        if (over > 0) lines.push(`That runs ${days(over)} past ${dueText}. Cut estimates, drop a "Depends on" so more runs side by side, or start earlier.`)
+        else if (over === 0) lines.push(`That lands right on ${dueText}.`)
+        else lines.push(`That fits, with ${days(-over)} to spare before ${dueText}.`)
+      }
+      if (plan.defaulted.length) lines.push(`No estimate on ${plan.defaulted.map(q).join(', ')}: given 1 day each. Set one with set_card_field.`)
+      lines.push(...taskLines(cards, plan.tasks))
       return lines.join('\n')
     },
   },
@@ -2288,28 +2397,171 @@ const RAW_SPECS: ToolSpec[] = [
 
       if (confirmed !== true) {
         const lines = [`Campaign for "${what}" on ${fmtPostDay(eventDay)}: ${plan.posts.length} drafts on ${list.name}.`]
-        plan.posts.forEach((p, i) => lines.push(`${i + 1}. ${p.label} · ${fmtPostDay(p.date)} · ${p.platforms.join(', ')}: "${p.text}"`))
+        lines.push(...campaignLines(plan))
         if (plan.skipped.length) lines.push(`Left out: ${plan.skipped.join('; ')}.`)
         if (busy.length) lines.push(`Already posting those days: ${busy.map((p) => fmtPostDay(p.date)).join(', ')}; the drafts would sit beside what is there.`)
         lines.push('Nothing is added yet. Read this back, adjust the date, platforms or beats if needed, then call again with confirmed: true.')
         return lines.join('\n')
       }
 
-      const ids = resolvePlatforms(list, names.join(','))
-      const idOf = new Map(names.map((n, i) => [n.toLowerCase(), ids[i]]))
-      const extra = str(details).trim()
-      const added: string[] = []
-      for (const p of plan.posts) {
-        const notes = [newBlock('text', esc(`${p.label}, for ${what}: ${p.note}`)), ...(extra ? [newBlock('text', esc(extra))] : [])]
-        const block: Block = {
-          ...newBlock('bullet', esc(p.text)),
-          fields: { [PLATFORMS_FIELD]: p.platforms.map((n) => idOf.get(n.toLowerCase())).filter(Boolean).join(','), [STATUS_FIELD]: 'draft' },
-          children: notes,
-        }
-        useStore.getState().insertBlocks({ kind: 'schedule', listId: list.id, date: p.date }, undefined, [block], undefined, false)
-        added.push(`${p.label} ${fmtPostDay(p.date)} (id ${shortId(block.id)})`)
-      }
+      const added = placeCampaign(list, what, plan, names, str(details).trim())
       return `Added ${added.length} drafts for "${what}" on ${list.name}: ${added.join('; ')}. Each carries a note on its role; write the words with edit_item, and edit_post marks one scheduled or moves it.`
+    },
+  },
+  {
+    name: 'kickoff',
+    description:
+      "Set up a launch, a talk or any dated project in one go: a board of cards with estimates and what each waits for, a goal the week's items can point at, a timeline worked back from the day, and, when there is a social media page, the campaign posts around it. Pass the pieces of work as tasks, or leave them out for a starter set to edit. Without confirmed it only describes what it would make: read it back, ask, then call again with confirmed: true. One undo_last takes the whole thing back.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'What is launching, e.g. "WebMCP talk". Names the board, the goal and the timeline.' },
+        date: { type: 'string', description: 'The launch or event day, as YYYY-MM-DD.' },
+        tasks: {
+          type: 'array',
+          description:
+            'The pieces of work, in order: each has text, an estimate in working days ("2d", "1w", "4h"; 1 day when unset) and after, the texts of the tasks it waits for, comma-separated. Leave out for a starter set.',
+          items: {
+            type: 'object',
+            properties: {
+              text: { type: 'string' },
+              estimate: { type: 'string' },
+              after: { type: 'string' },
+            },
+            required: ['text'],
+          },
+        },
+        platforms: { type: 'string', description: 'Comma-separated platforms for the campaign posts. Defaults to every platform on the social page; "none" skips the campaign.' },
+        social: { type: 'string', description: 'The social media page for the campaign. Optional when there is only one.' },
+        goals_page: { type: 'string', description: 'The page to put the goal on. Defaults to the first goals page; with none, a page called "Goals" is made.' },
+        confirmed: { type: 'boolean', description: 'true to make it all. Leave it out to get the plan read back first.' },
+      },
+      required: ['name', 'date'],
+    },
+    annotations: { consequentialHint: true },
+    execute: ({ name, date, tasks, platforms, social, goals_page, confirmed }) => {
+      const what = str(name).trim()
+      if (!what) throw new ToolError('Say what is launching, such as "WebMCP talk".')
+      const d = str(date).trim()
+      if (!isIsoDate(d)) throw new ToolError('date must be a day written as YYYY-MM-DD.')
+      const today = toISODate(new Date())
+      if (d < today) throw new ToolError(`${d} has passed. A kickoff needs a day still to come.`)
+      const { data } = useStore.getState()
+      const pageNamed = (n: string) => data.lists.find((l) => l.name.toLowerCase() === n.toLowerCase())
+      const timelineName = `${what} timeline`
+      for (const n of [what, timelineName]) if (pageNamed(n)) throw new ToolError(`A page called "${n}" already exists. Pick another name for the launch.`)
+
+      // The work: the tasks as given, or the starter set.
+      const given = Array.isArray(tasks) ? tasks.length > 0 : !!str(tasks).trim()
+      let parsed: KickoffTask[]
+      try {
+        parsed = parseKickoffTasks(given ? tasks : STARTER_TASKS, () => crypto.randomUUID())
+      } catch (e) {
+        throw new ToolError((e as Error).message)
+      }
+
+      // The goal: one of that name already there is reused; otherwise it goes on a goals page.
+      const existingGoal = goalsOf(data).find((g) => g.name.toLowerCase() === what.toLowerCase())
+      const gp = str(goals_page).trim()
+      const goalsPage = existingGoal ? undefined : gp ? pageByName(gp) : (goalsPages(data)[0] ?? pageNamed('Goals'))
+
+      // The campaign: on the social page, when there is one and it has platforms.
+      const wantNone = /^(none|no|skip)$/i.test(str(platforms).trim())
+      const socials = data.lists.filter((l) => l.kind === 'social')
+      const sp = str(social).trim()
+      let socialList: List | undefined
+      if (!wantNone) {
+        if (sp) socialList = socialPage(sp)
+        else if (socials.length > 1) throw new ToolError(`Which social media page for the campaign? ${socials.map((l) => l.name).join(', ')}. Name it with social, or platforms: "none" to skip the posts.`)
+        else socialList = socials[0]
+      }
+      const named = wantNone ? [] : str(platforms).split(',').map((n) => n.trim()).filter(Boolean)
+      if (named.length && !socialList) throw new ToolError('There is no social media page for the campaign posts. Create one with create_page (kind social) first, or leave platforms out.')
+      const names = socialList ? (named.length ? named : (socialList.tags ?? []).map((t) => t.name)) : []
+
+      let kick: ReturnType<typeof planKickoff>
+      try {
+        kick = planKickoff({ name: what, date: d, today, tasks: parsed, platforms: names })
+      } catch (e) {
+        throw new ToolError(`${(e as Error).message} Change what those tasks wait for, then try again.`)
+      }
+      const { plan, campaign } = kick
+      const q = (n: string) => `"${n}"`
+      const n = parsed.length
+      const first = plan.tasks[0].start
+      const lateLine = plan.late.length
+        ? `Warning: ${q(plan.late[0].name)} would have to start ${plan.late[0].start}, which has passed${plan.late.length > 1 ? ` (${plan.late.length} tasks start in the past)` : ''}. Move the day out or cut estimates.`
+        : ''
+      const goalLine = existingGoal
+        ? `Goal ${q(existingGoal.label)} is already on ${existingGoal.page}, so it is reused.`
+        : `Goal ${q(what)} on ${goalsPage ? goalsPage.name : 'a new page called "Goals"'}, for the week's items to point at.`
+      const campaignHead = campaign
+        ? `Campaign on ${socialList!.name}: ${campaign.posts.length} draft${campaign.posts.length === 1 ? '' : 's'} for ${names.join(', ')}`
+        : socialList
+          ? `No campaign: ${socialList.name} has no platforms yet. Name some with platforms, e.g. "X, LinkedIn".`
+          : wantNone
+            ? 'No campaign, as asked.'
+            : 'No campaign: there is no social media page. Create one with create_page (kind social) to plan the posts.'
+
+      if (confirmed !== true) {
+        const lines = [`Kickoff for ${q(what)} on ${fmtPostDay(d)}. It would make:`]
+        lines.push(`1. Board ${q(what)}: ${n} card${n === 1 ? '' : 's'} in To do with estimates and what each waits for${given ? '' : ' (a starter set, since no tasks were given; pass tasks to use your own)'}.`)
+        lines.push(`2. ${goalLine}`)
+        lines.push(`3. Timeline ${q(timelineName)}: ${n} task${n === 1 ? '' : 's'} working back from ${plan.due}${plan.due !== d ? ` (${d} is a weekend)` : ''} on working days, starting ${first}.`)
+        if (lateLine) lines.push(`   ${lateLine}`)
+        if (plan.defaulted.length) lines.push(`   No estimate on ${plan.defaulted.map(q).join(', ')}: 1 day each.`)
+        lines.push(...taskLines(kick.cards, plan.tasks).map((l) => `   ${l}`))
+        lines.push(`4. ${campaignHead}${campaign ? ':' : ''}`)
+        if (campaign) {
+          lines.push(...campaignLines(campaign).map((l) => `   ${l}`))
+          if (campaign.skipped.length) lines.push(`   Left out: ${campaign.skipped.join('; ')}.`)
+        }
+        lines.push('Nothing is made yet. Read this back, adjust the name, day, tasks or platforms if needed, then call again with confirmed: true.')
+        return lines.join('\n')
+      }
+
+      // Make it all. Every step lands on the undo stack of this one call, so undo_last takes it back together.
+      const store = useStore.getState()
+      const estimate = { id: crypto.randomUUID(), name: 'Estimate', type: 'estimate' as const }
+      const depends = { id: crypto.randomUUID(), name: 'Depends on', type: 'depends' as const }
+      const cards: Block[] = parsed.map((t) => ({
+        id: t.id,
+        type: 'text',
+        text: esc(t.text),
+        fields: { ...(t.estimate != null ? { [estimate.id]: String(t.estimate) } : {}), ...(t.after.length ? { [depends.id]: t.after.join(',') } : {}) },
+      }))
+      const boardId = store.addList(what, 'board', {
+        columns: [
+          { id: crypto.randomUUID(), name: 'To do', blocks: cards },
+          { id: crypto.randomUUID(), name: 'In progress', blocks: [] },
+          { id: crypto.randomUUID(), name: 'Done', blocks: [] },
+        ],
+        cardFields: [
+          { id: crypto.randomUUID(), name: 'Assignee', type: 'person' },
+          { id: crypto.randomUUID(), name: 'Due', type: 'date' },
+          estimate,
+          depends,
+          { id: crypto.randomUUID(), name: 'Tags', type: 'tags' },
+          { id: crypto.randomUUID(), name: 'Description', type: 'text' },
+        ],
+        tags: [],
+      })
+      let goalWhere = existingGoal?.page ?? ''
+      if (!existingGoal) {
+        const goal = newBlock('goal', esc(what))
+        if (goalsPage) store.insertBlocks({ kind: 'list', listId: goalsPage.id }, undefined, [goal], undefined, false)
+        else store.addList('Goals', 'doc', { items: [goal] })
+        goalWhere = goalsPage?.name ?? 'Goals'
+      }
+      const page = buildPlanPage(currentList(boardId), plan.tasks, timelineName, timelineName, { boardId, due: d })
+      const added = campaign && socialList ? placeCampaign(socialList, what, campaign, names, '') : []
+
+      const lines = [
+        `Set up ${q(what)} for ${fmtPostDay(d)}: board ${q(what)} with ${n} card${n === 1 ? '' : 's'} in To do; goal ${q(what)} on ${goalWhere}${existingGoal ? ' (already there)' : ''}; timeline ${q(page.name)} with ${n} task${n === 1 ? '' : 's'} working back from ${plan.due}, starting ${first}; ${added.length ? `${added.length} campaign drafts on ${socialList!.name}: ${added.join('; ')}` : 'no campaign posts'}. undo_last takes it all back.`,
+      ]
+      if (lateLine) lines.push(lateLine)
+      lines.push(...taskLines(kick.cards, plan.tasks))
+      return lines.join('\n')
     },
   },
   {

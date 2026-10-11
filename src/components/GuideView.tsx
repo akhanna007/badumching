@@ -208,6 +208,28 @@ const SPECIAL: Special[] = [
     ],
   },
   {
+    title: 'Plan forward',
+    blurb:
+      'Plans a board forwards from a start date onto a timeline, today unless you say otherwise. The cards that wait for nothing start first, side by side; every other card starts the working day after the last thing it depends on ends. The reply names what to start with and the day it all finishes, and with a due date says whether the plan fits. Cards in a Done column are left out, and asking again for the same board rebuilds the page.',
+    tools: ['plan_forward'],
+    prompts: [
+      'Plan the board forward from Monday. What should I start with?',
+      'Start the launch board today. Does it fit before November 15?',
+      'Plan the hiring board from October 20 and call it “Hiring plan”.',
+    ],
+  },
+  {
+    title: 'Kickoff',
+    blurb:
+      'Sets up a launch, a talk or any dated project in one go: a board of cards with estimates and what each waits for, a goal for the week’s items to point at, a timeline worked back from the day, and the campaign posts around it when you have a social media page. Give it the pieces of work, or take the starter set and edit. It describes everything first and makes nothing until you say yes; one undo takes it all back.',
+    tools: ['kickoff'],
+    prompts: [
+      'Set up a launch for the WebMCP talk on November 12.',
+      'Kick off the Q4 release for October 30, with posts on X and LinkedIn.',
+      'Set up “Docs revamp” for November 20: outline 2d, draft 5d after outline, review 2d after draft, publish 1d after review.',
+    ],
+  },
+  {
     title: 'Mine the week',
     blurb:
       'Reads what the planner already knows, the to-dos you finished this week and in the weeks before, your journal lines and the goals that moved, and proposes things to post about, weightiest first, each with a platform. The ones you pick are filed into Ideas on the social page with a note pointing back at where they came from.',

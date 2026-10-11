@@ -1,11 +1,14 @@
 import { parseISODate, toISODate } from './week'
 
 /**
- * Workback planning: schedule a board's cards backwards from a due date on working days.
+ * Planning a board onto a timeline, on working days, from its cards' estimates and dependencies.
  *
- * Pure functions over plain data, so the WebMCP tool and any UI share one scheduler. Each card
- * is sized by its estimate and placed as late as it can be: the tasks nothing waits for end on the
- * due date, and every other task ends the working day before the earliest task that depends on it.
+ * Pure functions over plain data, so the WebMCP tools and any UI share one scheduler. A workback
+ * runs backwards from a due date: each card is placed as late as it can be, the tasks nothing waits
+ * for end on the due date, and every other task ends the working day before the earliest task that
+ * depends on it. A forward plan runs the other way from a start date: whatever waits for nothing
+ * starts on the first day, and every other task starts the working day after the last thing it
+ * waits for ends.
  */
 
 const DAY = 86_400_000
@@ -19,7 +22,7 @@ export interface WorkbackCard {
   dependsOn: string[]
 }
 
-export interface WorkbackTask {
+export interface PlannedTask {
   cardId: string
   name: string
   /** ISO dates, inclusive; both fall on working days. */
@@ -31,9 +34,12 @@ export interface WorkbackTask {
   dependsOn: string[]
 }
 
+/** The name the workback used before there were forward plans; the same shape. */
+export type WorkbackTask = PlannedTask
+
 export interface WorkbackPlan {
   /** Earliest start first, so the chart reads top to bottom. */
-  tasks: WorkbackTask[]
+  tasks: PlannedTask[]
   /** The due date, or the last working day before it when it falls on a weekend. */
   due: string
   /** Names of cards that had no usable estimate and were given one day. */
@@ -42,6 +48,21 @@ export interface WorkbackPlan {
   unlinked: string[]
   /** Tasks whose start has already passed, earliest first. */
   late: { name: string; start: string }[]
+}
+
+export interface ForwardPlan {
+  /** Earliest start first, so the chart reads top to bottom. */
+  tasks: PlannedTask[]
+  /** The start date, or the Monday after it when it falls on a weekend. */
+  start: string
+  /** The day the last task ends. */
+  finish: string
+  /** Names of the cards that wait for nothing, in the board's order: the ones to start with. */
+  first: string[]
+  /** Names of cards that had no usable estimate and were given one day. */
+  defaulted: string[]
+  /** Names of cards linked to nothing, so they start on the first day beside the rest. */
+  unlinked: string[]
 }
 
 /**
@@ -94,6 +115,19 @@ export function shiftWorkingDays(d: Date, n: number): Date {
   return out
 }
 
+/** Working days from one day to another: positive when `to` is later, negative when earlier, 0 for the same day. */
+export function workingDaysBetween(fromISO: string, toISO: string): number {
+  const from = parseISODate(fromISO)
+  const to = parseISODate(toISO)
+  const step = to >= from ? 1 : -1
+  let n = 0
+  for (const d = new Date(from); step > 0 ? d < to : d > to; ) {
+    d.setDate(d.getDate() + step)
+    if (isWorkingDay(d)) n += step
+  }
+  return n
+}
+
 /** Dependencies first. Throws naming the cycle when the links loop. */
 function topoOrder(cards: WorkbackCard[]): WorkbackCard[] {
   const byId = new Map(cards.map((c) => [c.id, c]))
@@ -136,45 +170,98 @@ function topoOrder(cards: WorkbackCard[]): WorkbackCard[] {
   return out
 }
 
+/** The cards with links to cards off the board, and to themselves, dropped. */
+function cleanLinks(cards: WorkbackCard[]): WorkbackCard[] {
+  const ids = new Set(cards.map((c) => c.id))
+  return cards.map((c) => ({ ...c, dependsOn: c.dependsOn.filter((id) => ids.has(id) && id !== c.id) }))
+}
+
+/** Every card's dependents, so a pass can look either way along the links. */
+function dependentsOf(cards: WorkbackCard[]): Map<string, WorkbackCard[]> {
+  const out = new Map<string, WorkbackCard[]>(cards.map((c) => [c.id, []]))
+  for (const c of cards) for (const dep of c.dependsOn) out.get(dep)!.push(c)
+  return out
+}
+
+/** Working days a card takes: its estimate rounded up, one when it has none. */
+const sizeOf = (c: WorkbackCard): number => Math.max(1, Math.ceil(c.estimate ?? 1))
+
+/** Earliest start first, then earliest end, then the board's order. */
+function byStart(cards: WorkbackCard[], tasks: PlannedTask[]): PlannedTask[] {
+  const index = new Map(cards.map((c, i) => [c.id, i]))
+  return [...tasks].sort(
+    (a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end) || index.get(a.cardId)! - index.get(b.cardId)!,
+  )
+}
+
+/** Cards linked to nothing either way, once there is more than one card to link. */
+function unlinkedNames(cards: WorkbackCard[], dependents: Map<string, WorkbackCard[]>): string[] {
+  return cards.length > 1 ? cards.filter((c) => !c.dependsOn.length && !(dependents.get(c.id) ?? []).length).map((c) => c.name) : []
+}
+
 /** Schedule `cards` backwards from `dueISO` on working days. */
 export function planWorkback(cards: WorkbackCard[], dueISO: string, today = new Date()): WorkbackPlan {
-  const ids = new Set(cards.map((c) => c.id))
-  const clean = cards.map((c) => ({ ...c, dependsOn: c.dependsOn.filter((id) => ids.has(id) && id !== c.id) }))
+  const clean = cleanLinks(cards)
   const ordered = topoOrder(clean)
   const dueDay = prevWorkingDay(parseISODate(dueISO))
-
-  const dependents = new Map<string, WorkbackCard[]>(clean.map((c) => [c.id, []]))
-  for (const c of clean) for (const dep of c.dependsOn) dependents.get(dep)!.push(c)
+  const dependents = dependentsOf(clean)
 
   // Backward pass: a task ends the working day before the earliest task waiting on it.
   const starts = new Map<string, Date>()
-  const tasks = new Map<string, WorkbackTask>()
+  const tasks: PlannedTask[] = []
   const defaulted: string[] = []
   for (const c of [...ordered].reverse()) {
-    const waiting = dependents.get(c.id) ?? []
     let end = dueDay
-    for (const w of waiting) {
+    for (const w of dependents.get(c.id) ?? []) {
       const before = shiftWorkingDays(starts.get(w.id)!, -1)
       if (before < end) end = before
     }
-    const est = c.estimate
-    if (est == null) defaulted.push(c.name)
-    const days = Math.max(1, Math.ceil(est ?? 1))
+    if (c.estimate == null) defaulted.push(c.name)
+    const days = sizeOf(c)
     const start = shiftWorkingDays(end, -(days - 1))
     starts.set(c.id, start)
-    tasks.set(c.id, { cardId: c.id, name: c.name, start: toISODate(start), end: toISODate(end), days, dependsOn: c.dependsOn })
+    tasks.push({ cardId: c.id, name: c.name, start: toISODate(start), end: toISODate(end), days, dependsOn: c.dependsOn })
   }
 
-  const index = new Map(clean.map((c, i) => [c.id, i]))
-  const sorted = [...tasks.values()].sort(
-    (a, b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end) || index.get(a.cardId)! - index.get(b.cardId)!,
-  )
-  const unlinked =
-    clean.length > 1 ? clean.filter((c) => !c.dependsOn.length && !(dependents.get(c.id) ?? []).length).map((c) => c.name) : []
+  const sorted = byStart(clean, tasks)
   const todayISO = toISODate(new Date(today.getFullYear(), today.getMonth(), today.getDate()))
   const late = sorted.filter((t) => t.start < todayISO).map((t) => ({ name: t.name, start: t.start }))
 
-  return { tasks: sorted, due: toISODate(dueDay), defaulted, unlinked, late }
+  return { tasks: sorted, due: toISODate(dueDay), defaulted, unlinked: unlinkedNames(clean, dependents), late }
+}
+
+/**
+ * Schedule `cards` forwards from `startISO` on working days: whatever waits for nothing starts on
+ * the first day, and every other task starts the working day after the last thing it waits for ends.
+ */
+export function planForward(cards: WorkbackCard[], startISO: string): ForwardPlan {
+  const clean = cleanLinks(cards)
+  const ordered = topoOrder(clean)
+  const startDay = nextWorkingDay(parseISODate(startISO))
+
+  // Forward pass: a task starts the working day after the latest task it waits for ends.
+  const ends = new Map<string, Date>()
+  const tasks: PlannedTask[] = []
+  const defaulted: string[] = []
+  for (const c of ordered) {
+    let start = startDay
+    for (const dep of c.dependsOn) {
+      const after = shiftWorkingDays(ends.get(dep)!, 1)
+      if (after > start) start = after
+    }
+    if (c.estimate == null) defaulted.push(c.name)
+    const days = sizeOf(c)
+    const end = shiftWorkingDays(start, days - 1)
+    ends.set(c.id, end)
+    tasks.push({ cardId: c.id, name: c.name, start: toISODate(start), end: toISODate(end), days, dependsOn: c.dependsOn })
+  }
+
+  const sorted = byStart(clean, tasks)
+  const start = toISODate(startDay)
+  const finish = sorted.reduce((last, t) => (t.end > last ? t.end : last), start)
+  const first = clean.filter((c) => !c.dependsOn.length).map((c) => c.name)
+
+  return { tasks: sorted, start, finish, first, defaulted, unlinked: unlinkedNames(clean, dependentsOf(clean)) }
 }
 
 /** Calendar days between two ISO dates, for callers that size bars. */

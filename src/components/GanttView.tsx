@@ -398,7 +398,7 @@ function DependencyLines({ tasks, rowYs, left, chartStart, chartEnd, trackW }: L
   )
 }
 
-const fmtDue = (iso: string) =>
+const fmtDay = (iso: string) =>
   parseISODate(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
 
 /** Task bars on a weekly grid, each carrying its name, with a today line and a calendar head. */
@@ -471,12 +471,14 @@ export function GanttBody({ list }: { list: List }) {
   const weekStarts = Array.from({ length: weeks }, (_, i) => start + i * 7 * DAY)
   const pct = (t: number) => ((t - start) / (end - start)) * 100
   const bandStyle: CSSProperties = { left: `${pct(thisWeek)}%`, width: `${100 / weeks}%` }
+  // What the plan was anchored to: the start it runs forward from, or the due date it works back from.
+  const anchor = list.workback?.start ? `from ${fmtDay(list.workback.start)}` : list.workback?.due ? `due ${fmtDay(list.workback.due)}` : null
 
   return (
     <>
       {list.workback && (
         <p className="gantt-caption">
-          Workback of{' '}
+          {list.workback.start ? 'Plan for' : 'Workback of'}{' '}
           {board ? (
             <button className="gantt-caption-link" onClick={() => setView({ name: 'list', listId: board.id })}>
               {board.name}
@@ -484,7 +486,8 @@ export function GanttBody({ list }: { list: List }) {
           ) : (
             'a board since deleted'
           )}
-          {' · '}due {fmtDue(list.workback.due)}{' · '}working days
+          {anchor && <>{' · '}{anchor}</>}
+          {' · '}working days
         </p>
       )}
       <div className="gantt" ref={bodyRef} style={{ '--weekw': `${100 / weeks}%` } as CSSProperties}>
