@@ -1,6 +1,6 @@
 import { Fragment, useState, type DragEvent, type ReactNode } from 'react'
 import type { Block } from '../types'
-import { useStore, type BlockRef, type Loc } from '../store'
+import { findBlock, useStore, type BlockRef, type Loc } from '../store'
 import { AddBlock, AddLine, BlockItem, DocContext, DRAG_TYPE, dragGrab } from './BlockItem'
 import { dayLoad, formatLoad, formatMinutes, totalMinutes } from '../capacity'
 
@@ -98,6 +98,17 @@ export interface DropOptions {
    * the destination's blocks (a lane showing one stage). Undefined puts the block at the end.
    */
   mapIndex?: (rowIndex: number) => number | undefined
+  /** Turns a drop away when any of the blocks being dropped is not welcome here (a calendar onto one of its own days). */
+  accept?: (block: Block) => boolean
+}
+
+/**
+ * True when the pointer is over a drop zone nested inside this one (a calendar's day on a page):
+ * that zone takes the drop, and this one shows nothing.
+ */
+const inNestedZone = (e: DragEvent): boolean => {
+  const zone = (e.target as HTMLElement).closest('[data-drop]')
+  return !!zone && zone !== e.currentTarget
 }
 
 export function useTodoDrop(to: Loc | undefined, nested = false, options: DropOptions = {}) {
@@ -109,8 +120,14 @@ export function useTodoDrop(to: Loc | undefined, nested = false, options: DropOp
   if (!to) return { over: false, slot: undefined, dropProps: {} }
 
   const dropProps = {
+    'data-drop': '',
     onDragOver: (e: DragEvent) => {
       if (!e.dataTransfer.types.includes(DRAG_TYPE)) return
+      if (inNestedZone(e)) {
+        setOver(false)
+        setSlot(undefined)
+        return
+      }
       e.preventDefault()
       e.dataTransfer.dropEffect = 'move'
       setOver(true)
@@ -131,12 +148,17 @@ export function useTodoDrop(to: Loc | undefined, nested = false, options: DropOp
       setOver(false)
       setSlot(undefined)
       const raw = e.dataTransfer.getData(DRAG_TYPE)
-      if (!raw) return
+      if (!raw || inNestedZone(e)) return
       e.preventDefault()
       const target = slotAt(e.currentTarget as HTMLElement, e.clientX, e.clientY, nested)
       const { loc, id, parentId, refs } = JSON.parse(raw) as { loc: Loc; id: string; parentId?: string; refs?: BlockRef[] }
+      const moving = refs?.length ? refs : [{ loc, id, parentId }]
+      if (options.accept) {
+        const { data } = useStore.getState()
+        if (!moving.every((r) => options.accept!(findBlock(data, r) ?? { id: r.id, type: 'text', text: '' }))) return
+      }
       const index = target && options.mapIndex ? options.mapIndex(target.index) : target?.index
-      moveMany(refs?.length ? refs : [{ loc, id, parentId }], to, index, target?.parentId, options.patch)
+      moveMany(moving, to, index, target?.parentId, options.patch)
       if (refs?.length) clearSelection()
     },
   }

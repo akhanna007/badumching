@@ -20,7 +20,7 @@ export interface Pasted {
   header?: boolean
 }
 
-const BLOCK_TYPES: BlockType[] = ['todo', 'bullet', 'number', 'toggle', 'h1', 'h2', 'text', 'image', 'table', 'rule']
+const BLOCK_TYPES: BlockType[] = ['todo', 'bullet', 'number', 'toggle', 'h1', 'h2', 'text', 'image', 'table', 'rule', 'calendar']
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escAttr = (s: string) => esc(s).replace(/"/g, '&quot;')
@@ -464,6 +464,7 @@ function ownBlocks(root: Element): Pasted[] | null {
   if (!rows.length) return null
   const item = (li: Element): Pasted => {
     if (li.classList.contains('type-rule')) return { type: 'rule', text: '' }
+    if (li.classList.contains('type-calendar')) return { type: 'calendar', text: '' }
     const table = li.querySelector(':scope > .block-row table')
     if (table && li.classList.contains('type-table')) return tableBlock(table) ?? { type: 'text', text: '' }
     const textEl = li.querySelector(':scope > .block-row .block-text')
@@ -487,6 +488,8 @@ export function serializeBlocks(blocks: Block[]): { html: string; text: string }
     const body =
       b.type === 'rule'
         ? '<hr>'
+        : b.type === 'calendar'
+        ? '<div class="cal">Calendar</div>'
         : b.type === 'table'
         ? `<table>${(b.rows ?? [])
             .map((row, r) => `<tr>${row.map((c) => (b.header && r === 0 ? `<th>${c}</th>` : `<td>${c}</td>`)).join('')}</tr>`)
@@ -511,6 +514,7 @@ export function serializeBlocks(blocks: Block[]): { html: string; text: string }
       : b.type === 'table' ? (b.rows ?? []).map((row) => row.map(t).join('\t')).join('\n' + pad)
       : b.type === 'image' ? t(b.text) || '[image]'
       : b.type === 'rule' ? '---'
+      : b.type === 'calendar' ? '[calendar]'
       : t(b.text)
     return [pad + line, ...(b.children ?? []).flatMap((c) => plain(c, depth + 1))]
   }
@@ -752,7 +756,7 @@ export function asOneBlock(data: DataTransfer): string | null {
       .trim()
   if (html) {
     const blocks = parseHtml(html)
-    if (blocks.some((b) => b.type === 'image' || b.type === 'table' || b.children?.length)) return null
+    if (blocks.some((b) => b.type === 'image' || b.type === 'table' || b.type === 'calendar' || b.children?.length)) return null
     if (blocks.length && !plainish(blocks)) return tidy(blocks.map((b) => b.text).join('<br><br>'))
   }
   if (!text) return null

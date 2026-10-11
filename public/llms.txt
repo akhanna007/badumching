@@ -21,6 +21,9 @@ In browsers with WebMCP, the page registers these tools on document.modelContext
   (open_view also takes "review": the weekly review of last week, with what got done and what rolled into Notes)
 - Boards: set_card_field (Assignee, Due, Tags, Description, Estimate in working days, Depends on other cards), add_column
 - Journals: add_journal_entry (add_item and get_items take a date for a specific entry)
+- Calendars on pages: add_item with type calendar drops a month calendar into an ordinary page (a page keeps one);
+  add_item, add_items and move_item with a date put an item on one of its days (the page gets a calendar if it has
+  none), move_item with date "none" takes it back onto the page, and get_items lists the page's dated items by day
 - Social pages: get_items on the page shows the Ideas and Drafts lanes, posts still to confirm, and five weeks of posts
   (date picks the first week); add_post (an idea, a draft, or a post on a day, with platforms and notes),
   edit_post (stage, platforms, the day, or "none" to take it off the calendar; text via edit_item),

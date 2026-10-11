@@ -30,10 +30,16 @@ export function editableRange(): { range: Range; host: HTMLElement } | null {
   return host ? { range, host } : null
 }
 
-/** Run a browser editing command on the selection (or, collapsed, on what is typed next). */
+/**
+ * Run a browser editing command on the selection (or, collapsed, on what is typed next). A colour
+ * has to be a style; everything else is a tag (<b>, <i>), and the setting goes back afterwards so
+ * the browser's own ⌘B and ⌘I, which use whatever it was last, keep making tags too.
+ */
 export function exec(name: string, value?: string) {
-  document.execCommand('styleWithCSS', false, name === 'foreColor' ? 'true' : 'false')
+  const styled = name === 'foreColor'
+  if (styled) document.execCommand('styleWithCSS', false, 'true')
   document.execCommand(name, false, value)
+  if (styled) document.execCommand('styleWithCSS', false, 'false')
 }
 
 /** The link the selection sits in. */

@@ -31,6 +31,7 @@ import {
 import { SOURCE_FIELD, mineIdeas, minedSources, type Candidate } from './mine'
 import { importWeekMeetings } from './calendar'
 import { STARTER_TASKS, parseKickoffTasks, planKickoff, type KickoffTask } from './kickoff'
+import { canHoldCalendar, holdsCalendar } from './months'
 import { formatEstimate, parseEstimate, planForward, planWorkback, prevWorkingDay, workingDaysBetween, type PlannedTask, type WorkbackCard } from './workback'
 import { plainText } from './text'
 import { DEFAULT_DAY_HOURS, blockMinutes, dayLoad, formatLoad, formatMinutes, parseMinutes, totalMinutes } from './capacity'
@@ -87,6 +88,7 @@ const BLOCK_TYPE: Record<string, BlockType> = {
   text: 'text', paragraph: 'text',
   goal: 'goal', objective: 'goal',
   divider: 'rule', rule: 'rule', hr: 'rule', separator: 'rule',
+  calendar: 'calendar',
 }
 
 const MAX_OUTPUT = 1400
@@ -181,8 +183,34 @@ function resolvePlace(where: string, column?: string, date?: string): Place {
       .map((date) => ({ loc: { kind: 'schedule', listId: list.id, date } as Loc, label: `${list.name} · ${date}` }))
     return { label: list.name, loc: lanes, list, searchLocs: [{ loc: lanes, label: `${list.name} › lanes` }, ...days] }
   }
-  return { label: list.name, loc: { kind: 'list', listId: list.id }, list }
+  // A page that reads as a document. With a date, one day of its calendar; without, its lines, and
+  // its days too for lookups, so an item on the calendar is found by name like any other.
+  const own: Loc = { kind: 'list', listId: list.id }
+  if (date?.trim()) {
+    const day = date.trim()
+    if (!isIsoDate(day)) throw new ToolError('date must be written as YYYY-MM-DD.')
+    return { label: `${list.name} · ${day}`, loc: { kind: 'schedule', listId: list.id, date: day }, list }
+  }
+  const days = Object.keys(list.schedule ?? {})
+    .sort()
+    .map((d) => ({ loc: { kind: 'schedule', listId: list.id, date: d } as Loc, label: `${list.name} · ${d}` }))
+  return { label: list.name, loc: own, list, searchLocs: days.length ? [{ loc: own, label: list.name }, ...days] : undefined }
 }
+
+/**
+ * An item on a day of a page shows on the page's calendar, so a page without one gets a calendar at
+ * its end when the first dated item lands. True when one was added; reads the page afresh, so several
+ * items in one call add it once.
+ */
+function ensureCalendar(listId: string): boolean {
+  const list = useStore.getState().data.lists.find((l) => l.id === listId)
+  if (!list || !canHoldCalendar(list) || holdsCalendar(list.items)) return false
+  useStore.getState().insertBlocks({ kind: 'list', listId }, undefined, [newBlock('calendar')], undefined, false)
+  return true
+}
+
+const calendarNote = (names: string[]): string =>
+  names.length ? ` ${names.join(', ')} had no calendar, so one went in at the end of the page.` : ''
 
 function nextDay(key: DayKey): DayKey {
   const order: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend']
@@ -286,6 +314,7 @@ function findTask(query: string, page?: string) {
 
 function describe(b: Block): string {
   if (b.type === 'rule') return '——— (divider)'
+  if (b.type === 'calendar') return '[calendar] (its dated items are listed by day)'
   const t = plain(b.text) || '(empty)'
   const mark =
     b.type === 'todo' ? (b.done ? '[x]' : '[ ]') : b.type === 'bullet' ? '•' : b.type === 'number' ? '1.' : b.type === 'h1' || b.type === 'h2' ? '#' : b.type === 'image' ? '[image]' : b.type === 'table' ? '[table]' : b.type === 'goal' ? '◎' : '–'
@@ -466,10 +495,18 @@ function listPlace(place: Place): string {
     const entries = (list.entries ?? []).slice(0, 5)
     return `${list.name}, newest entries:\n` + entries.map((e) => `${e.date}: ${e.blocks.map(describe).join(' · ') || '(empty)'}`).join('\n')
   }
+  const line = (f: Found) => `${f.ref.parentId ? '  ' : ''}${describe(f.block)} (id ${shortId(f.block.id)})`
+  if (list && canHoldCalendar(list) && place.loc?.kind === 'list' && Object.keys(list.schedule ?? {}).length) {
+    // A page with dated items: its lines, then its calendar day by day.
+    const own: Found[] = []
+    walk(list.items, place.loc, list.name, undefined, own)
+    const days = Object.entries(list.schedule ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, bs]) => `${date}: ${bs.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ')}`)
+    return `${list.name}:\n${own.map(line).join('\n') || '(nothing besides the calendar)'}\nOn its calendar:\n${days.join('\n')}`
+  }
   const items = allItems(place)
-  return items.length
-    ? `${place.label}:\n` + items.map((f) => `${f.ref.parentId ? '  ' : ''}${describe(f.block)} (id ${shortId(f.block.id)})`).join('\n')
-    : `${place.label} is empty.`
+  return items.length ? `${place.label}:\n` + items.map(line).join('\n') : `${place.label} is empty.`
 }
 
 function listWeek(): string {
@@ -544,17 +581,24 @@ interface Prepared {
   goalName?: string
   /** Filed under its goal on the goals page rather than on a day or page. */
   underGoal: boolean
+  /** The page it lands on, when it is a page. */
+  list?: List
 }
 
 /** Check one item's fields and work out where it goes; nothing is added yet. */
 function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   const t = str(a.text).trim()
   const kind = BLOCK_TYPE[str(a.type).trim().toLowerCase() || 'todo']
-  if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text, divider.')
-  if (!t && kind !== 'rule') throw new ToolError('Give the item some text.')
+  if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text, divider, calendar.')
+  if (!t && kind !== 'rule' && kind !== 'calendar') throw new ToolError('Give the item some text.')
+  if (kind === 'calendar' && str(a.date).trim()) throw new ToolError('A calendar goes on the page itself, not on a day: leave date out. Items given a date then land on it.')
   const place = resolvePlace(str(a.where).trim() || fallbackWhere, str(a.column) || undefined, str(a.date) || undefined)
   if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
   if (place.list?.kind === 'social') throw new ToolError(`"${place.label}" is a social media page. Use add_post for it: it takes the stage, the platforms and the day.`)
+  if (kind === 'calendar') {
+    if (place.loc.kind !== 'list' || !place.list || !canHoldCalendar(place.list)) throw new ToolError('A calendar goes on a page that reads as a document, not on a day of the week, a board or a journal.')
+    if (holdsCalendar(place.list.items)) throw new ToolError(`"${place.list.name}" already has a calendar; items given a date land on it.`)
+  }
   const est = str(a.estimate).trim()
   const minutes = est ? parseMinutes(est) : undefined
   if (est && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30.')
@@ -562,8 +606,11 @@ function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   // On the goal's own page, an item for it goes under that goal; it reaches the week only when moved there.
   const underGoal = !!g && place.loc.kind === 'list' && place.loc.listId === g.pageId
   const block: Block = { ...newBlock(kind, esc(t)), ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
-  return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.label, underGoal }
+  return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.label, underGoal, list: place.list }
 }
+
+/** The page a prepared item's calendar day belongs to, when it lands on one. */
+const calendarPageOf = (p: Prepared): List | undefined => (p.loc.kind === 'schedule' && p.list && canHoldCalendar(p.list) ? p.list : undefined)
 
 const describeAdded = (p: Prepared) =>
   `"${plain(p.block.text)}"${p.block.minutes ? ` (${formatMinutes(p.block.minutes)})` : ''}${p.goalName && !p.underGoal ? ` [goal: ${p.goalName}]` : ''} (id ${shortId(p.block.id)})`
@@ -760,12 +807,12 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'get_items',
     description:
-      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal, Gantt, or a social media page (its Ideas and Drafts lanes, posts still to confirm, and five weeks of posts). Each item comes back with its done state, any time estimate, and a short id you can pass to the other tools; each weekday shows its hours of meetings and to-dos against its capacity.',
+      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal, Gantt, or a social media page (its Ideas and Drafts lanes, posts still to confirm, and five weeks of posts). An ordinary page with a calendar lists its lines, then its dated items day by day. Each item comes back with its done state, any time estimate, and a short id you can pass to the other tools; each weekday shows its hours of meetings and to-dos against its capacity.',
     inputSchema: {
       type: 'object',
       properties: {
         where: { type: 'string', description: 'A day (Monday…Friday, Weekend, Notes, today) or a page name. Leave out for the whole week.' },
-        date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: one entry (default the newest). Social pages: the first of the five weeks shown (default this week).' },
+        date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: one entry (default the newest). Social pages: the first of the five weeks shown (default this week). Ordinary pages: one day of the page\'s calendar.' },
       },
     },
     annotations: { readOnlyHint: true },
@@ -786,15 +833,15 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'add_item',
     description:
-      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a numbered item, a heading, or plain text. With no where, it lands on a random weekday still ahead this week. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry.',
+      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a numbered item, a heading, plain text, a divider, or a calendar (a month view dropped into a page; the page keeps one). With no where, it lands on a random weekday still ahead this week. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry; on an ordinary page with a date it goes onto that day of the page\'s calendar, which is added if the page has none.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The item, as the user phrased it.' },
         where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Leave out when the user named none: a weekday still ahead this week is picked at random.' },
-        type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
+        type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider', 'calendar'], description: 'Kind of item. Defaults to todo.' },
         column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
-        date: { type: 'string', description: 'Journal pages only: which entry, as YYYY-MM-DD. Defaults to today; created if missing.' },
+        date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: which entry (today if left out; created if missing). Ordinary pages: the day of the page\'s calendar the item goes on.' },
         estimate: { type: 'string', description: 'How long a to-do will take, such as 30m, 2h, or 1h30. Counts toward the day\'s hours.' },
         goal: { type: 'string', description: 'A goal from the goals page this item serves, by name. Optional; most items have none.' },
       },
@@ -803,8 +850,10 @@ const RAW_SPECS: ToolSpec[] = [
     execute: (args) => {
       const picked = str(args.where).trim() ? undefined : unplacedDays(1)
       const p = prepareAdd(args, picked?.where[0])
+      const page = calendarPageOf(p)
+      const cal = page && ensureCalendar(page.id) ? [page.name] : []
       useStore.getState().insertBlocks(p.loc, undefined, [p.block], p.parentId, false)
-      return `Added ${describeAdded(p)} ${p.underGoal ? `under "${p.goalName}" on ${p.label}` : `to ${p.label}`}.${picked ? ` ${picked.note}` : ''}`
+      return `Added ${describeAdded(p)} ${p.underGoal ? `under "${p.goalName}" on ${p.label}` : `to ${p.label}`}.${picked ? ` ${picked.note}` : ''}${calendarNote(cal)}`
     },
   },
   {
@@ -822,9 +871,9 @@ const RAW_SPECS: ToolSpec[] = [
             properties: {
               text: { type: 'string', description: 'The item, as the user phrased it.' },
               where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Falls back to the call\'s where; with neither, a random weekday still ahead this week.' },
-              type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text'], description: 'Kind of item. Defaults to todo.' },
+              type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider'], description: 'Kind of item. Defaults to todo.' },
               column: { type: 'string', description: 'Board pages only: the column.' },
-              date: { type: 'string', description: 'Journal pages only: the entry, as YYYY-MM-DD.' },
+              date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: the entry. Ordinary pages: the day of the page\'s calendar.' },
               estimate: { type: 'string', description: 'How long it will take, such as 30m, 2h, or 1h30.' },
               goal: { type: 'string', description: 'A goal this item serves, by name.' },
             },
@@ -861,6 +910,11 @@ const RAW_SPECS: ToolSpec[] = [
         else groups.set(key, [p])
       }
       const store = useStore.getState()
+      const cal: string[] = []
+      for (const p of prepared) {
+        const page = calendarPageOf(p)
+        if (page && ensureCalendar(page.id)) cal.push(page.name)
+      }
       for (const ps of groups.values()) store.insertBlocks(ps[0].loc, undefined, ps.map((p) => p.block), ps[0].parentId, false)
       const byLabel = new Map<string, string[]>()
       for (const p of prepared) {
@@ -869,7 +923,7 @@ const RAW_SPECS: ToolSpec[] = [
         if (xs) xs.push(describeAdded(p))
         else byLabel.set(label, [describeAdded(p)])
       }
-      return `Added ${prepared.length} ${prepared.length === 1 ? 'item' : 'items'}.${dealt ? ` ${dealt.note}` : ''}\n` + [...byLabel].map(([label, xs]) => `${label}: ${xs.join('; ')}`).join('\n')
+      return `Added ${prepared.length} ${prepared.length === 1 ? 'item' : 'items'}.${dealt ? ` ${dealt.note}` : ''}${calendarNote(cal)}\n` + [...byLabel].map(([label, xs]) => `${label}: ${xs.join('; ')}`).join('\n')
     },
   },
   {
@@ -957,7 +1011,7 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'move_item',
     description:
-      'Move an item to another day of this week or to a page, or reorder it within its list. It lands at the end unless "before" names the item it should sit above. Find it by text or id, naming where it is now if the text is not unique.',
+      'Move an item to another day of this week or to a page, or reorder it within its list. It lands at the end unless "before" names the item it should sit above. With a date and an ordinary page it goes onto that day of the page\'s calendar (added if the page has none); a date of "none" takes it off the calendar back onto the page. Find it by text or id, naming where it is now if the text is not unique.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -965,14 +1019,17 @@ const RAW_SPECS: ToolSpec[] = [
         to: { type: 'string', description: 'Destination day (Monday…Friday, Weekend, Notes, today, tomorrow) or page.' },
         from: { type: 'string', description: 'Where the item is now. Optional.' },
         column: { type: 'string', description: 'Board destinations only: the column to move it to.' },
+        date: { type: 'string', description: 'Ordinary pages: the day of the page\'s calendar to put it on, as YYYY-MM-DD; "none" takes it off the calendar.' },
         before: { type: 'string', description: 'An item already at the destination, by text or id, to place this one directly above. Leave out for the end.' },
       },
       required: ['item', 'to'],
     },
-    execute: ({ item, to, from, column, before }) => {
+    execute: ({ item, to, from, column, date, before }) => {
       const f = findItem(str(item), str(from) || undefined)
-      const dest = resolvePlace(str(to), str(column) || undefined)
+      const day = str(date).trim()
+      const dest = resolvePlace(str(to), str(column) || undefined, /^none$/i.test(day) ? undefined : day || undefined)
       if (!dest.loc) throw new ToolError(`"${dest.label}" is a timeline and holds tasks, not items.`)
+      const cal = dest.loc.kind === 'schedule' && dest.list && canHoldCalendar(dest.list) && ensureCalendar(dest.list.id) ? [dest.list.name] : []
       let index: number | undefined
       let anchorName = ''
       const anchor = str(before).trim()
@@ -985,9 +1042,11 @@ const RAW_SPECS: ToolSpec[] = [
       }
       useStore.getState().moveMany([f.ref], dest.loc, index)
       const placed = anchorName ? ` above "${anchorName}"` : ''
-      return sameLocLoose(f.ref.loc, dest.loc)
-        ? `Moved "${plain(f.block.text)}" within ${dest.label}${placed}.`
-        : `Moved "${plain(f.block.text)}" from ${f.where} to ${dest.label}${placed}.`
+      return (
+        (sameLocLoose(f.ref.loc, dest.loc)
+          ? `Moved "${plain(f.block.text)}" within ${dest.label}${placed}.`
+          : `Moved "${plain(f.block.text)}" from ${f.where} to ${dest.label}${placed}.`) + calendarNote(cal)
+      )
     },
   },
   {

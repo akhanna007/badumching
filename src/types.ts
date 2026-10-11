@@ -1,5 +1,9 @@
-/** `rule` is a divider: a line across the page with no text of its own. */
-export type BlockType = 'todo' | 'bullet' | 'number' | 'toggle' | 'h1' | 'h2' | 'text' | 'image' | 'table' | 'goal' | 'rule'
+/**
+ * `rule` is a divider: a line across the page with no text of its own. `calendar` is a month
+ * calendar dropped into a page: it holds no text either, and shows the page's dated items (its
+ * `schedule`), so a page keeps one.
+ */
+export type BlockType = 'todo' | 'bullet' | 'number' | 'toggle' | 'h1' | 'h2' | 'text' | 'image' | 'table' | 'goal' | 'rule' | 'calendar'
 
 /** Where a line's text sits; absent → left. */
 export type Align = 'center' | 'right'
@@ -151,7 +155,10 @@ export interface List {
   tags?: BoardTag[]
   /** Gantt pages: scheduled tasks. */
   tasks?: GanttTask[]
-  /** Social pages: posts by the ISO date they go out; `items` holds the ideas and drafts not yet on a day. */
+  /**
+   * Blocks by ISO date. Social pages: posts by the day they go out (`items` holds the ideas and
+   * drafts not yet on a day). Document pages: the items on the page's calendar block.
+   */
   schedule?: Record<string, Block[]>
   /** Social pages: how much of the calendar shows; absent → the month ahead. */
   calendar?: 'week' | 'month'

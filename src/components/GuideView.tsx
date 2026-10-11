@@ -19,6 +19,8 @@ const GROUPS: Group[] = [
       'Move the RFC draft to Thursday.',
       'Check off the stand-up notes.',
       'What’s still open on Friday, and how long will it take?',
+      'Drop a calendar into the Trip page.',
+      'Put “book the hotel” on the Trip page for October 20.',
     ],
   },
   {

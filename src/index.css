@@ -1767,6 +1767,217 @@ body.marquee-active .block-text { cursor: crosshair; }
 /* ————— tables ————— */
 .block.type-table > .block-row { padding: 8px 0; }
 
+/* ————— a calendar on a page: the month, with the page's dated items on its days ————— */
+.block.type-calendar > .block-row { padding: 8px 0; }
+
+.cal {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cal-note {
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 4px 0;
+}
+
+.cal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px -4px;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cal-month {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.cal-count { color: var(--faint); }
+.cal-today { padding: 3px 9px; }
+
+.cal-dow,
+.cal-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.cal-dow span {
+  padding: 0 0 5px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cal-week { border-top: 1px solid var(--border); }
+.cal-week:last-of-type { border-bottom: 1px solid var(--border); }
+
+.cal-day {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 84px;
+  border-left: 1px solid var(--border);
+  transition: background 0.15s ease;
+}
+
+.cal-day.first { border-left: none; }
+.cal-day.weekend { background: color-mix(in srgb, var(--text) 3%, transparent); }
+.cal-day.today { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+
+.cal-day.drag-over {
+  outline: 1.5px dashed var(--accent);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.cal-day-head {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 6px 6px 0 8px;
+}
+
+/* The day name lives in the header row on wide screens; phones stack the days and need it back. */
+.cal-day-name {
+  display: none;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.cal-day-num {
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.cal-day.past .cal-day-num,
+.cal-day.other .cal-day-num { color: var(--faint); }
+
+.cal-day.today .cal-day-num,
+.cal-day.today .cal-day-name { color: var(--accent); }
+
+.cal-day-month {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.cal-day.other .cal-day-month { color: var(--faint); }
+
+.cal-day-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 3px 4px 6px 6px;
+}
+
+.cal-items {
+  display: flex;
+  flex-direction: column;
+  min-height: 4px;
+}
+
+/* Items on a day: a small checklist, picked up from anywhere on the row but the text. */
+.cal-items > .block > .block-row {
+  padding: 2px 0;
+  gap: 5px;
+}
+
+.cal-items .grip { display: none; }
+
+.cal-items .block-text {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.cal-items .check {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.cal-items .remove { padding-top: 0; }
+
+/* The page's row rules would show every item's × while the pointer or focus is anywhere on the calendar: each keeps to its own row. */
+.cal-items .block > .block-row .remove { opacity: 0; }
+.cal-items .block > .block-row:focus-within .remove { opacity: 1; }
+
+@media (hover: hover) {
+  .cal-items .block > .block-row:hover .remove { opacity: 1; }
+}
+
+.cal-day .add-input {
+  width: 100%;
+  padding: 2px 0 0 2px;
+  font-size: 12px;
+}
+
+/* Thirty-odd "+ Add" prompts would shout: today keeps its own, the rest appear as the pointer arrives. */
+@media (hover: hover) {
+  .cal-day:not(.today) .add-input { opacity: 0; }
+  .cal-day:hover .add-input,
+  .cal-day:focus-within .add-input { opacity: 1; }
+}
+
+.cal-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.cal-hint.cal-quiet { display: none; }
+
+/* Phones: the month as an agenda of the days that have items, today always among them. */
+@media (max-width: 760px) {
+  .cal-dow { display: none; }
+  .cal-week {
+    display: flex;
+    flex-direction: column;
+    border-top: none;
+  }
+  .cal-week:last-of-type { border-bottom: none; }
+  .cal-day {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    gap: 8px;
+    min-height: 0;
+    padding: 8px 4px 10px 2px;
+    border-left: none;
+    border-top: 1px solid var(--border);
+  }
+  .cal-day.empty:not(.today),
+  .cal-day.other { display: none; }
+  .cal-day.weekend { background: none; }
+  .cal-day.today {
+    border-radius: 10px;
+    border-top-color: transparent;
+  }
+  .cal-day.today + .cal-day { border-top-color: transparent; }
+  .cal-day-head {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 1px 0 0;
+  }
+  .cal-day-name { display: block; }
+  .cal-day-body { padding: 0; }
+  .cal-hint.cal-quiet { display: block; }
+}
+
 /* A divider: one hairline across the page. Clicking it selects it, so Backspace or Delete removes it. */
 .block.type-rule > .block-row {
   align-items: center;

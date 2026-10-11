@@ -64,6 +64,8 @@ export function Marquee() {
         // and turns into selecting lines if it leaves the line. Any other press can start a box.
         if (target.closest(ROW_OWN_MOUSE)) return
         if (target.closest('.cell, .add-line')) return
+        // A calendar's days are for clicking and dropping; only a press on an item's text selects.
+        if (target.closest('.cal') && !target.closest('.block-text')) return
         if (target.closest('.block-text, .doc-image')) {
           textRow = target.closest<HTMLElement>('li.block[data-ref]')
           if (!textRow) return

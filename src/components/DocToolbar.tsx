@@ -16,6 +16,7 @@ import { normalizeUrl } from '../text'
 import { isGoalsList } from '../goals'
 import { imageBlocks } from './BlockItem'
 import { emptyRows } from './TableBlock'
+import { holdsCalendar } from '../months'
 
 const STYLES: { type: BlockType; label: string }[] = [
   { type: 'text', label: 'Text' },
@@ -27,7 +28,7 @@ const STYLES: { type: BlockType; label: string }[] = [
   { type: 'toggle', label: 'Toggle list' },
 ]
 
-const LABELS: Partial<Record<BlockType, string>> = { image: 'Image', table: 'Table', goal: 'Goal', rule: 'Divider' }
+const LABELS: Partial<Record<BlockType, string>> = { image: 'Image', table: 'Table', goal: 'Goal', rule: 'Divider', calendar: 'Calendar' }
 
 /** Offered only on the goals page. */
 const GOAL_STYLE = { type: 'goal' as BlockType, label: 'Goal' }
@@ -198,6 +199,10 @@ export function DocToolbar({ list }: { list: List }) {
   /** A divider, with a fresh line under it for the caret. */
   const addRule = () => insertAtCaret([newBlock('rule'), newBlock('text')])
 
+  /** A month calendar, with a fresh line under it. The page's dated items all show on it, so a page keeps one. */
+  const hasCalendar = holdsCalendar(list.items)
+  const addCalendar = () => insertAtCaret([newBlock('calendar'), newBlock('text')])
+
   const styleLabel = block ? (LABELS[block.type] ?? STYLES.find((s) => s.type === block.type)?.label ?? 'Text') : 'Text'
   const styleFixed = !ref || (block !== undefined && LABELS[block.type] !== undefined)
   const inline = (name: string, on: boolean, title: string, child: React.ReactNode) => (
@@ -307,6 +312,16 @@ export function DocToolbar({ list }: { list: List }) {
         <button className="tb-btn tb-word" title="Insert a divider (or type ---)" onMouseDown={keep} onClick={addRule}>
           <Icon d="M2.5 8h11" />
           Divider
+        </button>
+        <button
+          className="tb-btn tb-word"
+          title={hasCalendar ? 'This page has its calendar; dated items show on it' : 'Insert a calendar (or type /calendar)'}
+          onMouseDown={keep}
+          onClick={addCalendar}
+          disabled={hasCalendar}
+        >
+          <Icon d="M2.5 3.5h11v10h-11zM2.5 7h11M5.5 2v3M10.5 2v3" />
+          Calendar
         </button>
         {menu === 'table' && (
           <div className="slash-menu tb-menu tb-grid-menu" onMouseDown={keep}>

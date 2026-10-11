@@ -62,14 +62,17 @@ export function caretAtEnd(el: HTMLElement): boolean {
 }
 
 /**
- * The element's HTML on either side of the caret, with a non-empty selection removed first (what is
- * typed or pasted replaces it). Partial formatting is kept on both halves.
+ * The element's HTML on either side of the caret. Partial formatting is kept on both halves. A
+ * non-empty selection sits in neither half: it stays as it is, unless `replaceSelection` asks for it
+ * to go first, the way what is typed or pasted replaces it. Reading must never change the text: a
+ * format command (bold, a colour, a link) fires an input event with the text still selected, and
+ * a read that deleted it would take the text with it.
  */
-export function splitAtCaret(el: HTMLElement): { before: string; after: string } {
+export function splitAtCaret(el: HTMLElement, replaceSelection = false): { before: string; after: string } {
   const sel = selection()
   if (!sel || !el.contains(sel.getRangeAt(0).startContainer)) return { before: el.innerHTML, after: '' }
   const r = sel.getRangeAt(0)
-  if (!r.collapsed) r.deleteContents()
+  if (replaceSelection && !r.collapsed) r.deleteContents()
   const serialize = (range: Range) => {
     const box = document.createElement('div')
     box.append(range.cloneContents())

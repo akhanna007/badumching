@@ -44,7 +44,9 @@ export function ListView({ listId }: { listId: string }) {
   const isGoals = isDoc && usedForGoals
   // A page with Goal blocks on it is a goals page because of them; the toggle is for pages without any.
   const hasGoals = isDoc && holdsGoal(list.items)
-  const open = list.items.filter((b) => b.type === 'todo' && !b.done).length
+  // A page's calendar holds dated items too; they count with the rest.
+  const dated = Object.values(list.schedule ?? {}).flat()
+  const open = [...list.items, ...dated].filter((b) => b.type === 'todo' && !b.done).length
   const aligned = isGoals ? weekAlignment(week) : null
 
   return (
@@ -123,7 +125,7 @@ export function ListView({ listId }: { listId: string }) {
                       ? [(list.tasks ?? []).length, 'tasks']
                       : kind === 'social'
                         ? [Object.values(list.schedule ?? {}).reduce((n, b) => n + b.length, 0), 'posts']
-                        : [list.items.length, 'items']
+                        : [list.items.length + dated.length, 'items']
               if (confirm(`Delete “${list.name}” and its ${count} ${what}?`)) {
                 deleteList(list.id)
               }

@@ -50,7 +50,7 @@ const MAX_LINES = 3
 
 const textLines = (blocks: Block[] | undefined): string[] =>
   (blocks ?? [])
-    .filter((b) => b.type !== 'image' && b.type !== 'table' && b.type !== 'rule')
+    .filter((b) => b.type !== 'image' && b.type !== 'table' && b.type !== 'rule' && b.type !== 'calendar')
     .map((b) => plainText(b.text).trim())
     .filter(Boolean)
 
@@ -130,7 +130,7 @@ export function mineIdeas(data: AppData, opts: { weeks?: number; today?: Date; u
       const recency = daysAgo <= 7 ? 2 : daysAgo <= 14 ? 1 : 0
       const when = parseISODate(entry.date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
       for (const b of entry.blocks) {
-        if (used.has(b.id) || b.type === 'image' || b.type === 'table' || b.type === 'rule') continue
+        if (used.has(b.id) || b.type === 'image' || b.type === 'table' || b.type === 'rule' || b.type === 'calendar') continue
         const text = plainText(b.text).trim()
         if (text.length < 12) continue
         out.push({

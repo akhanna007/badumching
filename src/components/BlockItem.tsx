@@ -15,19 +15,30 @@ import { goalHue, goals as goalsOf, goalStats, isGoalsList, readout, type Goal }
 import { asOneBlock } from '../paste'
 
 /**
- * On a social page a post is one piece of writing, so a paste of several paragraphs stays one block
- * with line breaks; everywhere else the lines become items, the way a brain dump wants.
+ * On a social page a post is one piece of writing, in a lane or on a day, so a paste of several
+ * paragraphs stays one block with line breaks; everywhere else the lines become items, the way a
+ * brain dump wants. A day on a page's calendar is not a social page.
  */
 function useOnSocialPage(loc?: Loc): boolean {
   return useStore((s) => {
-    if (!loc) return false
-    if (loc.kind === 'schedule') return true
-    return loc.kind === 'list' && s.data.lists.find((l) => l.id === loc.listId)?.kind === 'social'
+    if (loc?.kind !== 'list' && loc?.kind !== 'schedule') return false
+    return s.data.lists.find((l) => l.id === loc.listId)?.kind === 'social'
+  })
+}
+
+/** A calendar block is offered on a page that reads as a document, until the page has one. */
+function useCalendarOffered(loc?: Loc): boolean {
+  return useStore((s) => {
+    if (loc?.kind !== 'list') return false
+    const list = s.data.lists.find((l) => l.id === loc.listId)
+    return !!list && canHoldCalendar(list) && !holdsCalendar(list.items)
   })
 }
 import { GoalAdd, GoalBody } from './GoalBody'
 import { fileToDataUrl, imageFiles } from '../images'
 import { TableBlock } from './TableBlock'
+import { CalendarBlock } from './CalendarBlock'
+import { canHoldCalendar, holdsCalendar } from '../months'
 import { carryCount } from '../week'
 import { formatMinutes, stripDuration } from '../capacity'
 import { isBlankHtml, looksLikeUrl, normalizeUrl, plainText, textLength } from '../text'
@@ -86,12 +97,16 @@ export function imageBlocks(files: File[]): Block[] {
 
 /** What a new line after this one should be: lists continue, everything else goes back to text. */
 const nextTypeAfter = (type: BlockType): BlockType =>
-  type === 'h1' || type === 'h2' || type === 'image' || type === 'table' || type === 'rule' ? 'text' : type
+  type === 'h1' || type === 'h2' || type === 'image' || type === 'table' || type === 'rule' || type === 'calendar' ? 'text' : type
 
 /** "---" on a line of its own (any number of dashes, nothing else) turns the line into a divider. */
 const RULE_TYPED = /^-{3,}$/
 /** Kinds that hold something other than a line of text; typing "---" into one is left alone. */
-const KEEPS_SHAPE = (type: BlockType) => type === 'image' || type === 'table' || type === 'goal' || type === 'rule'
+const KEEPS_SHAPE = (type: BlockType) => type === 'image' || type === 'table' || type === 'goal' || type === 'rule' || type === 'calendar'
+/** Kinds with no line of text to join to or from: a line above or below them stays its own. */
+const NO_TEXT = (type: BlockType) => type === 'table' || type === 'calendar' || type === 'rule'
+/** Kinds a line becomes from the slash menu by replacing it outright, since they carry no text. */
+type Shape = 'rule' | 'calendar'
 
 /** ⌘⌥0/1/2 for text and headings, ⌘⇧7/8/9 for numbered, bulleted and to-do lists (as in Docs). */
 function shortcutType(e: KeyboardEvent<HTMLElement>): BlockType | null {
@@ -137,6 +152,8 @@ export const TYPE_OPTIONS: { type: BlockType; label: string; keywords: string }[
 
 /** Offered only on the goals page. */
 const GOAL_OPTION = { type: 'goal' as BlockType, label: 'Goal', keywords: 'goal objective aim' }
+/** Offered on a page that reads as a document, until it has one. */
+const CALENDAR_OPTION = { type: 'calendar' as BlockType, label: 'Calendar', keywords: 'calendar month dates days schedule' }
 
 /** "#query" just before the caret: the goal picker's filter, or null when there is none. */
 function goalQueryIn(plain: string): string | null {
@@ -408,6 +425,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const social = useOnSocialPage(loc)
   const goalMarker = useStore((s) => goalMarkerOf(s.data.settings.goalMarker))
   const onGoalsPage = useStore((s) => loc?.kind === 'list' && isGoalsList(s.data, loc.listId))
+  const calendarOffered = useCalendarOffered(loc)
   const hideTimes = useStore((s) => !!s.data.settings.hideMeetingTimes)
   // An imported meeting keeps its time in the text as a leading <b>. With times hidden the editor shows the
   // title alone, because a hidden element inside contentEditable throws the browser's editing commands off
@@ -421,7 +439,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const readOnly = !loc
   // A goal's own items sit right under it, so they don't repeat its name.
   const goal = block.goalId && parentId !== block.goalId ? allGoals.find((g) => g.id === block.goalId) : undefined
-  const typeOptions = onGoalsPage ? [...TYPE_OPTIONS, GOAL_OPTION] : TYPE_OPTIONS
+  const typeOptions = [...TYPE_OPTIONS, ...(onGoalsPage ? [GOAL_OPTION] : []), ...(calendarOffered ? [CALENDAR_OPTION] : [])]
   /** Anything but a goal can point at one, once there are goals to point at. */
   const canLink = !readOnly && allGoals.length > 0 && block.type !== 'goal'
   const isSelected = selected.some((r) => r.id === block.id)
@@ -496,25 +514,26 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   }
 
   /**
-   * This line becomes a divider (its text, "---" or "/divider", goes), and the caret moves on to a fresh
-   * line under it. Anything nested under the line follows the divider rather than vanishing inside it.
+   * This line becomes a divider or a calendar (its text, "---" or "/divider", goes), and the caret
+   * moves on to a fresh line under it. Anything nested under the line follows the new block rather
+   * than vanishing inside it.
    */
-  const becomeRule = () => {
+  const becomeShape = (type: Shape) => {
     if (!loc) return
     const el = editorRef.current!
     el.innerHTML = ''
     setMenuQuery(null)
     setGoalQuery(null)
     const next = newBlock('text')
-    const patch: Partial<Block> = { type: 'rule', text: '', done: undefined, minutes: undefined, children: undefined }
+    const patch: Partial<Block> = { type, text: '', done: undefined, minutes: undefined, children: undefined }
     spliceAfter(loc, block.id, patch, [...(block.children ?? []), next], parentId, { id: next.id, at: 0 })
   }
 
   // From the slash menu: the block is new, so drop the "/query" text.
   const applyType = (type: BlockType) => {
     if (!loc) return
-    if (type === 'rule') {
-      becomeRule()
+    if (type === 'rule' || type === 'calendar') {
+      becomeShape(type)
       return
     }
     const el = editorRef.current!
@@ -552,7 +571,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     const el = editorRef.current!
     const plain = el.textContent ?? ''
     if (RULE_TYPED.test(plain.trim()) && !KEEPS_SHAPE(block.type)) {
-      becomeRule()
+      becomeShape('rule')
       return
     }
     if (plain.startsWith('/')) {
@@ -561,7 +580,10 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     } else if (menuQuery !== null) {
       setMenuQuery(null)
     }
-    const q = canLink ? goalQueryIn(plainText(splitAtCaret(el).before)) : null
+    // A "#query" is typed, so it sits before a caret; a format command's input event arrives with the
+    // text still selected, and there is nothing to look for.
+    const collapsed = window.getSelection()?.isCollapsed ?? true
+    const q = canLink && collapsed ? goalQueryIn(plainText(splitAtCaret(el).before)) : null
     if (q !== null) {
       if (q !== goalQuery) setGoalIndex(0)
       setGoalQuery(q)
@@ -707,7 +729,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         insertBlocks(loc, index, [newBlock(nextType)], parentId, false)
         return
       }
-      const { before, after } = splitAtCaret(el)
+      const { before, after } = splitAtCaret(el, true)
       if (isBlankHtml(after)) {
         insertAfter(loc, block.id, nextType, parentId)
         return
@@ -753,13 +775,14 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         return
       }
       if (!doc || !caretAtStart(el)) return
-      // At the start of a line in a document: a list item becomes text first, then text joins the line above.
+      // At the start of a line in a document: a list item becomes text first, then text joins the line
+      // above. Under a table or a calendar there is no line to join, so the caret stays where it is.
       e.preventDefault()
       if (block.type !== 'text') {
         convertBlock(loc, block.id, 'text', parentId)
         setFocus(block.id, 0)
       } else if (index > 0) {
-        mergeBlocks(loc, block.id, parentId)
+        if (!NO_TEXT(siblings[index - 1].type)) mergeBlocks(loc, block.id, parentId)
       } else if (parentId) {
         outdentBlock(loc, block.id, parentId)
         setFocus(block.id, 0)
@@ -773,7 +796,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       if (!next || next.children?.length) return
       e.preventDefault()
       if (next.type === 'rule') deleteBlock(loc, next.id, parentId)
-      else mergeBlocks(loc, next.id, parentId)
+      else if (!NO_TEXT(next.type) && next.type !== 'image') mergeBlocks(loc, next.id, parentId)
     }
   }
 
@@ -832,7 +855,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       return
     }
 
-    const { before, after } = splitAtCaret(el)
+    const { before, after } = splitAtCaret(el, true)
     const tail = rest.map(toBlock)
     let focus: { id: string; at: number | null } | undefined
     if (!isBlankHtml(after)) {
@@ -1004,6 +1027,8 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         )}
         {block.type === 'table' ? (
           <TableBlock block={block} loc={loc} parentId={parentId} />
+        ) : block.type === 'calendar' ? (
+          <CalendarBlock block={block} loc={loc} parentId={parentId} />
         ) : block.type === 'rule' ? (
           <div
             className="rule-body"
@@ -1079,7 +1104,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
               {isSelected && selected.length > 1 ? `Turn ${selected.length} into` : 'Turn into'}
             </div>
             {typeOptions
-              .filter((o) => o.type !== 'rule')
+              .filter((o) => o.type !== 'rule' && o.type !== 'calendar')
               .map((o) => (
               <button
                 key={o.type}
