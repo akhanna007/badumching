@@ -9,6 +9,10 @@ import {
   pageCounts,
   planCampaign,
   stageOf,
+  asking,
+  awaiting,
+  lapsed,
+  stageBehind,
   stateOf,
   unconfirmed,
   weekTally,
@@ -60,6 +64,20 @@ describe('stage and state', () => {
     expect(stateOf(block('a', { status: 'idea' }), '2026-09-23', TODAY)).toBe('idea')
   })
 
+  it('calls a draft on a passed day lapsed, so it asks too, and leaves ideas and posted ones alone', () => {
+    const d = block('a', { status: 'draft' })
+    expect(stateOf(d, '2026-09-23', TODAY)).toBe('lapsed')
+    expect(stateOf(d, TODAY, TODAY)).toBe('draft')
+    expect(stateOf(d, '2026-09-28', TODAY)).toBe('draft')
+    // A bare block on a day reads as a draft, so on a passed day it has lapsed as well.
+    expect(stateOf(block('a'), '2026-09-23', TODAY)).toBe('lapsed')
+    expect(stateOf(block('a', { status: 'posted' }), '2026-09-23', TODAY)).toBe('posted')
+    expect(asking('lapsed')).toBe(true)
+    expect(asking('draft')).toBe(false)
+    expect(stageBehind('lapsed')).toBe('draft')
+    expect(stageBehind('unconfirmed')).toBe('scheduled')
+  })
+
   it('cycles the four stages on a day and toggles idea and draft in the lanes', () => {
     expect(nextStage('idea', true)).toBe('draft')
     expect(nextStage('posted', true)).toBe('idea')
@@ -84,6 +102,14 @@ describe('lanes', () => {
 describe('the past and the targets', () => {
   it('finds the scheduled posts whose day passed without a yes', () => {
     expect(unconfirmed(page(), TODAY).map((p) => p.block.id)).toEqual(['late'])
+  })
+
+  it('finds the drafts whose day passed, and lists everything waiting for a yes oldest first', () => {
+    expect(lapsed(page(), TODAY).map((p) => p.block.id)).toEqual(['bare-post'])
+    expect(awaiting(page(), TODAY).map((p) => [p.block.id, p.date])).toEqual([
+      ['late', '2026-09-23'],
+      ['bare-post', '2026-09-24'],
+    ])
   })
 
   it('counts only scheduled and posted toward a target, ideas and drafts not at all', () => {

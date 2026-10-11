@@ -18,8 +18,17 @@ export type Stage = 'idea' | 'draft' | 'scheduled' | 'posted'
 export const STAGES: readonly Stage[] = ['idea', 'draft', 'scheduled', 'posted']
 export const STAGE_LABEL: Record<Stage, string> = { idea: 'Idea', draft: 'Draft', scheduled: 'Scheduled', posted: 'Posted' }
 
-/** What a post on a day shows: its stage, or the question a scheduled post asks once its day has passed. */
-export type PostState = Stage | 'unconfirmed'
+/**
+ * What a post on a day shows: its stage, or the question it asks once its day has passed: a scheduled
+ * post is unconfirmed, a draft has lapsed. Both ask whether it went out.
+ */
+export type PostState = Stage | 'unconfirmed' | 'lapsed'
+
+/** Waiting for a yes: the day has passed and nobody has said the post went out. */
+export const asking = (state: PostState): boolean => state === 'unconfirmed' || state === 'lapsed'
+
+/** The stage a post was at before its day passed. */
+export const stageBehind = (state: PostState): Stage => (state === 'unconfirmed' ? 'scheduled' : state === 'lapsed' ? 'draft' : state)
 
 export const platformIds = (b: Block): string[] => (b.fields?.[PLATFORMS_FIELD] ?? '').split(',').filter(Boolean)
 
@@ -37,10 +46,14 @@ export function stageOf(b: Block, onCalendar: boolean): Stage {
   return s
 }
 
-/** A scheduled post whose day has passed is unconfirmed until someone says it went out. */
+/**
+ * A scheduled post whose day has passed is unconfirmed until someone says it went out; a draft still
+ * sitting on a day that has passed has lapsed, and asks the same. Ideas and posted ones are what they are.
+ */
 export function stateOf(b: Block, date: string, today: string): PostState {
   const stage = stageOf(b, true)
-  return stage === 'scheduled' && date < today ? 'unconfirmed' : stage
+  if (date >= today) return stage
+  return stage === 'scheduled' ? 'unconfirmed' : stage === 'draft' ? 'lapsed' : stage
 }
 
 /** Counts toward a platform's target: on a day and meant to go out, or gone out. Ideas and drafts do not. */
@@ -83,6 +96,16 @@ export function laneBlocks(list: List, stage: 'idea' | 'draft'): Placed[] {
 /** Scheduled posts whose day has passed without a yes, oldest first. */
 export function unconfirmed(list: List, today: string): Placed[] {
   return scheduled(list).filter((p) => stateOf(p.block, p.date!, today) === 'unconfirmed')
+}
+
+/** Drafts pencilled onto a day that has passed, oldest first: still drafts, so they ask whether they went out. */
+export function lapsed(list: List, today: string): Placed[] {
+  return scheduled(list).filter((p) => stateOf(p.block, p.date!, today) === 'lapsed')
+}
+
+/** Everything on the page waiting for a yes, unconfirmed posts and lapsed drafts together, oldest first. */
+export function awaiting(list: List, today: string): Placed[] {
+  return scheduled(list).filter((p) => asking(stateOf(p.block, p.date!, today)))
 }
 
 /** Committed posts per platform in the week starting `start`, leaving out the block `except` (one being moved). */

@@ -12,6 +12,19 @@ import {
 import { WEEKDAYS, goalMarkerOf, type Align, type Block, type BlockType, type DayKey } from '../types'
 import { newBlock, sameLoc, TAG_COLORS, useStore, type Loc } from '../store'
 import { goalHue, goals as goalsOf, goalStats, isGoalsList, readout, type Goal } from '../goals'
+import { asOneBlock } from '../paste'
+
+/**
+ * On a social page a post is one piece of writing, so a paste of several paragraphs stays one block
+ * with line breaks; everywhere else the lines become items, the way a brain dump wants.
+ */
+function useOnSocialPage(loc?: Loc): boolean {
+  return useStore((s) => {
+    if (!loc) return false
+    if (loc.kind === 'schedule') return true
+    return loc.kind === 'list' && s.data.lists.find((l) => l.id === loc.listId)?.kind === 'social'
+  })
+}
 import { GoalAdd, GoalBody } from './GoalBody'
 import { fileToDataUrl, imageFiles } from '../images'
 import { TableBlock } from './TableBlock'
@@ -190,6 +203,7 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
   const addBlock = useStore((s) => s.addBlock)
   const insertBlocks = useStore((s) => s.insertBlocks)
   const [text, setText] = useState('')
+  const social = useOnSocialPage(loc)
 
   return (
     <input
@@ -224,6 +238,16 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
           e.preventDefault()
           insertBlocks(loc, undefined, imageBlocks(files), parentId, false)
           return
+        }
+        // On a social page several paragraphs are one post, kept together with line breaks.
+        if (social) {
+          const one = asOneBlock(e.clipboardData)
+          if (one && one.includes('<br>')) {
+            e.preventDefault()
+            addBlock(loc, (text.trim() ? esc(text.trim()) + '<br>' : '') + one, defaultType, parentId, extra)
+            setText('')
+            return
+          }
         }
         // Several lines, a formatted line, a picture or a table become items straight away; one plain
         // line is typed into the field as usual.
@@ -381,6 +405,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const [goalIndex, setGoalIndex] = useState(0)
   const editorRef = useRef<HTMLDivElement>(null)
   const doc = useContext(DocContext)
+  const social = useOnSocialPage(loc)
   const goalMarker = useStore((s) => goalMarkerOf(s.data.settings.goalMarker))
   const onGoalsPage = useStore((s) => loc?.kind === 'list' && isGoalsList(s.data, loc.listId))
   const hideTimes = useStore((s) => !!s.data.settings.hideMeetingTimes)
@@ -782,6 +807,14 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
       if (sel && !sel.isCollapsed) document.execCommand('createLink', false, url)
       else document.execCommand('insertHTML', false, `<a href="${escAttr(url)}">${esc(text.trim())}</a>`)
       return
+    }
+    // On a social page several paragraphs are one post: they go in here, with line breaks, as one.
+    if (social) {
+      const one = asOneBlock(e.clipboardData)
+      if (one && one.includes('<br>')) {
+        document.execCommand('insertHTML', false, one)
+        return
+      }
     }
     const pasted = adoptType(parseClipboard(e.clipboardData), block.type)
     if (!pasted.length) return

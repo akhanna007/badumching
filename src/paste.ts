@@ -736,6 +736,35 @@ function plainish(blocks: Pasted[]): boolean {
   return blocks.every((b) => b.type === 'text' && !b.children && !/<(b|i|u|s|a|code)\b/i.test(b.text))
 }
 
+/**
+ * A paste kept together as one block's inline HTML, line breaks and all: a post is one piece of
+ * writing, not a list. Formatting (bold, links) is kept when the clipboard has it; plain text keeps
+ * its own lines, blank lines included, with runs of blank lines settled to one. Null when the paste
+ * holds something a single block cannot (a picture, a table, nested lines).
+ */
+export function asOneBlock(data: DataTransfer): string | null {
+  const html = data.getData('text/html')
+  const text = data.getData('text/plain')
+  const tidy = (s: string) =>
+    s
+      .replace(/(?:<br>\s*){3,}/g, '<br><br>')
+      .replace(/^(?:<br>)+|(?:<br>)+$/g, '')
+      .trim()
+  if (html) {
+    const blocks = parseHtml(html)
+    if (blocks.some((b) => b.type === 'image' || b.type === 'table' || b.children?.length)) return null
+    if (blocks.length && !plainish(blocks)) return tidy(blocks.map((b) => b.text).join('<br><br>'))
+  }
+  if (!text) return null
+  return tidy(
+    text
+      .replace(/\r\n?/g, '\n')
+      .split('\n')
+      .map((line) => linkify(esc(line.trim())))
+      .join('<br>'),
+  )
+}
+
 /** Blocks from a paste: the HTML flavour when there is one worth reading, plain text otherwise. */
 export function parseClipboard(data: DataTransfer): Pasted[] {
   const html = data.getData('text/html')

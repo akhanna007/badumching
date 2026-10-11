@@ -19,7 +19,7 @@ import {
   scheduled,
   stageOf,
   stateOf,
-  unconfirmed,
+  awaiting,
   weekCounts,
   weekTally,
   withStage,
@@ -598,7 +598,8 @@ function findPost(list: List, query: string): Placed {
 /** `"text" [X, LinkedIn] scheduled, 2 notes (id abc123)`; the state is left out where the lane already says it. */
 function describePost(list: List, p: Placed, today: string, withState = true): string {
   const names = platformNames(list, p.block)
-  const state = p.date ? stateOf(p.block, p.date, today) : stageOf(p.block, false)
+  const raw = p.date ? stateOf(p.block, p.date, today) : stageOf(p.block, false)
+  const state = raw === 'lapsed' ? 'draft, day passed' : raw
   const notes = p.block.children?.length ? `, ${p.block.children.length} ${p.block.children.length === 1 ? 'note' : 'notes'}` : ''
   return `"${plain(p.block.text) || '(untitled)'}"${names ? ` [${names}]` : ''}${withState ? ` ${state}` : ''}${notes} (id ${shortId(p.block.id)})`
 }
@@ -615,8 +616,11 @@ function listSocial(list: List, from?: string): string {
     const rows = laneBlocks(list, stage)
     lines.push(`${title}: ${rows.length ? rows.map((p) => `${describePost(list, p, today, false)}${p.date ? ` on ${p.date}` : ''}`).join('; ') : '(none)'}`)
   }
-  const late = unconfirmed(list, today)
-  if (late.length) lines.push(`Unconfirmed, scheduled but the day passed (did they go out?): ${late.map((p) => `${p.date} ${describePost(list, p, today, false)}`).join('; ')}`)
+  const late = awaiting(list, today)
+  if (late.length) {
+    const row = (p: Placed) => `${p.date} ${describePost(list, p, today, false)}${stateOf(p.block, p.date!, today) === 'lapsed' ? ' (still a draft)' : ''}`
+    lines.push(`Waiting for a yes, the day passed (did they go out?): ${late.map(row).join('; ')}`)
+  }
   for (let w = 0; w < 5; w++) {
     const ws = toISODate(dayDate(start, w * 7))
     const tally = weekTally(list, ws, today)
@@ -2117,7 +2121,7 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'confirm_posts',
     description:
-      'Mark scheduled posts whose day has passed as posted, answering the "did it go out?" they ask on a social media page: every one of them, only the ones named, or all but the ones named. A post that did not go out keeps asking until edit_post gives it a new day.',
+      'Mark posts whose day has passed as posted, answering the "did it go out?" they ask on a social media page: scheduled posts and drafts that were pencilled onto a day alike. Every one of them, only the ones named, or all but the ones named. A post that did not go out keeps asking until edit_post gives it a new day or takes it back to a lane.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2129,8 +2133,8 @@ const RAW_SPECS: ToolSpec[] = [
     execute: ({ page, posts, except }) => {
       const list = socialPage(str(page))
       const today = toISODate(new Date())
-      const late = unconfirmed(list, today)
-      if (!late.length) return `Nothing to confirm on ${list.name}: every scheduled post whose day has passed is marked posted.`
+      const late = awaiting(list, today)
+      if (!late.length) return `Nothing to confirm on ${list.name}: every post whose day has passed is marked posted.`
       const named = (csv: string) => csv.split(',').map((n) => n.trim()).filter(Boolean).map((n) => findPost(list, n))
       const only = str(posts).trim() ? named(str(posts)) : undefined
       const skip = new Set(named(str(except)).map((p) => p.block.id))
@@ -2141,7 +2145,7 @@ const RAW_SPECS: ToolSpec[] = [
       if (!chosen.length) throw new ToolError('Every post named was excepted, so nothing changed.')
       useStore.getState().setFieldsMany(chosen.map((p) => ({ id: p.block.id, loc: p.loc })), { [STATUS_FIELD]: 'posted' })
       const left = late.filter((p) => !chosen.some((c) => c.block.id === p.block.id))
-      const done = chosen.map((p) => `"${plain(p.block.text)}" (${p.date})`).join(', ')
+      const done = chosen.map((p) => `"${plain(p.block.text)}" (${p.date}${stateOf(p.block, p.date!, today) === 'lapsed' ? ', was a draft' : ''})`).join(', ')
       return `Marked ${chosen.length === 1 ? '' : `${chosen.length} `}as posted: ${done}.${left.length ? ` Still asking: ${left.map((p) => `"${plain(p.block.text)}" (${p.date})`).join(', ')}.` : ''}`
     },
   },

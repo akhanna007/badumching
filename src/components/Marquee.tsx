@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore, type BlockRef } from '../store'
 
-/** Things outside a to-do that a drag-select must not start on: they have their own mouse behaviour. */
+/**
+ * Things outside a to-do that a drag-select must not start on: they have their own mouse behaviour,
+ * or they are prose (the guide, headings, captions) where a drag should select text as anywhere else.
+ */
 const OWN_MOUSE =
   'button, input, textarea, select, a, [contenteditable="true"], .cover, .select-bar, .fmt-bar, ' +
-  '.slash-menu, .modal-overlay, .kind-gantt, .sidebar'
+  '.slash-menu, .modal-overlay, .kind-gantt, .sidebar, .guide, p, h1, h2, h3, h4, label, code, kbd, pre, blockquote'
 
 /** Parts of a to-do row that keep their own behaviour even when a drag starts there. */
 const ROW_OWN_MOUSE = '.block-row.selected, .grip, .check, button, a, .slash-menu'
@@ -26,6 +29,10 @@ const rowsIn = (list: Element): HTMLElement[] =>
 
 /** The list a row sits in. */
 const listOf = (row: HTMLElement): HTMLElement | null => row.parentElement?.closest<HTMLElement>('ul.todos') ?? null
+
+/** Every top-level row on the page in reading order: the lines a drag can run across when lists sit side by side. */
+const topRows = (): HTMLElement[] =>
+  [...document.querySelectorAll<HTMLElement>('.content li.block[data-ref]')].filter((li) => !listOf(li)?.closest('li.block'))
 
 /**
  * Drag-to-select: press on empty space in the main area and drag a box; every to-do the
@@ -71,7 +78,9 @@ export function Marquee() {
     /**
      * Select the lines from the one the drag started on to the one under the pointer, at the level
      * of the deepest list holding both: nested lines among their siblings, and once the drag leaves
-     * that list, the rows of the list above that contain them.
+     * that list, the rows of the list above that contain them. Over a list that shares no parent
+     * list (another day's cell, another lane), the run goes across the page's top-level rows in
+     * reading order, so posts on several days can be taken together.
      */
     const rangeTo = (x: number, y: number) => {
       if (!textRow) return
@@ -80,6 +89,17 @@ export function Marquee() {
       const under = document.elementFromPoint(x, y)?.closest<HTMLElement>('li.block[data-ref]')
       let list: HTMLElement | null = own
       if (under) while (list && !list.contains(under)) list = list.parentElement?.closest<HTMLElement>('ul.todos') ?? null
+      if (!list && under) {
+        const all = topRows()
+        const start = all.find((r) => r.contains(textRow!))
+        const end = all.find((r) => r.contains(under))
+        if (!start || !end) return
+        const a = all.indexOf(start)
+        const b = all.indexOf(end)
+        const [lo, hi] = a < b ? [a, b] : [b, a]
+        useStore.getState().setSelection(all.slice(lo, hi + 1).map((r) => JSON.parse(r.dataset.ref!) as BlockRef))
+        return
+      }
       if (!list) list = own
       const rows = rowsIn(list)
       const start = rows.find((r) => r.contains(textRow!))

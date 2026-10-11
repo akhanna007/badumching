@@ -5,6 +5,18 @@ export function plainText(html: string): string {
   return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
 }
 
+/** A block's HTML as text that keeps its line breaks: what a post looks like pasted somewhere else. */
+export function multilineText(html: string): string {
+  const el = document.createElement('div')
+  el.innerHTML = html.replace(/<br\s*\/?>/gi, '\n')
+  return (el.textContent ?? '')
+    .split('\n')
+    .map((line) => line.replace(/[ \t ]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 /** Characters of text in a block's HTML, the way a caret counts them. */
 export function textLength(html: string): number {
   const el = document.createElement('div')

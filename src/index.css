@@ -1,5 +1,7 @@
 /* ————— tokens ————— */
 :root {
+  /* A draft or post whose day went by without a yes. */
+  --lapsed: #d97706;
   color-scheme: light;
   --bg: #f5f3ee;
   --panel: #edeae3;
@@ -2980,6 +2982,16 @@ body.marquee-active .block-text { cursor: crosshair; }
 
 .social-posts > .block.post.unconfirmed { border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 
+/* A draft whose day went by: still dashed like a draft, but in the colour of something overdue. */
+.social-posts > .block.post.lapsed {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--lapsed) 60%, transparent);
+  background: color-mix(in srgb, var(--lapsed) 5%, transparent);
+  box-shadow: none;
+}
+
+.social-posts > .block.post.lapsed:hover { border-color: var(--lapsed); }
+
 .social-posts > .block.post.idea:hover,
 .social-posts > .block.post.draft:hover,
 .social-posts > .block.post.posted:hover {
@@ -3072,6 +3084,38 @@ body.marquee-active .block-text { cursor: crosshair; }
   border: 1.5px solid var(--accent);
 }
 
+.post-status.lapsed { color: color-mix(in srgb, var(--lapsed) 75%, var(--text)); }
+
+.post-status.lapsed .post-status-dot {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+  border: 1.5px dashed var(--lapsed);
+}
+
+/* In a lane, a draft's day chip once that day has passed. */
+.post-day.past {
+  color: color-mix(in srgb, var(--lapsed) 75%, var(--text));
+  border-color: color-mix(in srgb, var(--lapsed) 50%, transparent);
+  border-style: dashed;
+}
+
+.confirm-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.confirm-note {
+  font-size: 10.5px;
+  line-height: 16px;
+  padding: 0 5px;
+  border-radius: 5px;
+  border: 1px dashed color-mix(in srgb, var(--lapsed) 60%, transparent);
+  color: color-mix(in srgb, var(--lapsed) 75%, var(--text));
+  white-space: nowrap;
+}
+
 /* In a lane, the day a row is pencilled onto. */
 .post-day {
   display: inline-flex;
@@ -3095,6 +3139,15 @@ body.marquee-active .block-text { cursor: crosshair; }
   gap: 6px;
   margin-top: 5px;
 }
+
+/* The question may run to two lines in a narrow day; the answers keep their place beside it. */
+.post-ask .post-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: normal;
+}
+
+.post-ask .post-acts { flex: none; }
 
 .post-acts {
   display: inline-flex;
@@ -3237,6 +3290,14 @@ body.marquee-active .block-text { cursor: crosshair; }
   align-items: center;
   justify-content: space-between;
   padding: 18px 26px 0;
+}
+
+.idea-head .eyebrow { flex: 1; }
+
+/* Copy sits beside the close: the post and its notes, as text, for the platform it goes out on. */
+.idea-copy {
+  margin-right: 6px;
+  padding: 3px 9px;
 }
 
 .idea-close {

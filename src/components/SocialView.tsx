@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom'
 import type { Block, BoardTag, List } from '../types'
 import { useStore, type BlockRef, type Loc } from '../store'
 import { dayDate, parseISODate, toISODate, weekStart } from '../week'
-import { plainText } from '../text'
+import { multilineText, plainText } from '../text'
+import { asOneBlock } from '../paste'
 import { AddBlock, BlockItem } from './BlockItem'
 import { DropLine, useTodoDrop } from './TodoSection'
 import { TagPicker, tagChipStyle } from './BoardView'
@@ -19,7 +20,9 @@ import {
   scheduled,
   stageOf,
   stateOf,
-  unconfirmed,
+  asking,
+  awaiting,
+  stageBehind,
   weekTally,
   withStage,
   type Placed,
@@ -165,7 +168,7 @@ function PostMeta({
   const chosen = ids.map((id) => tags.find((t) => t.id === id)).filter(Boolean) as BoardTag[]
   const onCalendar = loc.kind === 'schedule'
   const state: PostState = loc.kind === 'schedule' ? stateOf(block, loc.date, todayISO()) : stageOf(block, false)
-  const stage: Stage = state === 'unconfirmed' ? 'scheduled' : state
+  const stage: Stage = stageBehind(state)
   const setFields = (patch: Record<string, string>) => updateBlock(loc, block.id, { fields: { ...block.fields, ...patch } })
   const toggle = (tagId: string) => {
     const next = ids.includes(tagId) ? ids.filter((i) => i !== tagId) : [...ids, tagId]
@@ -186,7 +189,7 @@ function PostMeta({
             <span className="cf-placeholder">+ Platform</span>
           )}
         </button>
-        {showStage && state !== 'unconfirmed' && (
+        {showStage && !asking(state) && (
           <button
             className={'post-status ' + state}
             title={onCalendar ? 'Change status' : 'Idea or draft'}
@@ -197,7 +200,10 @@ function PostMeta({
           </button>
         )}
         {showDay && loc.kind === 'schedule' && (
-          <span className="post-day" title={`Pencilled onto ${fmtLong(loc.date)}`}>
+          <span
+            className={'post-day' + (state === 'lapsed' ? ' past' : '')}
+            title={state === 'lapsed' ? `Pencilled onto ${fmtLong(loc.date)}, which has passed: did it go out?` : `Pencilled onto ${fmtLong(loc.date)}`}
+          >
             <IconDay />
             {fmt(parseISODate(loc.date))}
           </span>
@@ -221,11 +227,11 @@ function PostMeta({
           <TagPicker listId={list.id} selected={ids} onToggle={toggle} onClose={() => setOpen(false)} withTargets />
         )}
       </div>
-      {state === 'unconfirmed' && loc.kind === 'schedule' && (
+      {asking(state) && loc.kind === 'schedule' && (
         <div className="post-ask" ref={askRef}>
-          <span className="post-status unconfirmed">
+          <span className={'post-status ' + state} title={state === 'lapsed' ? 'Still a draft, and its day has passed' : 'Scheduled, and its day has passed'}>
             <span className="post-status-dot" aria-hidden="true" />
-            Did it go out?
+            {state === 'lapsed' ? 'Draft · did it go out?' : 'Did it go out?'}
           </span>
           <span className="post-acts">
             <button className="post-act ok" aria-label="Yes, mark as posted" title="Yes, it went out" onClick={() => setFields({ [STATUS_FIELD]: 'posted' })}>
@@ -248,13 +254,14 @@ function PostMeta({
   )
 }
 
-/** The count of scheduled posts whose day passed without a yes, opening onto a list to answer for each. */
+/** The count of posts whose day passed without a yes, scheduled ones and lapsed drafts, opening onto a list to answer for each. */
 function ConfirmPill({ list }: { list: List }) {
   const setFieldsMany = useStore((s) => s.setFieldsMany)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useDismiss(ref, open, () => setOpen(false))
-  const late = unconfirmed(list, todayISO())
+  const today = todayISO()
+  const late = awaiting(list, today)
   useEffect(() => {
     if (!late.length) setOpen(false)
   }, [late.length])
@@ -274,9 +281,16 @@ function ConfirmPill({ list }: { list: List }) {
             <div className="confirm-row" key={p.block.id}>
               <span className="when">{fmtDay(p.date ?? '')}</span>
               <span className="what">{plainText(p.block.text) || 'Untitled post'}</span>
-              <button className="post-act ok" aria-label="Yes, mark as posted" onClick={() => confirm([{ id: p.block.id, loc: p.loc }])}>
-                <IconCheck />
-              </button>
+              <span className="confirm-end">
+                {stateOf(p.block, p.date ?? today, today) === 'lapsed' && (
+                  <span className="confirm-note" title="Still a draft when its day passed">
+                    draft
+                  </span>
+                )}
+                <button className="post-act ok" aria-label="Yes, mark as posted" onClick={() => confirm([{ id: p.block.id, loc: p.loc }])}>
+                  <IconCheck />
+                </button>
+              </span>
             </div>
           ))}
           <hr className="pop-rule" />
@@ -292,6 +306,29 @@ function ConfirmPill({ list }: { list: List }) {
         </div>
       )}
     </div>
+  )
+}
+
+/** The post as plain text to take elsewhere: its words, then each note on its own line. */
+const postText = (block: Block): string =>
+  [multilineText(block.text), ...(block.children ?? []).map((c) => multilineText(c.text))].filter(Boolean).join('\n\n')
+
+/** Puts the post and its notes on the clipboard, for pasting into the platform it is going out on. */
+function CopyPost({ block }: { block: Block }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      className="ghost-btn subtle idea-copy"
+      title="Copy the post and its notes as text"
+      onClick={() => {
+        void navigator.clipboard.writeText(postText(block)).then(() => {
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1500)
+        })
+      }}
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
   )
 }
 
@@ -320,8 +357,10 @@ function TitleEditor({ html, onChange, onEnter }: { html: string; onChange(html:
         }
       }}
       onPaste={(e) => {
+        // The post's own words: a paste of several lines stays one text with line breaks.
         e.preventDefault()
-        document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+        const one = asOneBlock(e.clipboardData)
+        if (one) document.execCommand('insertHTML', false, one)
       }}
     />
   )
@@ -374,6 +413,7 @@ function IdeaModal({ list, id, week, onClose }: { list: List; id: string; week: 
             {STAGE_LABEL[stage]}
             {scheduledDate ? ` · ${fmtLong(scheduledDate)}` : ''}
           </span>
+          <CopyPost block={block} />
           <button className="remove idea-close" aria-label="Close" onClick={onClose}>
             ×
           </button>

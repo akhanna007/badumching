@@ -55,6 +55,7 @@ const GROUPS: Group[] = [
       'Pencil the WebMCP draft onto next Tuesday.',
       'Schedule the newsletter for Friday on Substack.',
       'Everything went out this week except Wednesday’s.',
+      'That Tuesday draft did go out; mark it posted.',
       'Move Wednesday’s post to the next day with room.',
       'Aim for three X posts a week.',
     ],
