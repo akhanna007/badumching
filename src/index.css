@@ -568,7 +568,8 @@ input {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  /* Above the settings drawer and the new-page panel (130) and the toast (120): a panel opened from them sits on top. */
+  z-index: 150;
   display: grid;
   place-items: center;
   background: rgb(0 0 0 / 40%);
@@ -6564,3 +6565,78 @@ kbd.key {
 }
 
 .handoff-actions button { min-height: 36px; }
+
+/* ————— sign-in panel: the code step ————— */
+.code-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.code-row .text-field { flex: 1; min-width: 0; }
+
+.code-field {
+  font-size: 22px;
+  letter-spacing: 0.22em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-field::placeholder { letter-spacing: 0.22em; color: var(--faint); }
+
+.code-row .ghost-btn { white-space: nowrap; }
+
+/* A link-styled button inside help text: "Send another", "Not you?". */
+.text-btn {
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.text-btn:hover { color: var(--text); }
+
+/* Phones: Settings expands inside the open menu rather than floating over it. */
+@media (max-width: 760px) {
+  .settings-drawer {
+    position: static;
+    width: auto;
+    max-height: none;
+    overflow: visible;
+    margin: 6px 0 4px;
+    box-shadow: none;
+    animation: menu-item-in 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .settings-drawer.closing {
+    animation: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .settings-drawer .settings-group { animation: none; }
+}
+
+/* ————— signing in inside the settings drawer ————— */
+.settings-signin {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-signin .field { margin-bottom: 0; }
+.settings-signin .text-field { width: 100%; box-sizing: border-box; }
+.settings-signin .field-help { font-size: 11.5px; }
+.settings-signin .code-field { font-size: 20px; }
+
+.signin-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.signin-actions .ghost-btn { flex: 0 0 auto; }
+
+.signin-actions .primary-btn {
+  flex: 1;
+  padding: 7px 12px;
+}

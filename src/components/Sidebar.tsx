@@ -6,7 +6,7 @@ import { sidebarOrder, useStore, type Loc, type View } from '../store'
 import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
 import { CalendarSettings } from './CalendarSettings'
-import { AccountSettings } from './AccountSettings'
+import { AccountSettings, SignInForm } from './AccountSettings'
 import { AssistantSettings } from './AssistantSettings'
 import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
@@ -621,6 +621,8 @@ export function Sidebar() {
   const [syncOpen, setSyncOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsClosing, setSettingsClosing] = useState(false)
+  // Signing in happens right here in the drawer: the form unfolds under the Sign in button.
+  const [signInOpen, setSignInOpen] = useState(false)
 
   // The drawer rises from the gear; closing plays the exit animation, then unmounts.
   const closeSettings = () => {
@@ -629,6 +631,7 @@ export function Sidebar() {
     setTimeout(() => {
       setSettingsOpen(false)
       setSettingsClosing(false)
+      setSignInOpen(false)
     }, 240)
   }
   const toggleSettings = () => {
@@ -646,7 +649,11 @@ export function Sidebar() {
     setSettingsClosing(false)
     setSettingsOpen(true)
     if (panelRequest === 'calendar') setCalOpen(true)
-    if (panelRequest === 'sync') setSyncOpen(true)
+    // Signed out, "sync" means signing in, which the drawer does itself; signed in, it is the account panel.
+    if (panelRequest === 'sync') {
+      if (useSync.getState().status === 'signed-out') setSignInOpen(true)
+      else setSyncOpen(true)
+    }
     if (panelRequest === 'voice') setGeminiOpen(true)
     requestPanel(undefined)
   }, [panelRequest, requestPanel])
@@ -774,12 +781,19 @@ export function Sidebar() {
           {sync.status !== 'unconfigured' && (
             <div className="settings-group">
               {sync.status === 'signed-out' ? (
-                <>
-                  <button className="primary-btn sign-in-btn" onClick={() => setSyncOpen(true)}>
-                    Sign in
-                  </button>
-                  <span className="account-note">Sync across your devices</span>
-                </>
+                signInOpen ? (
+                  <div className="settings-signin">
+                    <div className="panel-title">Sign in</div>
+                    <SignInForm compact onDone={() => setSignInOpen(false)} onCancel={() => setSignInOpen(false)} />
+                  </div>
+                ) : (
+                  <>
+                    <button className="primary-btn sign-in-btn" onClick={() => setSignInOpen(true)}>
+                      Sign in
+                    </button>
+                    <span className="account-note">Sync across your devices</span>
+                  </>
+                )
               ) : (
                 <button
                   className="ghost-btn account-btn"

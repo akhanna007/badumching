@@ -661,10 +661,11 @@ export async function signInWithEmailToken(email: string, input: string): Promis
       ? await supabase.auth.verifyOtp({ email, token: parsed.code, type: 'email' })
       : await supabase.auth.verifyOtp({ token_hash: parsed.tokenHash, type: parsed.type })
   if (error) {
+    if (!/expired|invalid/i.test(error.message)) throw new Error(error.message)
     throw new Error(
-      /expired|invalid/i.test(error.message)
-        ? `${error.message}. A link only works once: if it was opened in Safari already, send a new one and copy that instead.`
-        : error.message,
+      'code' in parsed
+        ? 'That code did not work. Codes last a few minutes: check the digits, or send another.'
+        : `${error.message}. A link only works once: if it was opened in the browser already, send a new one and copy that instead.`,
     )
   }
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   contentCount,
   isStandalone,
@@ -12,6 +12,7 @@ import {
   useSync,
   type Backup,
 } from '../sync'
+import { useStore } from '../store'
 
 function since(ms: number | null): string {
   if (!ms) return ''
@@ -22,46 +23,242 @@ function since(ms: number | null): string {
   return m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`
 }
 
-/** Sign in with a magic link to keep the planner in sync through Supabase. */
-export function AccountSettings({ onClose }: { onClose: () => void }) {
-  const { status, email, error, syncedAt, pending } = useSync()
-  const [address, setAddress] = useState('')
-  const [sent, setSent] = useState(false)
+/** The address a code went to, kept a quarter of an hour so coming back from Mail lands on the code step, not the start. */
+const PENDING_KEY = 'badumching:signin'
+const PENDING_FOR = 15 * 60_000
+
+function pendingEmail(): string {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY)
+    if (!raw) return ''
+    const { email, at } = JSON.parse(raw) as { email?: unknown; at?: unknown }
+    return typeof email === 'string' && typeof at === 'number' && Date.now() - at < PENDING_FOR ? email : ''
+  } catch {
+    return ''
+  }
+}
+
+function rememberPending(email: string) {
+  try {
+    localStorage.setItem(PENDING_KEY, JSON.stringify({ email, at: Date.now() }))
+  } catch {
+    // Storage full or blocked: the step is simply not remembered.
+  }
+}
+
+function forgetPending() {
+  try {
+    localStorage.removeItem(PENDING_KEY)
+  } catch {
+    // Nothing to forget.
+  }
+}
+
+const isCode = (s: string) => /^\d{6}$/.test(s.replace(/[\s-]/g, ''))
+const isLinkOrHandoff = (s: string) => /^bdc1:|https?:\/\//.test(s.trim())
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/**
+ * Signing in, in two steps: an email, then the six-digit code it brings. Lives inline in the
+ * settings drawer (compact) and in the Sync panel. The code checks itself as soon as it is in; a
+ * pasted link, or the code a browser tab hands to the installed app, goes straight in too.
+ */
+export function SignInForm({ onDone, onCancel, compact = false }: { onDone: () => void; onCancel: () => void; compact?: boolean }) {
+  const notify = useStore((s) => s.notify)
+  const [address, setAddress] = useState(() => pendingEmail())
+  const [step, setStep] = useState<'email' | 'code'>(() => (pendingEmail() ? 'code' : 'email'))
   const [sending, setSending] = useState(false)
   const [sendError, setSendError] = useState<string | null>(null)
+  const [resent, setResent] = useState(false)
   const [code, setCode] = useState('')
   const [verifying, setVerifying] = useState(false)
   const [verifyError, setVerifyError] = useState<string | null>(null)
-  const [backups, setBackups] = useState<Backup[]>(() => listBackups())
-  const [restored, setRestored] = useState<number | null>(null)
+  const codeRef = useRef<HTMLInputElement>(null)
+  const busy = useRef(false)
   // Inside the installed app the email's link cannot land here, so the code is the way in.
   const standalone = isStandalone()
-  const phoneBrowser = !standalone && onTouchScreen()
+  const touch = onTouchScreen()
 
-  const send = async () => {
+  const send = async (again = false) => {
+    const to = address.trim()
+    if (!to) return
     setSending(true)
     setSendError(null)
     try {
-      await signIn(address.trim())
-      setSent(true)
+      await signIn(to)
+      rememberPending(to)
+      setCode('')
+      setVerifyError(null)
+      setResent(again)
+      setStep('code')
     } catch (e) {
-      setSendError(e instanceof Error ? e.message : String(e))
+      setSendError(message(e))
     } finally {
       setSending(false)
     }
   }
 
-  const verify = async () => {
+  const verify = async (input: string) => {
+    const v = input.trim()
+    if (!v || busy.current) return
+    busy.current = true
     setVerifying(true)
     setVerifyError(null)
     try {
-      await signInWithEmailToken(address.trim(), code)
+      await signInWithEmailToken(address.trim(), v)
+      forgetPending()
+      notify(`Signed in as ${address.trim()}`)
+      onDone()
     } catch (e) {
-      setVerifyError(e instanceof Error ? e.message : String(e))
+      setVerifyError(message(e))
     } finally {
+      busy.current = false
       setVerifying(false)
     }
   }
+
+  // Six digits, or a pasted link or handoff, go straight in: no second tap.
+  const onCode = (v: string) => {
+    setCode(v)
+    setVerifyError(null)
+    if (isCode(v) || isLinkOrHandoff(v)) void verify(v)
+  }
+
+  const pasteCode = async () => {
+    try {
+      const t = (await navigator.clipboard.readText()).trim()
+      if (t) onCode(t)
+      else codeRef.current?.focus()
+    } catch {
+      // Reading was declined: the field is right there for a long-press paste.
+      codeRef.current?.focus()
+    }
+  }
+
+  useEffect(() => {
+    if (step === 'code') codeRef.current?.focus()
+  }, [step])
+
+  const actions = compact ? 'signin-actions' : 'modal-actions'
+
+  if (step === 'email') {
+    return (
+      <div className="signin-form">
+        <div className="field">
+          <label>Email</label>
+          <input
+            className="text-field"
+            type="email"
+            autoFocus
+            autoComplete="email"
+            value={address}
+            placeholder="you@example.com"
+            onChange={(e) => setAddress(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && address.trim()) void send()
+            }}
+          />
+          <p className="field-help">
+            {compact
+              ? 'A six-digit code by email, no password.'
+              : `You’ll get a six-digit code by email, no password.${standalone ? ' In the app the code is the way in; a link would open the browser instead.' : ''} Whatever is on this device now becomes the synced copy if the account is new.`}
+          </p>
+          {sendError && <p className="field-help error">{sendError}</p>}
+        </div>
+        <div className={actions}>
+          <button className="ghost-btn" onClick={onCancel}>
+            Cancel
+          </button>
+          <button className="primary-btn" disabled={!address.trim() || sending} onClick={() => void send()}>
+            {sending ? 'Sending…' : 'Send code'}
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="signin-form">
+      <div className="field">
+        <label>Enter the code</label>
+        <p className="field-help">
+          Sent to <strong>{address.trim()}</strong>.{' '}
+          <button
+            className="text-btn"
+            onClick={() => {
+              forgetPending()
+              setStep('email')
+            }}
+          >
+            Not you?
+          </button>
+        </p>
+        <div className="code-row">
+          <input
+            ref={codeRef}
+            className="text-field code-field"
+            type="text"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={code}
+            placeholder="000000"
+            aria-label="Six-digit code, or the pasted link"
+            disabled={verifying}
+            onChange={(e) => onCode(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && code.trim()) void verify(code)
+            }}
+          />
+          {touch && (
+            <button className="ghost-btn" onClick={() => void pasteCode()} disabled={verifying}>
+              Paste
+            </button>
+          )}
+        </div>
+        {verifyError && <p className="field-help error">{verifyError}</p>}
+        <p className="field-help">
+          {verifying ? 'Checking…' : compact ? 'It checks itself once it is in.' : 'Checking the code happens as soon as it is in.'}{' '}
+          {resent ? (
+            'A fresh one is on its way.'
+          ) : (
+            <>
+              Nothing arrived?{' '}
+              <button className="text-btn" disabled={sending} onClick={() => void send(true)}>
+                {sending ? 'Sending…' : 'Send another'}
+              </button>
+            </>
+          )}
+        </p>
+        {!compact && (
+          <p className="field-help">
+            Email with a link instead of a code? Long-press it, choose <strong>Copy Link</strong>, and paste it here.
+            {standalone
+              ? ' Tapping it opens the browser, which then offers a code to paste here instead.'
+              : ' Opening it signs you in here as well.'}
+          </p>
+        )}
+      </div>
+      <div className={actions}>
+        <button className="ghost-btn" onClick={onCancel}>
+          {compact ? 'Cancel' : 'Close'}
+        </button>
+        <button className="primary-btn" disabled={!code.trim() || verifying} onClick={() => void verify(code)}>
+          {verifying ? 'Signing in…' : 'Sign in'}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** The Sync panel: signing in when signed out; otherwise the account, its backups, and the way out. */
+export function AccountSettings({ onClose }: { onClose: () => void }) {
+  const { status, email, error, syncedAt, pending } = useSync()
+  const [backups, setBackups] = useState<Backup[]>(() => listBackups())
+  const [restored, setRestored] = useState<number | null>(null)
+  const phoneBrowser = !isStandalone() && onTouchScreen()
 
   return (
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -82,66 +279,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        {status === 'signed-out' && !sent && (
-          <div className="field">
-            <label>Email</label>
-            <input
-              className="text-field"
-              type="email"
-              autoFocus
-              value={address}
-              placeholder="you@example.com"
-              onChange={(e) => setAddress(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && address.trim()) void send()
-              }}
-            />
-            <p className="field-help">
-              {standalone
-                ? 'You’ll get an email with a code to type here, no password. Whatever is on this device now becomes the synced copy if the account is new.'
-                : 'You’ll get a link that signs you in, no password. Whatever is on this device now becomes the synced copy if the account is new.'}
-            </p>
-            {sendError && <p className="field-help error">{sendError}</p>}
-          </div>
-        )}
-
-        {status === 'signed-out' && sent && (
-          <div className="field">
-            <label>{standalone ? 'Type the code from the email' : 'Check your email'}</label>
-            {standalone ? (
-              <>
-                <p className="field-help">
-                  An email is on its way to <strong>{address.trim()}</strong>. Type its code below. Tapping the link in
-                  the email opens the browser instead of this app; if that happens, the browser offers a code to copy,
-                  and that pastes here too.
-                </p>
-                <p className="field-help">
-                  Email with a link only? Long-press the link, choose <strong>Copy Link</strong>, and paste it here. A
-                  link works once, so copy it rather than tapping it.
-                </p>
-              </>
-            ) : (
-              <p className="field-help">
-                A sign-in link is on its way to <strong>{address.trim()}</strong>. Opening it brings you straight back
-                here, signed in. Or type the code from the email below.
-              </p>
-            )}
-            <input
-              className="text-field"
-              autoComplete="one-time-code"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              value={code}
-              placeholder={standalone ? 'Code, or the pasted link' : 'Code from the email'}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && code.trim()) void verify()
-              }}
-            />
-            {verifyError && <p className="field-help error">{verifyError}</p>}
-          </div>
-        )}
+        {status === 'signed-out' && <SignInForm onDone={onClose} onCancel={onClose} />}
 
         {status !== 'unconfigured' && status !== 'signed-out' && (
           <div className="field">
@@ -207,32 +345,24 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
           </div>
         )}
 
-        <div className="modal-actions">
-          {status !== 'unconfigured' && status !== 'signed-out' && (
-            <button
-              className="ghost-btn danger"
-              onClick={() => {
-                void signOut()
-                onClose()
-              }}
-            >
-              Sign out
+        {status !== 'signed-out' && (
+          <div className="modal-actions">
+            {status !== 'unconfigured' && (
+              <button
+                className="ghost-btn danger"
+                onClick={() => {
+                  void signOut()
+                  onClose()
+                }}
+              >
+                Sign out
+              </button>
+            )}
+            <button className="ghost-btn" onClick={onClose}>
+              Close
             </button>
-          )}
-          <button className="ghost-btn" onClick={onClose}>
-            {status === 'signed-out' && !sent ? 'Cancel' : 'Close'}
-          </button>
-          {status === 'signed-out' && !sent && (
-            <button className="primary-btn" disabled={!address.trim() || sending} onClick={() => void send()}>
-              {sending ? 'Sending…' : 'Send sign-in link'}
-            </button>
-          )}
-          {status === 'signed-out' && sent && (
-            <button className="primary-btn" disabled={!code.trim() || verifying} onClick={() => void verify()}>
-              {verifying ? 'Signing in…' : 'Sign in'}
-            </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   )
