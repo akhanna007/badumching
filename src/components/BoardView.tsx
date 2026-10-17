@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import type { Block, BoardColumn, BoardTag, CardFieldDef, CardFieldType, List } from '../types'
 import { TAG_COLORS, useStore, type Loc } from '../store'
 import { parseISODate } from '../week'
@@ -6,6 +7,14 @@ import { formatEstimate, parseEstimate } from '../workback'
 import { plainText } from '../text'
 import { AddBlock, BlockItem } from './BlockItem'
 import { DropLine, useTodoDrop } from './TodoSection'
+import { TitleEditor } from './TitleEditor'
+
+/** A text field grows with what is typed into it instead of scrolling it off sideways. */
+const autosize = (el: HTMLTextAreaElement | null) => {
+  if (!el) return
+  el.style.height = 'auto'
+  el.style.height = `${el.scrollHeight}px`
+}
 
 // Notion-ish status colors, cycled by column position.
 const COLUMN_COLORS = ['#8a8577', '#d97706', '#30a46c', '#3b82f6', '#8b5cf6', '#e93d82']
@@ -492,6 +501,25 @@ function CardFields({
         if (def.type === 'depends') {
           return <DependsField key={def.id} listId={listId} loc={loc} block={block} def={def} />
         }
+        if (def.type === 'text') {
+          // Prose wraps and grows: a description is not a one-line box.
+          return (
+            <label key={def.id} className="card-field card-field-text" title={def.name}>
+              <FieldIcon type="text" />
+              <textarea
+                ref={autosize}
+                className="cf-input cf-text"
+                rows={1}
+                placeholder={def.name}
+                value={value}
+                onChange={(e) => {
+                  setField(def.id, e.target.value)
+                  autosize(e.currentTarget)
+                }}
+              />
+            </label>
+          )
+        }
         return (
           <label key={def.id} className="card-field" title={def.name}>
             <FieldIcon type={def.type} />
@@ -554,7 +582,133 @@ function CardTemplate({ list }: { list: List }) {
   )
 }
 
-function Column({ list, column, color }: { list: List; column: BoardColumn; color: string }) {
+/** A card by id, with the column it sits in. */
+function findCard(list: List, id: string): { block: Block; column: BoardColumn } | undefined {
+  for (const column of list.columns ?? []) {
+    const block = column.blocks.find((b) => b.id === id)
+    if (block) return { block, column }
+  }
+  return undefined
+}
+
+/**
+ * A card opened into a window of its own: its text as a title, its fields, and room underneath for
+ * anything else as blocks (notes, links, a checklist), plus the columns to move it between. The
+ * notes are the card's own nested blocks, so they travel with it.
+ */
+function CardModal({ list, id, onClose }: { list: List; id: string; onClose(): void }) {
+  const updateBlock = useStore((s) => s.updateBlock)
+  const moveMany = useStore((s) => s.moveMany)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const found = findCard(list, id)
+
+  // Escape closes the window, unless a picker inside it is what should close.
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('.card-modal .tag-pop, .card-modal .dep-pop, .card-modal .date-pop')) onClose()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  // Open straight into writing: the caret lands on the notes' new line.
+  const focusNotes = () => bodyRef.current?.querySelector<HTMLInputElement>('.idea-notes .add-input')?.focus()
+  useEffect(() => {
+    focusNotes()
+  }, [id])
+
+  if (!found) return null
+  const { block, column } = found
+  const loc: Loc = { kind: 'column', listId: list.id, columnId: column.id }
+  const children = block.children ?? []
+  const defs = list.cardFields ?? []
+  const columns = list.columns ?? []
+
+  return createPortal(
+    <div className="modal-overlay idea-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal idea-modal card-modal" role="dialog" aria-modal="true" aria-label="Card">
+        <header className="idea-head">
+          <span className="eyebrow">
+            {list.name} · {column.name}
+          </span>
+          <button className="remove idea-close" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
+        </header>
+        <div className="idea-body" ref={bodyRef}>
+          <TitleEditor
+            html={block.text}
+            label="Card"
+            placeholder="Untitled card"
+            onChange={(html) => updateBlock(loc, block.id, { text: html })}
+            onEnter={focusNotes}
+          />
+          {defs.length > 0 && <CardFields listId={list.id} loc={loc} block={block} defs={defs} tags={list.tags ?? []} />}
+          <section className="idea-notes">
+            <h3 className="social-title">Notes</h3>
+            <ul className="todos">
+              {children.map((c) => (
+                <BlockItem key={c.id} block={c} siblings={children} loc={loc} parentId={block.id} />
+              ))}
+            </ul>
+            <AddBlock
+              loc={loc}
+              parentId={block.id}
+              defaultType="text"
+              placeholder={children.length ? '+ Add a line' : 'Anything else: notes, links, a checklist…'}
+            />
+          </section>
+        </div>
+        {columns.length > 1 && (
+          <footer className="idea-foot">
+            <span className="idea-foot-label">Move to</span>
+            <div className="col-picks" role="group" aria-label="Columns">
+              {columns.map((c) => (
+                <button
+                  key={c.id}
+                  className={'col-pick' + (c.id === column.id ? ' sel' : '')}
+                  aria-pressed={c.id === column.id}
+                  onClick={() => {
+                    if (c.id !== column.id) moveMany([{ id: block.id, loc }], { kind: 'column', listId: list.id, columnId: c.id })
+                  }}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </footer>
+        )}
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/** The way into a card's window, with the count of notes it holds. */
+function CardOpen({ block, onOpen }: { block: Block; onOpen(): void }) {
+  const n = block.children?.length ?? 0
+  return (
+    <div className="card-foot">
+      <button
+        className={'post-open card-open' + (n ? ' has-notes' : '')}
+        title="Open the card for notes and more (⌘↩)"
+        aria-label="Open card"
+        onClick={onOpen}
+      >
+        {n > 0 && (
+          <span className="post-notes">
+            {n} {n === 1 ? 'note' : 'notes'}
+          </span>
+        )}
+        <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M9.5 2.5h4v4M13.5 2.5 8.5 7.5M6.5 13.5h-4v-4M2.5 13.5l5-5" />
+        </svg>
+      </button>
+    </div>
+  )
+}
+
+function Column({ list, column, color, onOpen }: { list: List; column: BoardColumn; color: string; onOpen(id: string): void }) {
   const renameColumn = useStore((s) => s.renameColumn)
   const deleteColumn = useStore((s) => s.deleteColumn)
   const loc: Loc = { kind: 'column', listId: list.id, columnId: column.id }
@@ -595,10 +749,12 @@ function Column({ list, column, color }: { list: List; column: BoardColumn; colo
             block={b}
             siblings={column.blocks}
             loc={loc}
+            hideChildren
             footer={
-              defs.length > 0 ? (
-                <CardFields listId={list.id} loc={loc} block={b} defs={defs} tags={list.tags ?? []} />
-              ) : undefined
+              <>
+                {defs.length > 0 && <CardFields listId={list.id} loc={loc} block={b} defs={defs} tags={list.tags ?? []} />}
+                <CardOpen block={b} onOpen={() => onOpen(b.id)} />
+              </>
             }
           />
         ))}
@@ -612,10 +768,22 @@ function Column({ list, column, color }: { list: List; column: BoardColumn; colo
 export function BoardBody({ list }: { list: List }) {
   const addColumn = useStore((s) => s.addColumn)
   const [showTemplate, setShowTemplate] = useState(false)
+  const [openId, setOpenId] = useState<string | null>(null)
   const columns = list.columns ?? []
 
+  // ⌘↩ / Ctrl+Enter on a card opens it, the same as its expand button.
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!(e.metaKey || e.ctrlKey) || e.key !== 'Enter') return
+    const li = (e.target as HTMLElement).closest<HTMLElement>('.block[data-ref]')
+    if (!li?.dataset.ref) return
+    const ref = JSON.parse(li.dataset.ref) as { id: string; parentId?: string }
+    if (ref.parentId) return
+    e.preventDefault()
+    setOpenId(ref.id)
+  }
+
   return (
-    <div className="board-wrap">
+    <div className="board-wrap" onKeyDown={onKeyDown}>
       <div className="journal-bar">
         <button className="ghost-btn subtle" onClick={() => setShowTemplate((o) => !o)}>
           {showTemplate ? 'Hide card template' : 'Edit card template'}
@@ -624,12 +792,13 @@ export function BoardBody({ list }: { list: List }) {
       {showTemplate && <CardTemplate list={list} />}
       <div className="board">
         {columns.map((c, i) => (
-          <Column key={c.id} list={list} column={c} color={COLUMN_COLORS[i % COLUMN_COLORS.length]} />
+          <Column key={c.id} list={list} column={c} color={COLUMN_COLORS[i % COLUMN_COLORS.length]} onOpen={setOpenId} />
         ))}
         <button className="board-add-col" onClick={() => addColumn(list.id, 'New column')}>
           + Add column
         </button>
       </div>
+      {openId && <CardModal list={list} id={openId} onClose={() => setOpenId(null)} />}
     </div>
   )
 }

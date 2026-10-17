@@ -4,8 +4,8 @@ import type { Block, BoardTag, List } from '../types'
 import { useStore, type BlockRef, type Loc } from '../store'
 import { dayDate, parseISODate, toISODate, weekStart } from '../week'
 import { multilineText, plainText } from '../text'
-import { asOneBlock } from '../paste'
 import { AddBlock, BlockItem } from './BlockItem'
+import { TitleEditor } from './TitleEditor'
 import { DropLine, useTodoDrop } from './TodoSection'
 import { TagPicker, tagChipStyle } from './BoardView'
 import { useDismiss } from './dismiss'
@@ -329,40 +329,6 @@ function CopyPost({ block }: { block: Block }) {
     >
       {copied ? 'Copied' : 'Copy'}
     </button>
-  )
-}
-
-/** The idea's text, large, editable in place. Enter moves on to the notes. */
-function TitleEditor({ html, onChange, onEnter }: { html: string; onChange(html: string): void; onEnter(): void }) {
-  const ref = useRef<HTMLDivElement>(null)
-  // Uncontrolled like BlockItem's editor: re-sync only while it isn't being typed in.
-  useEffect(() => {
-    const el = ref.current
-    if (el && document.activeElement !== el && el.innerHTML !== html) el.innerHTML = html
-  }, [html])
-  return (
-    <div
-      ref={ref}
-      className="block-text idea-title"
-      contentEditable
-      suppressContentEditableWarning
-      role="textbox"
-      aria-label="Idea"
-      data-placeholder="Untitled idea"
-      onInput={(e) => onChange(e.currentTarget.innerHTML)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault()
-          onEnter()
-        }
-      }}
-      onPaste={(e) => {
-        // The post's own words: a paste of several lines stays one text with line breaks.
-        e.preventDefault()
-        const one = asOneBlock(e.clipboardData)
-        if (one) document.execCommand('insertHTML', false, one)
-      }}
-    />
   )
 }
 

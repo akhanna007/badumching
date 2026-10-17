@@ -6640,3 +6640,64 @@ kbd.key {
   flex: 1;
   padding: 7px 12px;
 }
+
+/* Phones: while the menu is open (navigating, settings, signing in) the launcher stands aside instead of covering the bottom of it. */
+@media (max-width: 760px) {
+  .app:has(.sidebar.open) .assistant-launcher {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+  }
+}
+
+/* ————— board cards: text fields that wrap, and a card opened into a window ————— */
+.card-field-text { align-items: flex-start; }
+.card-field-text .cf-icon { margin-top: 3px; }
+
+.cf-text {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  field-sizing: content;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.card-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.card-modal .card-fields { margin: 12px 0 0; }
+.card-modal .cf-input { font-size: 13px; }
+.card-modal .card-field { gap: 9px; }
+
+.col-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.col-pick {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.col-pick:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.col-pick.sel {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
