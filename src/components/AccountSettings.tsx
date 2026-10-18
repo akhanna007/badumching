@@ -9,10 +9,20 @@ import {
   signIn,
   signInWithEmailToken,
   signOut,
+  syncNow,
   useSync,
   type Backup,
 } from '../sync'
 import { useStore } from '../store'
+
+/** "Oct 17, 09:42": when the build running here was made. */
+export const buildLabel = (): string => {
+  try {
+    return new Date(__BUILD__).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return 'unknown'
+  }
+}
 
 function since(ms: number | null): string {
   if (!ms) return ''
@@ -255,10 +265,21 @@ export function SignInForm({ onDone, onCancel, compact = false }: { onDone: () =
 
 /** The Sync panel: signing in when signed out; otherwise the account, its backups, and the way out. */
 export function AccountSettings({ onClose }: { onClose: () => void }) {
-  const { status, email, error, syncedAt, pending } = useSync()
+  const { status, email, error, syncedAt, pending, live } = useSync()
   const [backups, setBackups] = useState<Backup[]>(() => listBackups())
   const [restored, setRestored] = useState<number | null>(null)
+  const [syncing, setSyncing] = useState(false)
   const phoneBrowser = !isStandalone() && onTouchScreen()
+  const where = isStandalone() ? 'the installed app' : 'the browser'
+
+  const forceSync = async () => {
+    setSyncing(true)
+    try {
+      await syncNow()
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   return (
     <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -297,6 +318,20 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
                 </>
               )}
             </p>
+            {/* What this device knows about itself, for when two devices disagree. */}
+            <dl className="sync-details">
+              <dt>Live updates</dt>
+              <dd>{live ? 'connected' : 'off, checking every 30 s'}</dd>
+              <dt>Waiting to go up</dt>
+              <dd>{pending ? 'yes' : 'no'}</dd>
+              <dt>Running in</dt>
+              <dd>{where}</dd>
+              <dt>Build</dt>
+              <dd>{buildLabel()}</dd>
+            </dl>
+            <button className="ghost-btn" disabled={syncing || status === 'syncing'} onClick={() => void forceSync()}>
+              {syncing || status === 'syncing' ? 'Syncing…' : 'Sync now'}
+            </button>
             {phoneBrowser && (
               <>
                 <p className="field-help">

@@ -38,6 +38,8 @@ interface SyncState {
    * storage, so the app offers to hand the sign-in over (see HandoffSheet).
    */
   handoff: boolean
+  /** True while the Realtime channel is up, so other devices' saves arrive at once rather than at the next check. */
+  live: boolean
 }
 
 export const useSync = create<SyncState>(() => ({
@@ -47,7 +49,14 @@ export const useSync = create<SyncState>(() => ({
   syncedAt: null,
   pending: false,
   handoff: false,
+  live: false,
 }))
+
+/** A full pull and reconcile right now, whatever the last check said: the button in the Sync panel. */
+export function syncNow(): Promise<void> {
+  lastCheck = 0
+  return run(doPull)
+}
 
 /** Running as an installed app (from the Home Screen or a desktop dock) rather than in a browser tab. */
 export const isStandalone = (): boolean =>
@@ -498,9 +507,11 @@ function listen() {
       clearTimeout(rebuildTimer)
       rebuildTimer = undefined
       rebuildDelay = RETRY_MIN
+      useSync.setState({ live: true })
       // Catch up on anything that happened while the channel was down.
       void run(doCheck)
     } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+      useSync.setState({ live: false })
       // supabase-js rejoins on its own after a dropped connection; a channel that stays dead is rebuilt.
       if (rebuildTimer !== undefined) return
       rebuildTimer = window.setTimeout(() => {
@@ -525,6 +536,7 @@ function teardown() {
   const ch = channel
   channel = null
   if (ch) void supabase?.removeChannel(ch)
+  useSync.setState({ live: false })
 }
 
 /* ---------- session ---------- */

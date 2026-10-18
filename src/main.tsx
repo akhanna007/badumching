@@ -58,10 +58,29 @@ async function boot() {
   startSync()
 
   // Offline and installable. A new build waits until the reload is taken, so nothing changes under a session.
+  // A new build is offered while the app is in front, and takes over by itself once the app has been in
+  // the background for a moment, so an installed app does not run last month's build for weeks.
+  let updateReady = false
   const updateSW = registerSW({
     onNeedRefresh() {
+      updateReady = true
       useStore.getState().notify('A new version is ready', { label: 'Reload', run: () => void updateSW(true) })
     },
+    onRegisteredSW(_url, registration) {
+      if (!registration) return
+      // Look for a new build every hour, and whenever the app comes back to the front.
+      window.setInterval(() => void registration.update(), 60 * 60 * 1000)
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) void registration.update()
+      })
+    },
+  })
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden || !updateReady) return
+    // A few seconds' grace: the sync push that leaving the window triggers gets to finish first.
+    window.setTimeout(() => {
+      if (document.hidden && updateReady) void updateSW(true)
+    }, 5000)
   })
 
   const root = document.getElementById('root')!

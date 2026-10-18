@@ -6,7 +6,7 @@ import { sidebarOrder, useStore, type Loc, type View } from '../store'
 import { formatWeekShort } from '../week'
 import { useTodoDrop } from './TodoSection'
 import { CalendarSettings } from './CalendarSettings'
-import { AccountSettings, SignInForm } from './AccountSettings'
+import { AccountSettings, SignInForm, buildLabel } from './AccountSettings'
 import { AssistantSettings } from './AssistantSettings'
 import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
@@ -946,6 +946,9 @@ export function Sidebar() {
             <button className="ghost-btn drawer-close" onClick={closeSettings}>
               Close settings
             </button>
+            <span className="settings-build" title="When the build running here was made">
+              Build {buildLabel()}
+            </span>
           </div>
         </div>
       )}

@@ -4,6 +4,8 @@ import { VitePWA } from 'vite-plugin-pwa'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // Stamped into the bundle so a device can say which build it runs (Settings shows it).
+  define: { __BUILD__: JSON.stringify(new Date().toISOString()) },
   plugins: [
     react(),
     // Installable, and works offline: the build is precached, fonts and covers are cached as they load,
