@@ -16,12 +16,13 @@ import type {
   Meeting,
   PageKind,
   Routine,
+  RoutineDay,
   Theme,
   Week,
 } from './types'
 import { DAY_KEYS } from './types'
 import { storage } from './storage'
-import { earlyRollover, emptyWeek, parseISODate, rolloverIfNeeded, stampRoutines, toISODate, weekStart } from './week'
+import { earlyRollover, emptyWeek, orderDays, parseISODate, rolloverIfNeeded, stampRoutines, toISODate, trimRoutine, weekStart } from './week'
 import { meetingMinutes } from './capacity'
 import { textLength } from './text'
 import { settleDone } from './order'
@@ -460,12 +461,15 @@ interface Store {
   shiftBlock(loc: Loc, id: string, delta: number, parentId?: string): void
   /** Delete a block; any children move up to its place. */
   deleteBlock(loc: Loc, id: string, parentId?: string): void
-  /** Make a day's to-do repeat every weekday (or stop it repeating). */
-  setRepeat(loc: Loc, id: string, on: boolean): void
-  /** A new routine, with an instance on each weekday of this week; returns its id. */
-  addRoutine(text: string, extra?: Pick<Routine, 'minutes' | 'goalId'>): string
-  /** Change a routine and every instance of it this week. `minutes`/`goalId` set to undefined clear them. */
-  updateRoutine(id: string, patch: Partial<Pick<Routine, 'text' | 'minutes' | 'goalId'>>): void
+  /** Make a day's to-do repeat, every weekday or on the given days (its own day is always among them), or stop it (`false`). */
+  setRepeat(loc: Loc, id: string, repeat: 'weekdays' | RoutineDay[] | false): void
+  /** A new routine, with an instance on each of its days this week (every weekday unless `days` says otherwise); returns its id. */
+  addRoutine(text: string, extra?: Partial<Pick<Routine, 'minutes' | 'goalId' | 'days'>>): string
+  /**
+   * Change a routine and every instance of it this week. `minutes`/`goalId` set to undefined clear them;
+   * `days` reschedules it (empty or undefined → every weekday).
+   */
+  updateRoutine(id: string, patch: Partial<Pick<Routine, 'text' | 'minutes' | 'goalId' | 'days'>>): void
   /** Stop a routine: its open instances this week go; done ones stay as plain to-dos. */
   removeRoutine(id: string): void
   /** Move a top-level block into a container, at `index` or the end; within its own list, a reorder. */
@@ -834,48 +838,61 @@ export const useStore = create<Store>((set, get) => {
       )
     },
 
-    setRepeat: (loc, id, on) => {
-      if (loc.kind !== 'day') return
+    setRepeat: (loc, id, repeat) => {
+      if (loc.kind !== 'day' || loc.day === 'notes') return
+      const own = loc.day
       update((d) => {
-        const block = d.week.days[loc.day].find((b) => b.id === id)
+        const block = d.week.days[own].find((b) => b.id === id)
         if (!block) return d
-        if (on) {
-          if (block.routineId) return d
-          const routine: Routine = {
-            id: uid(),
-            text: block.text,
-            repeat: 'weekdays',
-            ...(block.minutes ? { minutes: block.minutes } : {}),
-            ...(block.goalId ? { goalId: block.goalId } : {}),
-          }
-          const days = {
-            ...d.week.days,
-            [loc.day]: d.week.days[loc.day].map((b) => (b.id === id ? { ...b, routineId: routine.id } : b)),
-          }
+        if (repeat === false) {
+          const routineId = block.routineId
+          if (!routineId) return d
+          // Stop repeating: this instance becomes a plain to-do; the other days' copies go.
+          const days = Object.fromEntries(
+            DAY_KEYS.map((k) => [
+              k,
+              d.week.days[k].flatMap((b) => {
+                if (b.routineId !== routineId) return [b]
+                return b.id === id ? [{ ...b, routineId: undefined }] : []
+              }),
+            ]),
+          ) as Week['days']
+          return { ...d, routines: d.routines.filter((r) => r.id !== routineId), week: { ...d.week, days } }
+        }
+        // This block is the instance being edited, so its own day is always on the schedule.
+        const schedule: Pick<Routine, 'repeat' | 'days'> =
+          repeat === 'weekdays' ? { repeat: 'weekdays' } : { repeat: 'custom', days: orderDays([...repeat, own]) }
+        const existing = block.routineId ? d.routines.find((r) => r.id === block.routineId) : undefined
+        if (existing) {
+          // Reschedule: the days it left are cleared, the days it gained are stamped.
+          const routine: Routine = { ...existing, ...schedule }
+          if (schedule.repeat === 'weekdays') delete routine.days
           return {
             ...d,
-            routines: [...d.routines, routine],
-            week: stampRoutines({ ...d.week, days }, [routine]),
+            routines: d.routines.map((r) => (r.id === routine.id ? routine : r)),
+            week: stampRoutines(trimRoutine(d.week, routine), [routine]),
           }
         }
-        const routineId = block.routineId
-        if (!routineId) return d
-        // Stop repeating: this instance becomes a plain to-do; the other days' copies go.
-        const days = Object.fromEntries(
-          DAY_KEYS.map((k) => [
-            k,
-            d.week.days[k].flatMap((b) => {
-              if (b.routineId !== routineId) return [b]
-              return b.id === id ? [{ ...b, routineId: undefined }] : []
-            }),
-          ]),
-        ) as Week['days']
-        return { ...d, routines: d.routines.filter((r) => r.id !== routineId), week: { ...d.week, days } }
+        const routine: Routine = {
+          id: uid(),
+          text: block.text,
+          ...schedule,
+          ...(block.minutes ? { minutes: block.minutes } : {}),
+          ...(block.goalId ? { goalId: block.goalId } : {}),
+        }
+        const days = {
+          ...d.week.days,
+          [own]: d.week.days[own].map((b) => (b.id === id ? { ...b, routineId: routine.id } : b)),
+        }
+        return { ...d, routines: [...d.routines, routine], week: stampRoutines({ ...d.week, days }, [routine]) }
       })
     },
 
     addRoutine: (text, extra) => {
-      const routine: Routine = { id: uid(), text, repeat: 'weekdays', ...extra }
+      const { days, ...rest } = extra ?? {}
+      const routine: Routine = days?.length
+        ? { id: uid(), text, repeat: 'custom', days: orderDays(days), ...rest }
+        : { id: uid(), text, repeat: 'weekdays', ...rest }
       update((d) => ({ ...d, routines: [...d.routines, routine], week: stampRoutines(d.week, [routine]) }))
       return routine.id
     },
@@ -885,6 +902,16 @@ export const useStore = create<Store>((set, get) => {
         const routine = d.routines.find((r) => r.id === id)
         if (!routine) return d
         const next: Routine = { ...routine, ...patch }
+        const rescheduled = 'days' in patch
+        if (rescheduled) {
+          if (patch.days?.length) {
+            next.repeat = 'custom'
+            next.days = orderDays(patch.days)
+          } else {
+            next.repeat = 'weekdays'
+            delete next.days
+          }
+        }
         const onInstance = (b: Block): Block => {
           if (b.routineId !== id) return b
           const out: Block = { ...b }
@@ -894,7 +921,8 @@ export const useStore = create<Store>((set, get) => {
           return out
         }
         const days = Object.fromEntries(DAY_KEYS.map((k) => [k, d.week.days[k].map(onInstance)])) as Week['days']
-        return { ...d, routines: d.routines.map((r) => (r.id === id ? next : r)), week: { ...d.week, days } }
+        const week = rescheduled ? stampRoutines(trimRoutine({ ...d.week, days }, next), [next]) : { ...d.week, days }
+        return { ...d, routines: d.routines.map((r) => (r.id === id ? next : r)), week }
       })
     },
 

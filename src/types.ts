@@ -240,11 +240,17 @@ export interface Folder {
   name: string
 }
 
+/** The days a routine can land on: the five weekdays, and the weekend as one. */
+export type RoutineDay = Exclude<DayKey, 'notes'>
+
 /** A to-do that comes back on a schedule. Each day gets its own instance. */
 export interface Routine {
   id: string
   text: string
-  repeat: 'weekdays'
+  /** Monday to Friday, or the days listed in `days`. */
+  repeat: 'weekdays' | 'custom'
+  /** Which days, when `repeat` is 'custom'; in week order. */
+  days?: RoutineDay[]
   /** Every instance takes this long; absent → no estimate. */
   minutes?: number
   /** Every instance serves this goal. */

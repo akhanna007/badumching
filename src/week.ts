@@ -1,4 +1,4 @@
-import type { AppData, Block, BlockType, DayKey, Routine, Week } from './types'
+import type { AppData, Block, BlockType, DayKey, Routine, RoutineDay, Week } from './types'
 import { DAY_KEYS, WEEKDAYS } from './types'
 
 const uid = () => crypto.randomUUID()
@@ -48,6 +48,31 @@ export function emptyWeek(start: string): Week {
 
 export const WEEKDAY_KEYS = ['mon', 'tue', 'wed', 'thu', 'fri'] as const
 
+/** Every day a routine can land on, in week order. */
+export const ROUTINE_DAYS: RoutineDay[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend']
+
+/** `days` as a routine stores them: known days only, each once, in week order. */
+export function orderDays(days: Iterable<RoutineDay>): RoutineDay[] {
+  const chosen = new Set(days)
+  return ROUTINE_DAYS.filter((d) => chosen.has(d))
+}
+
+/** The days a routine comes back on, in week order. */
+export function routineDays(r: Routine): RoutineDay[] {
+  return r.repeat === 'custom' ? orderDays(r.days ?? []) : [...WEEKDAY_KEYS]
+}
+
+/** How a routine repeats, for a badge or a reply: "every weekday", "every Wednesday", "on Mon, Wed, weekend", "every day". */
+export function repeatLabel(r: Routine): string {
+  const days = routineDays(r)
+  if (!days.length) return 'never'
+  if (days.length === ROUTINE_DAYS.length) return 'every day'
+  if (days.length === WEEKDAY_KEYS.length && !days.includes('weekend')) return 'every weekday'
+  const name = (d: RoutineDay) => (d === 'weekend' ? 'weekend' : WEEKDAYS.find((w) => w.key === d)!.label)
+  if (days.length === 1) return `every ${name(days[0])}`
+  return `on ${days.map((d) => (d === 'weekend' ? 'weekend' : name(d).slice(0, 3))).join(', ')}`
+}
+
 /** A fresh instance of a routine for one day; with a seed (the week and day), the same one on every device. */
 export function routineInstance(r: Routine, seed?: string): Block {
   return {
@@ -61,17 +86,28 @@ export function routineInstance(r: Routine, seed?: string): Block {
   }
 }
 
-/** Give every weekday an instance of each routine it doesn't have yet. */
+/** Give each day a routine covers an instance of it, where it doesn't have one yet. */
 export function stampRoutines(week: Week, routines: Routine[]): Week {
   if (!routines.length) return week
   const days = { ...week.days }
-  for (const k of WEEKDAY_KEYS) {
-    const missing = routines.filter((r) => !days[k].some((b) => b.routineId === r.id))
+  for (const k of ROUTINE_DAYS) {
+    const missing = routines.filter((r) => routineDays(r).includes(k) && !days[k].some((b) => b.routineId === r.id))
     if (!missing.length) continue
     // After the calendar events, ahead of the day's other to-dos.
     let cut = 0
     while (cut < days[k].length && days[k][cut].eventId) cut++
     days[k] = [...days[k].slice(0, cut), ...missing.map((r) => routineInstance(r, `${week.start}:${k}`)), ...days[k].slice(cut)]
+  }
+  return { ...week, days }
+}
+
+/** Take a routine off the days it no longer covers: open instances go, done ones stay as plain to-dos. */
+export function trimRoutine(week: Week, routine: Routine): Week {
+  const keep = new Set<DayKey>(routineDays(routine))
+  const days = { ...week.days }
+  for (const k of DAY_KEYS) {
+    if (keep.has(k) || !days[k].some((b) => b.routineId === routine.id)) continue
+    days[k] = days[k].flatMap((b) => (b.routineId !== routine.id ? [b] : b.done ? [{ ...b, routineId: undefined }] : []))
   }
   return { ...week, days }
 }

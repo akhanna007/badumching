@@ -951,6 +951,13 @@ input {
   padding: 2px 3px 2px 0;
 }
 
+/* The glyph stays small; the target around it does not. Hovering the extension counts as hovering the row, so it shows the handle too. */
+.grip::before {
+  content: '';
+  position: absolute;
+  inset: -6px -3px -6px -10px;
+}
+
 /* The handle waits for a pointer. Touch has none, and on iOS a tap that fades something in counts as the hover
    it was waiting for, so the click is held back for a second tap: touch shows the handle for the row being edited instead. */
 @media (hover: hover) {
@@ -1136,6 +1143,7 @@ input {
 
 .type-menu {
   left: -6px;
+  min-width: 200px;
   max-height: 70vh;
   overflow-y: auto;
 }
@@ -2467,22 +2475,23 @@ body.marquee-active .block-text { cursor: crosshair; }
   pointer-events: none;
 }
 
+/* Wider than the line it draws, and taller than the bar, so an edge is easy to catch. */
 .gantt-handle {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 9px;
+  top: -4px;
+  bottom: -4px;
+  width: 14px;
   cursor: ew-resize;
 }
 
-.gantt-handle.left { left: -3px; }
-.gantt-handle.right { right: -3px; }
+.gantt-handle.left { left: -5px; }
+.gantt-handle.right { right: -5px; }
 
 .gantt-handle::after {
   content: '';
   position: absolute;
-  top: 3px;
-  bottom: 3px;
+  top: 7px;
+  bottom: 7px;
   left: 50%;
   width: 2px;
   margin-left: -1px;
@@ -4131,6 +4140,42 @@ input[type='date'].cf-input { color-scheme: inherit; }
   color: #fff;
   background: var(--accent);
 }
+
+.slash-menu .menu-row button:disabled { cursor: default; }
+
+/* Rows of the handle menu that unfold their options in place, so it stays short until one is wanted. */
+.slash-menu .menu-fold {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.slash-menu .menu-fold .menu-current {
+  max-width: 120px;
+  margin-left: auto;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slash-menu .menu-fold .menu-chevron {
+  flex: none;
+  margin-left: auto;
+  color: var(--faint);
+  transition: transform 0.15s ease;
+}
+
+.slash-menu .menu-fold .menu-current + .menu-chevron { margin-left: 0; }
+.slash-menu .menu-fold.open .menu-chevron { transform: rotate(90deg); }
+
+.slash-menu .menu-fold-body {
+  margin-bottom: 2px;
+  padding-left: 10px;
+}
+
+.type-menu > .menu-days:first-child { padding-top: 4px; }
 
 
 /* Under the head: meetings in grey, to-dos in the accent, the rest of the day empty. */

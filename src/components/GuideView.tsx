@@ -138,11 +138,12 @@ const SPECIAL: Special[] = [
   {
     title: 'Routines',
     blurb:
-      'A to-do that comes back every weekday, with an estimate that counts toward each day’s hours and a goal if it serves one. It lands on this week’s Monday to Friday at once and on every week after. Any weekday to-do can be turned into one, and stopping a routine keeps the copies you already ticked off.',
+      'A to-do that comes back on a schedule: every weekday, or the days you pick, the weekend counting as one. It carries an estimate that counts toward each day’s hours and a goal if it serves one. It lands on this week’s days at once and on every week after. Any day’s to-do can be turned into one from its handle menu (Repeat…), and stopping a routine keeps the copies you already ticked off.',
     tools: ['add_routine', 'edit_routine', 'remove_routine', 'get_routines'],
     prompts: [
       'Every weekday, twenty minutes of inbox.',
       'Make the stand-up notes repeat every weekday.',
+      'Make the gym repeat on Monday, Wednesday and Friday.',
       'The inbox routine is thirty minutes now, and it’s for the hiring goal.',
       'Stop the inbox routine.',
     ],

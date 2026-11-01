@@ -1,9 +1,9 @@
-import type { Block, BlockType, DayKey, GanttTask, List, Routine, Theme, Week } from './types'
+import type { Block, BlockType, DayKey, GanttTask, List, Routine, RoutineDay, Theme, Week } from './types'
 import { DAY_KEYS, GOAL_MARKERS, goalMarkerOf } from './types'
 import { useSync } from './sync'
 import { newBlock, nextHue, useStore, type BlockRef, type Loc } from './store'
 import { ACCENTS } from './components/Sidebar'
-import { canStartNextWeek, carryCount, dayDate, dealAcross, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, reviewStats, toISODate, weekdaysAhead, weekStart } from './week'
+import { canStartNextWeek, carryCount, dayDate, dealAcross, formatWeekRange, formatWeekShort, isWeekend, nextWeekStart, parseISODate, repeatLabel, reviewStats, routineDays, toISODate, weekdaysAhead, weekStart } from './week'
 import {
   BEAT_KEYS,
   NEWSLETTER_LIKE,
@@ -77,6 +77,22 @@ const DAY_BY_NAME: Record<string, DayKey> = {
   friday: 'fri', fri: 'fri',
   weekend: 'weekend', saturday: 'weekend', sat: 'weekend', sunday: 'weekend', sun: 'weekend',
   notes: 'notes', note: 'notes',
+}
+
+/**
+ * The days a routine should come back on, from a list or a comma-separated string of day names.
+ * undefined → not given; [] → "weekdays" (Monday to Friday); otherwise the chosen days.
+ */
+function parseRoutineDays(input: unknown): RoutineDay[] | undefined {
+  const raw = Array.isArray(input) ? input.map(String) : str(input).split(/[,/&+]|\band\b/)
+  const names = raw.map((n) => n.trim().toLowerCase()).filter(Boolean)
+  if (!names.length) return undefined
+  if (names.length === 1 && /^(every ?)?weekdays?$|^mon(day)?\s*(to|-|–)\s*fri(day)?$/.test(names[0])) return []
+  return names.map((n) => {
+    const d = DAY_BY_NAME[n]
+    if (!d || d === 'notes') throw new ToolError(`"${n}" is not a day. Use mon, tue, wed, thu, fri, or weekend; or "weekdays" for Monday to Friday.`)
+    return d
+  })
 }
 
 const BLOCK_TYPE: Record<string, BlockType> = {
@@ -977,7 +993,7 @@ const RAW_SPECS: ToolSpec[] = [
           throw new ToolError('Only a top-level to-do on a weekday can repeat. Move it to a day first.')
         }
         if (repeat && !f.block.routineId) {
-          store.setRepeat(loc, f.ref.id, true)
+          store.setRepeat(loc, f.ref.id, 'weekdays')
           changes.push('it now repeats every weekday')
         } else if (!repeat && f.block.routineId) {
           store.setRepeat(loc, f.ref.id, false)
@@ -1349,7 +1365,7 @@ const RAW_SPECS: ToolSpec[] = [
   },
   {
     name: 'get_routines',
-    description: 'The routines: to-dos that come back every weekday, each with its estimate, its goal, and how many of this week\'s instances are done.',
+    description: 'The routines: to-dos that come back on a schedule (every weekday, or chosen days), each with its estimate, its goal, and how many of this week\'s instances are done.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     execute: () => {
@@ -1358,26 +1374,28 @@ const RAW_SPECS: ToolSpec[] = [
       return data.routines
         .map((r) => {
           const goal = goalById(data, r.goalId)
-          const instances = (['mon', 'tue', 'wed', 'thu', 'fri'] as DayKey[]).flatMap((d) => data.week.days[d].filter((b) => b.routineId === r.id))
+          const instances = routineDays(r).flatMap((d) => data.week.days[d].filter((b) => b.routineId === r.id))
           const done = instances.filter((b) => b.done).length
-          return `↻ ${plain(r.text)}${r.minutes ? ` (${formatMinutes(r.minutes)})` : ''}${goal ? ` [goal: ${goal.label}]` : ''} · every weekday · this week ${done} of ${instances.length} done (id ${shortId(r.id)})`
+          return `↻ ${plain(r.text)}${r.minutes ? ` (${formatMinutes(r.minutes)})` : ''}${goal ? ` [goal: ${goal.label}]` : ''} · ${repeatLabel(r)} · this week ${done} of ${instances.length} done (id ${shortId(r.id)})`
         })
         .join('\n')
     },
   },
   {
     name: 'add_routine',
-    description: 'Make a to-do that comes back every weekday, with an instance on each weekday of this week and of every week after. Give it an estimate so it counts toward each day\'s hours, and a goal if it serves one.',
+    description: 'Make a to-do that comes back every weekday, or on the days given, with an instance on each of those days this week and of every week after. Give it an estimate so it counts toward each day\'s hours, and a goal if it serves one.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The routine, as the user phrased it.' },
+        days: { type: 'array', items: { type: 'string' }, description: 'The days it comes back, such as ["mon", "wed", "fri"] or ["weekend"]. Leave out for every weekday.' },
         estimate: { type: 'string', description: 'How long it takes each day, such as 20m or 1h. Optional.' },
         goal: { type: 'string', description: 'A goal it serves, by name. Optional.' },
       },
       required: ['text'],
     },
-    execute: ({ text, estimate, goal }) => {
+    execute: ({ text, days, estimate, goal }) => {
+      const chosen = parseRoutineDays(days)
       const t = str(text).trim()
       if (!t) throw new ToolError('Give the routine some text.')
       const est = str(estimate).trim()
@@ -1386,28 +1404,35 @@ const RAW_SPECS: ToolSpec[] = [
       const g = str(goal).trim() ? resolveGoal(str(goal)) : undefined
       const { data } = useStore.getState()
       const dup = data.routines.find((r) => plain(r.text).toLowerCase() === t.toLowerCase())
-      if (dup) throw new ToolError(`"${t}" already repeats every weekday. edit_routine changes it; remove_routine stops it.`)
-      const id = useStore.getState().addRoutine(esc(t), { ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) })
-      return `"${t}" now repeats every weekday${minutes ? `, ${formatMinutes(minutes)} each` : ''}${g ? `, for the goal "${g.label}"` : ''}: it is on this week's Monday to Friday and comes back each Monday (id ${shortId(id)}).`
+      if (dup) throw new ToolError(`"${t}" already repeats ${repeatLabel(dup)}. edit_routine changes it; remove_routine stops it.`)
+      const id = useStore.getState().addRoutine(esc(t), { ...(chosen?.length ? { days: chosen } : {}), ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) })
+      const made = useStore.getState().data.routines.find((r) => r.id === id)!
+      return `"${t}" now repeats ${repeatLabel(made)}${minutes ? `, ${formatMinutes(minutes)} each` : ''}${g ? `, for the goal "${g.label}"` : ''}: it is on those days this week already and comes back every week (id ${shortId(id)}).`
     },
   },
   {
     name: 'edit_routine',
-    description: 'Change a routine and every instance of it this week: its text, its estimate ("none" clears it), or its goal ("none" unlinks).',
+    description: 'Change a routine and every instance of it this week: its text, its estimate ("none" clears it), its goal ("none" unlinks), or the days it comes back on.',
     inputSchema: {
       type: 'object',
       properties: {
         routine: { type: 'string', description: 'The routine, by text or id.' },
         text: { type: 'string', description: 'New text.' },
+        days: { type: 'array', items: { type: 'string' }, description: 'The days it comes back from now on, such as ["mon", "wed", "fri"] or ["weekend"]; ["weekdays"] for Monday to Friday.' },
         estimate: { type: 'string', description: 'New estimate, such as 20m; "none" clears it.' },
         goal: { type: 'string', description: 'A goal by name, or "none".' },
       },
       required: ['routine'],
     },
-    execute: ({ routine, text, estimate, goal }) => {
+    execute: ({ routine, days, text, estimate, goal }) => {
       const r = findRoutine(str(routine))
-      const patch: Partial<Pick<Routine, 'text' | 'minutes' | 'goalId'>> = {}
+      const patch: Partial<Pick<Routine, 'text' | 'minutes' | 'goalId' | 'days'>> = {}
       const changes: string[] = []
+      const chosen = parseRoutineDays(days)
+      if (chosen) {
+        patch.days = chosen.length ? chosen : undefined
+        changes.push(`it comes back ${repeatLabel({ ...r, repeat: chosen.length ? 'custom' : 'weekdays', days: chosen })}`)
+      }
       const t = str(text).trim()
       if (t) {
         patch.text = esc(t)
@@ -1436,7 +1461,7 @@ const RAW_SPECS: ToolSpec[] = [
           changes.push(`it serves "${g.label}"`)
         }
       }
-      if (!changes.length) throw new ToolError('Give new text, an estimate, a goal, or a mix of them.')
+      if (!changes.length) throw new ToolError('Give new text, days, an estimate, a goal, or a mix of them.')
       useStore.getState().updateRoutine(r.id, patch)
       return `Updated the routine "${plain(r.text)}": ${changes.join('; ')}.`
     },

@@ -9,7 +9,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { WEEKDAYS, goalMarkerOf, type Align, type Block, type BlockType, type DayKey } from '../types'
+import { WEEKDAYS, goalMarkerOf, type Align, type Block, type BlockType, type RoutineDay } from '../types'
 import { newBlock, sameLoc, TAG_COLORS, useStore, type Loc } from '../store'
 import { goalHue, goals as goalsOf, goalStats, isGoalsList, readout, type Goal } from '../goals'
 import { asOneBlock } from '../paste'
@@ -39,7 +39,7 @@ import { fileToDataUrl, imageFiles } from '../images'
 import { TableBlock } from './TableBlock'
 import { CalendarBlock } from './CalendarBlock'
 import { canHoldCalendar, holdsCalendar } from '../months'
-import { carryCount } from '../week'
+import { carryCount, repeatLabel, routineDays, WEEKDAY_KEYS } from '../week'
 import { formatMinutes, stripDuration } from '../capacity'
 import { isBlankHtml, looksLikeUrl, normalizeUrl, plainText, textLength } from '../text'
 import { parseClipboard, type Pasted } from '../paste'
@@ -347,10 +347,39 @@ export function AddLine({ loc, parentId, placeholder = '' }: { loc: Loc; parentI
 const TAKES = [15, 30, 60, 120, 240]
 
 /** The week's days as short chips for the handle menu; the weekend is one. */
-const DAY_CHIPS: { day: DayKey; label: string }[] = [
-  ...WEEKDAYS.map((w) => ({ day: w.key, label: w.label.slice(0, 3) })),
+const DAY_CHIPS: { day: RoutineDay; label: string }[] = [
+  ...WEEKDAYS.map((w) => ({ day: w.key as RoutineDay, label: w.label.slice(0, 3) })),
   { day: 'weekend', label: 'Wknd' },
 ]
+
+/** A row of the handle menu that unfolds its options in place, so the menu stays short until one is wanted. */
+function Fold({
+  label,
+  current,
+  open,
+  onToggle,
+  children,
+}: {
+  label: string
+  /** What is set now, shown while folded. */
+  current?: string
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  return (
+    <>
+      <button className={'menu-fold' + (open ? ' open' : '')} aria-expanded={open} onClick={onToggle}>
+        <span>{label}</span>
+        {current && !open && <span className="menu-current">{current}</span>}
+        <svg className="menu-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M3.5 2l3 3-3 3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {open && <div className="menu-fold-body">{children}</div>}
+    </>
+  )
+}
 
 /**
  * Where a block can be sent from the handle menu: the week (its Notes section, the parking spot
@@ -418,6 +447,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const [menuQuery, setMenuQuery] = useState<string | null>(null)
   const [menuIndex, setMenuIndex] = useState(0)
   const [typeMenu, setTypeMenu] = useState(false)
+  const [fold, setFold] = useState<'goal' | 'move' | 'duration' | 'repeat' | null>(null)
   const [goalQuery, setGoalQuery] = useState<string | null>(null)
   const [goalIndex, setGoalIndex] = useState(0)
   const editorRef = useRef<HTMLDivElement>(null)
@@ -434,6 +464,9 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   const shownText = hiddenTime ? block.text.slice(hiddenTime.length) : block.text
   const withTime = (html: string) => hiddenTime + html
   const allGoals = useStore((s) => goalsOf(s.data))
+  const routine = useStore((s) => (block.routineId ? s.data.routines.find((r) => r.id === block.routineId) : undefined))
+  const repeats = routine ? `Repeats ${repeatLabel(routine)}` : 'Repeats every weekday'
+  const customDays = routine?.repeat === 'custom' ? routineDays(routine) : []
   const goalReadout = useStore((s) => (block.type === 'goal' ? readout(goalStats(s.data.week, s.data.archive, block.id)) : ''))
 
   const readOnly = !loc
@@ -456,6 +489,11 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     }
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
+  }, [typeMenu])
+
+  // The menu opens folded each time.
+  useEffect(() => {
+    if (!typeMenu) setFold(null)
   }, [typeMenu])
 
   // The editor is uncontrolled: seed its HTML, and re-sync only while it isn't
@@ -1082,7 +1120,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
           </span>
         )}
         {block.routineId && (
-          <span className="repeat" title="Repeats every weekday" aria-label="Repeats every weekday">
+          <span className="repeat" title={repeats} aria-label={repeats}>
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M13 8a5 5 0 0 1-8.6 3.5M3 8a5 5 0 0 1 8.6-3.5" />
               <path d="M11.5 1.8v2.9h-2.9M4.5 14.2v-2.9h2.9" />
@@ -1100,23 +1138,30 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         )}
         {typeMenu && (
           <div className="slash-menu type-menu" onMouseDown={(e) => e.stopPropagation()}>
+            {/* The days first: sending something to one is what the menu is opened for most. */}
+            <div className="menu-row menu-days">
+              {DAY_CHIPS.filter((c) => !(loc!.kind === 'day' && loc!.day === c.day)).map((c) => (
+                <button key={c.day} onClick={() => moveTo({ kind: 'day', day: c.day }, c.label === 'Wknd' ? 'the weekend' : c.label)}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
             <div className="menu-label">
               {isSelected && selected.length > 1 ? `Turn ${selected.length} into` : 'Turn into'}
             </div>
             {typeOptions
               .filter((o) => o.type !== 'rule' && o.type !== 'calendar')
               .map((o) => (
-              <button
-                key={o.type}
-                className={o.type === block.type && !(isSelected && selected.length > 1) ? 'sel' : ''}
-                onClick={() => turnInto(o.type)}
-              >
-                {o.label}
-              </button>
-            ))}
+                <button
+                  key={o.type}
+                  className={o.type === block.type && !(isSelected && selected.length > 1) ? 'sel' : ''}
+                  onClick={() => turnInto(o.type)}
+                >
+                  {o.label}
+                </button>
+              ))}
             {canLink && !(isSelected && selected.length > 1) && (
-              <>
-                <div className="menu-label">Goal</div>
+              <Fold label="Goal…" current={goal?.name} open={fold === 'goal'} onToggle={() => setFold(fold === 'goal' ? null : 'goal')}>
                 {allGoals.map((g) => (
                   <button
                     key={g.id}
@@ -1128,7 +1173,94 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
                   </button>
                 ))}
                 {block.goalId && <button onClick={() => linkGoal(null)}>No goal</button>}
-              </>
+              </Fold>
+            )}
+            <Fold label="Move to…" open={fold === 'move'} onToggle={() => setFold(fold === 'move' ? null : 'move')}>
+              {destinations(loc!).map((d) => (
+                <button key={d.label + JSON.stringify(d.loc)} onClick={() => moveTo(d.loc, d.label)}>
+                  {d.label}
+                </button>
+              ))}
+            </Fold>
+            {block.type === 'todo' && !(isSelected && selected.length > 1) && (
+              <Fold
+                label="Duration…"
+                current={block.minutes ? formatMinutes(block.minutes) : undefined}
+                open={fold === 'duration'}
+                onToggle={() => setFold(fold === 'duration' ? null : 'duration')}
+              >
+                <div className="menu-row">
+                  {TAKES.map((m) => (
+                    <button
+                      key={m}
+                      className={block.minutes === m ? 'sel' : ''}
+                      onClick={() => {
+                        updateBlock(loc!, block.id, { minutes: block.minutes === m ? undefined : m }, parentId)
+                        setTypeMenu(false)
+                      }}
+                    >
+                      {formatMinutes(m)}
+                    </button>
+                  ))}
+                </div>
+              </Fold>
+            )}
+            {canRepeat && (
+              <Fold
+                label="Repeat…"
+                current={routine ? repeatLabel(routine) : undefined}
+                open={fold === 'repeat'}
+                onToggle={() => setFold(fold === 'repeat' ? null : 'repeat')}
+              >
+                <button
+                  className={routine?.repeat === 'weekdays' ? 'sel' : ''}
+                  onClick={() => {
+                    setRepeat(loc!, block.id, 'weekdays')
+                    setTypeMenu(false)
+                  }}
+                >
+                  Every weekday
+                </button>
+                <button
+                  className={routine?.repeat === 'custom' ? 'sel' : ''}
+                  onClick={() => {
+                    // Custom starts from what repeats already: the weekdays, or just this day.
+                    if (routine?.repeat !== 'custom') setRepeat(loc!, block.id, routine ? [...WEEKDAY_KEYS] : [])
+                  }}
+                >
+                  Custom
+                </button>
+                {routine?.repeat === 'custom' && (
+                  <div className="menu-row menu-days">
+                    {DAY_CHIPS.map((c) => {
+                      const on = customDays.includes(c.day)
+                      const own = loc!.kind === 'day' && loc!.day === c.day
+                      return (
+                        <button
+                          key={c.day}
+                          className={on ? 'sel' : ''}
+                          disabled={own}
+                          title={own ? 'This one' : undefined}
+                          aria-pressed={on}
+                          onClick={() => setRepeat(loc!, block.id, on ? customDays.filter((d) => d !== c.day) : [...customDays, c.day])}
+                        >
+                          {c.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                {routine && (
+                  <button
+                    onClick={() => {
+                      setRepeat(loc!, block.id, false)
+                      setTypeMenu(false)
+                    }}
+                  >
+                    Stop repeating
+                  </button>
+                )}
+              </Fold>
             )}
             {block.type === 'goal' && (
               <>
@@ -1147,52 +1279,6 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
                     />
                   ))}
                 </div>
-              </>
-            )}
-            <div className="menu-label">Move to</div>
-            {destinations(loc!).map((d) => (
-              <button key={d.label + JSON.stringify(d.loc)} onClick={() => moveTo(d.loc, d.label)}>
-                {d.label}
-              </button>
-            ))}
-            <div className="menu-row menu-days">
-              {DAY_CHIPS.filter((c) => !(loc!.kind === 'day' && loc!.day === c.day)).map((c) => (
-                <button key={c.day} onClick={() => moveTo({ kind: 'day', day: c.day }, c.label === 'Wknd' ? 'the weekend' : c.label)}>
-                  {c.label}
-                </button>
-              ))}
-            </div>
-            {block.type === 'todo' && !(isSelected && selected.length > 1) && (
-              <>
-                <div className="menu-label">Takes</div>
-                <div className="menu-row">
-                  {TAKES.map((m) => (
-                    <button
-                      key={m}
-                      className={block.minutes === m ? 'sel' : ''}
-                      onClick={() => {
-                        updateBlock(loc!, block.id, { minutes: block.minutes === m ? undefined : m }, parentId)
-                        setTypeMenu(false)
-                      }}
-                    >
-                      {formatMinutes(m)}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-            {canRepeat && (
-              <>
-                <div className="menu-label">Repeat</div>
-                <button
-                  className={block.routineId ? 'sel' : ''}
-                  onClick={() => {
-                    setRepeat(loc!, block.id, !block.routineId)
-                    setTypeMenu(false)
-                  }}
-                >
-                  {block.routineId ? 'Stop repeating' : 'Every weekday'}
-                </button>
               </>
             )}
           </div>

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AppData, Block, DayKey, Week } from './types'
-import { canStartNextWeek, dealAcross, earlyRollover, nextWeekStart, rolloverIfNeeded, stableId, weekdaysAhead } from './week'
+import type { AppData, Block, DayKey, Routine, Week } from './types'
+import { canStartNextWeek, dealAcross, earlyRollover, nextWeekStart, repeatLabel, rolloverIfNeeded, stableId, stampRoutines, trimRoutine, weekdaysAhead } from './week'
 
 const todo = (id: string, text: string, extra: Partial<Block> = {}): Block => ({ id, type: 'todo', text, done: false, ...extra })
 
@@ -149,5 +149,41 @@ describe('dealAcross', () => {
   it('is empty with no days or nothing to deal', () => {
     expect(dealAcross([], 3)).toEqual([])
     expect(dealAcross(['mon'], 0)).toEqual([])
+  })
+})
+
+describe('routines on chosen days', () => {
+  const inbox: Routine = { id: 'r1', text: 'Inbox', repeat: 'weekdays' }
+  const gym: Routine = { id: 'r2', text: 'Gym', repeat: 'custom', days: ['mon', 'wed', 'weekend'] }
+
+  it('stamps a weekday routine on Monday to Friday and a custom one on its days only', () => {
+    const w = stampRoutines(week('w', '2026-09-07'), [inbox, gym])
+    const on = (k: DayKey) => w.days[k].map((b) => b.routineId)
+    expect(on('mon')).toEqual(['r1', 'r2'])
+    expect(on('tue')).toEqual(['r1'])
+    expect(on('wed')).toEqual(['r1', 'r2'])
+    expect(on('fri')).toEqual(['r1'])
+    expect(on('weekend')).toEqual(['r2'])
+    expect(on('notes')).toEqual([])
+  })
+
+  it('takes a rescheduled routine off the days it left, keeping ticked-off copies as plain to-dos', () => {
+    const w = stampRoutines(week('w', '2026-09-07'), [gym])
+    w.days.mon = w.days.mon.map((b) => ({ ...b, done: true }))
+    const moved: Routine = { ...gym, days: ['wed', 'fri'] }
+    const out = stampRoutines(trimRoutine(w, moved), [moved])
+    expect(out.days.mon.map((b) => [b.text, b.done, b.routineId])).toEqual([['Gym', true, undefined]])
+    expect(out.days.weekend).toEqual([])
+    expect(out.days.wed.map((b) => b.routineId)).toEqual(['r2'])
+    expect(out.days.fri.map((b) => b.routineId)).toEqual(['r2'])
+  })
+
+  it('names the schedule', () => {
+    expect(repeatLabel(inbox)).toBe('every weekday')
+    expect(repeatLabel({ ...gym, days: ['fri', 'mon', 'tue', 'wed', 'thu'] })).toBe('every weekday')
+    expect(repeatLabel({ ...gym, days: ['wed'] })).toBe('every Wednesday')
+    expect(repeatLabel({ ...gym, days: ['weekend'] })).toBe('every weekend')
+    expect(repeatLabel(gym)).toBe('on Mon, Wed, weekend')
+    expect(repeatLabel({ ...gym, days: ['mon', 'tue', 'wed', 'thu', 'fri', 'weekend'] })).toBe('every day')
   })
 })
