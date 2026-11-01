@@ -6,7 +6,6 @@ import { storage } from './storage'
 import { migrate, rolloverIfNeeded } from './week'
 import { defaultData, useStore } from './store'
 import { startSync } from './sync'
-import { registerSW } from 'virtual:pwa-register'
 
 declare global {
   interface Window {
@@ -47,6 +46,20 @@ class Boundary extends Component<{ children: ReactNode }, { error: unknown }> {
   }
 }
 
+/** Removes the service worker and caches an earlier build (the PWA) left on this device, so nothing stale is served from here on. */
+async function retirePWA() {
+  try {
+    if ('serviceWorker' in navigator) {
+      for (const registration of await navigator.serviceWorker.getRegistrations()) await registration.unregister()
+    }
+    if ('caches' in window) {
+      for (const key of await caches.keys()) await caches.delete(key)
+    }
+  } catch {
+    // A browser without these, or storage that refuses: the app runs regardless.
+  }
+}
+
 // Load saved data, upgrade its shape if needed, and run the weekly rollover
 // (archive last week, carry unfinished items into Notes) before first render.
 async function boot() {
@@ -57,31 +70,10 @@ async function boot() {
   // With Supabase configured and a signed-in user, keep this document in sync from here on.
   startSync()
 
-  // Offline and installable. A new build waits until the reload is taken, so nothing changes under a session.
-  // A new build is offered while the app is in front, and takes over by itself once the app has been in
-  // the background for a moment, so an installed app does not run last month's build for weeks.
-  let updateReady = false
-  const updateSW = registerSW({
-    onNeedRefresh() {
-      updateReady = true
-      useStore.getState().notify('A new version is ready', { label: 'Reload', run: () => void updateSW(true) })
-    },
-    onRegisteredSW(_url, registration) {
-      if (!registration) return
-      // Look for a new build every hour, and whenever the app comes back to the front.
-      window.setInterval(() => void registration.update(), 60 * 60 * 1000)
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden) void registration.update()
-      })
-    },
-  })
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden || !updateReady) return
-    // A few seconds' grace: the sync push that leaving the window triggers gets to finish first.
-    window.setTimeout(() => {
-      if (document.hidden && updateReady) void updateSW(true)
-    }, 5000)
-  })
+  // The app used to be a PWA. A device that still carries its service worker would keep serving the build
+  // it precached, so any registration left behind is removed and its caches emptied. public/sw.js does the
+  // same from the worker's side for installs that never get as far as loading this code.
+  void retirePWA()
 
   const root = document.getElementById('root')!
   root.replaceChildren()

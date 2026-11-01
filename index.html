@@ -6,9 +6,6 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f5f3ee" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#141311" media="(prefers-color-scheme: dark)" />
-    <meta name="mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="badumching" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -51,7 +48,7 @@
           fail((r && (r.stack || r.message)) || String(r))
         })
         setTimeout(function () {
-          fail('Nothing happened for 20 seconds and no error was reported. If this keeps up, remove the app from the home screen and add it again.')
+          fail('Nothing happened for 20 seconds and no error was reported. If this keeps up, close this tab and open badumching again.')
         }, 20000)
       })()
     </script>

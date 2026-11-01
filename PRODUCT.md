@@ -20,7 +20,7 @@ The week, not the task list or the calendar, is the unit. Nothing lands on the w
 
 ## Operating Context
 
-Monday rollover, the weekend "start next week" head start, the weekly review, calendar import of meetings, and the in-app assistant are rituals of use. Runs as a PWA on laptop and phone; a sync backend (Supabase) keeps devices together. Keyboard first on the laptop (command palette, slash menus, drag and drop), touch on the phone.
+Monday rollover, the weekend "start next week" head start, the weekly review, calendar import of meetings, and the in-app assistant are rituals of use. Runs in the browser on laptop and phone; a sync backend (Supabase) keeps devices together. Keyboard first on the laptop (command palette, slash menus, drag and drop), touch on the phone.
 
 ## Capabilities and Constraints
 
