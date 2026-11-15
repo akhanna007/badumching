@@ -25,6 +25,12 @@ export interface Block {
   carries?: number
   /** Calendar event this to-do was imported from (dedupe key). */
   eventId?: string
+  /**
+   * The day the calendar had that event on at the last import. A later import that finds it on
+   * another day knows the meeting was rescheduled; a block sitting somewhere else than this was
+   * moved by hand, and is left where it was put.
+   */
+  eventDay?: DayKey
   /** Board card property values, keyed by the board's CardFieldDef id. */
   fields?: Record<string, string>
   /** Routine this to-do is an instance of; instances come back every week. */

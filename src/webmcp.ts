@@ -107,6 +107,9 @@ const BLOCK_TYPE: Record<string, BlockType> = {
   calendar: 'calendar',
 }
 
+/** What edit_item can turn an item into, and from: the kinds that are a line of text. */
+const EDITABLE_KINDS: BlockType[] = ['todo', 'bullet', 'number', 'h2', 'h1', 'text']
+
 const MAX_OUTPUT = 1400
 
 /** A tool problem the agent can act on: the message says what to do instead. */
@@ -135,10 +138,31 @@ interface Place {
   list?: List
   /** Boards named without a column: every column, so lookups cover the whole board. */
   searchLocs?: { loc: Loc; label: string }[]
+  /** Journals: the day asked for has no entry yet. Looking a place up never makes one; `openEntry` does, when something is about to be written. */
+  missingEntry?: string
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/
-const isIsoDate = (v: string) => ISO.test(v) && !isNaN(Date.parse(v))
+/** A real calendar day written YYYY-MM-DD; 2026-02-31 is not one, though Date.parse would roll it into March. */
+function isIsoDate(v: string): boolean {
+  if (!ISO.test(v)) return false
+  const t = Date.parse(`${v}T00:00:00Z`)
+  return !isNaN(t) && new Date(t).toISOString().slice(0, 10) === v
+}
+
+/** The journal's entry for a day, started from the page's template when there is none yet. */
+function openEntry(listId: string, day: string): Loc {
+  const entries = () => useStore.getState().data.lists.find((l) => l.id === listId)?.entries ?? []
+  let entry = entries().find((e) => e.date === day)
+  if (!entry) {
+    const { addJournalEntry, updateEntryDate } = useStore.getState()
+    addJournalEntry(listId)
+    entry = entries()[0]
+    if (entry && entry.date !== day) updateEntryDate(listId, entry.id, day)
+  }
+  if (!entry) throw new ToolError(`Couldn't open the ${day} entry.`)
+  return { kind: 'entry', listId, entryId: entry.id }
+}
 
 function placeNames(): string {
   const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Weekend', 'Notes', 'today']
@@ -146,11 +170,11 @@ function placeNames(): string {
   return `days: ${days.join(', ')}; pages: ${pages.join(', ') || '(none)'}`
 }
 
-/** Turn what the user said ("Tuesday", "today", "Icebox") into a place items live. */
+/** Turn what the user said ("Tuesday", "today", "Icebox") into a place items live. Reads only: nothing is created. */
 function resolvePlace(where: string, column?: string, date?: string): Place {
   const q = where.trim().toLowerCase()
   if (!q) throw new ToolError(`Say where: ${placeNames()}.`)
-  const { data, addJournalEntry, updateEntryDate } = useStore.getState()
+  const { data } = useStore.getState()
 
   const dayKey = q === 'today' ? dayKeyForToday() : q === 'tomorrow' ? nextDay(dayKeyForToday()) : DAY_BY_NAME[q]
   if (dayKey) return { label: DAY_LABEL[dayKey], loc: { kind: 'day', day: dayKey } }
@@ -179,17 +203,20 @@ function resolvePlace(where: string, column?: string, date?: string): Place {
     }
   }
   if (kind === 'journal') {
-    const day = date?.trim() || toISODate(new Date())
+    const named = date?.trim()
+    const day = named || toISODate(new Date())
     if (!isIsoDate(day)) throw new ToolError('date must be written as YYYY-MM-DD.')
-    let entry = (list.entries ?? []).find((e) => e.date === day)
-    if (!entry) {
-      addJournalEntry(list.id)
-      entry = useStore.getState().data.lists.find((l) => l.id === list.id)?.entries?.[0]
-      if (entry && entry.date !== day) updateEntryDate(list.id, entry.id, day)
-    }
-    if (!entry) throw new ToolError(`Couldn't open the ${day} entry in "${list.name}".`)
+    const entries = list.entries ?? []
+    const entryLoc = (id: string): Loc => ({ kind: 'entry', listId: list.id, entryId: id })
+    const entry = entries.find((e) => e.date === day)
     const when = day === toISODate(new Date()) ? "today's entry" : day
-    return { label: `${list.name} (${when})`, loc: { kind: 'entry', listId: list.id, entryId: entry.id }, list }
+    return {
+      label: `${list.name} (${when})`,
+      list,
+      ...(entry ? { loc: entryLoc(entry.id) } : { missingEntry: day }),
+      // With no day named, lookups cover every entry; additions still go to today's.
+      searchLocs: named ? (entry ? undefined : []) : entries.map((e) => ({ loc: entryLoc(e.id), label: `${list.name} (${e.date})` })),
+    }
   }
   if (kind === 'social') {
     // Posts live in the lanes or on days; lookups cover both, additions go to the lanes.
@@ -282,23 +309,36 @@ function allItems(place?: Place): Found[] {
 
 /** Find one item by text (or short id); ambiguity and misses come back as instructions. */
 function findItem(item: string, where?: string): Found {
+  const place = where ? resolvePlace(where) : undefined
+  return pickItem(item, allItems(place), place ? `on ${place.label}` : 'this week', place ? '' : ' Pages are searched only when you name one with "where".')
+}
+
+/** The ids get_items shows are six characters; anything shorter is read as text, so "ad" finds "Ad copy", not an id that starts that way. */
+const ID_PREFIX_MIN = 4
+
+/** One item out of a pool: by its whole id, its exact text, the start of its id, then part of its text. */
+function pickItem(item: string, pool: Found[], scope: string, hint = ''): Found {
   const q = item.trim()
   if (!q) throw new ToolError('Say which item, by its text or the id from get_items.')
-  const place = where ? resolvePlace(where) : undefined
-  const pool = allItems(place)
   const lower = q.toLowerCase()
-  const byId = pool.filter((f) => f.block.id === q || f.block.id.startsWith(lower))
-  const exact = pool.filter((f) => plain(f.block.text).toLowerCase() === lower)
-  const partial = pool.filter((f) => plain(f.block.text).toLowerCase().includes(lower))
-  const hits = byId.length ? byId : exact.length ? exact : partial
+  const tiers = [
+    () => pool.filter((f) => f.block.id === q),
+    () => pool.filter((f) => plain(f.block.text).toLowerCase() === lower),
+    () => (lower.length >= ID_PREFIX_MIN ? pool.filter((f) => f.block.id.startsWith(lower)) : []),
+    () => pool.filter((f) => plain(f.block.text).toLowerCase().includes(lower)),
+  ]
+  let hits: Found[] = []
+  for (const tier of tiers) {
+    hits = tier()
+    if (hits.length) break
+  }
   if (hits.length === 1) return hits[0]
   if (hits.length > 1) {
     const list = hits.slice(0, 6).map((f) => `"${plain(f.block.text)}" (${f.where}, id ${shortId(f.block.id)})`).join('; ')
     throw new ToolError(`"${q}" matches ${hits.length} items: ${list}. Use more of the text, the id, or say where it is.`)
   }
-  const scope = place ? `on ${place.label}` : 'this week'
   const sample = pool.slice(0, 8).map((f) => `"${plain(f.block.text)}"`).join(', ')
-  throw new ToolError(`No item matching "${q}" ${scope}. ${pool.length ? `Items there: ${sample}${pool.length > 8 ? ', …' : ''}.` : 'It is empty.'}${place ? '' : ' Pages are searched only when you name one with "where".'}`)
+  throw new ToolError(`No item matching "${q}" ${scope}. ${pool.length ? `Items there: ${sample}${pool.length > 8 ? ', …' : ''}.` : 'It is empty.'}${hint}`)
 }
 
 /** A page by name, optionally of one kind; misses list what exists. */
@@ -379,9 +419,31 @@ function loadNote(blocks: Block[], capacity: number | null): string {
   return ` (${formatLoad(load)}${cap}: ${formatMinutes(load.meetings)} meetings, ${formatMinutes(load.todos)} to-dos${assumed})`
 }
 
-/** Keep any output inside the size agents handle comfortably. */
+/**
+ * Keep any output inside the size agents handle comfortably. What does not fit is cut at the end of
+ * a line, and the answer says how much is missing and how to get it, so a cut is never read as "that
+ * was all".
+ */
 export function clipOutput(s: string): string {
-  return s.length <= MAX_OUTPUT ? s : s.slice(0, MAX_OUTPUT - 12).replace(/\s+\S*$/, '') + ' … (more)'
+  if (s.length <= MAX_OUTPUT) return s
+  const room = MAX_OUTPUT - 190
+  const lines = s.split('\n')
+  const kept: string[] = []
+  let size = 0
+  for (const line of lines) {
+    if (size + line.length + 1 > room) break
+    kept.push(line)
+    size += line.length + 1
+  }
+  const how = 'Ask for less at once to see the rest: one day or page (where), a date, a narrower query, or a lower limit.'
+  if (!kept.length) {
+    // One long line: cut between its items when it has them, else between words.
+    const head = s.slice(0, room)
+    const at = head.lastIndexOf(' · ')
+    return `${at > room / 2 ? head.slice(0, at) : head.replace(/\s+\S*$/, '')}\n… cut here: the answer was too long to show whole. ${how}`
+  }
+  const left = lines.length - kept.length
+  return `${kept.join('\n')}\n… cut here: ${left} more line${left === 1 ? '' : 's'} not shown. ${how}`
 }
 
 function cardById(list: List, id: string): Block | undefined {
@@ -529,12 +591,23 @@ function listWeek(): string {
   const { data } = useStore.getState()
   const lines = [`Week of ${data.week.start}:`]
   const capacity = (data.settings.dayHours ?? DEFAULT_DAY_HOURS) * 60
-  for (const day of DAY_KEYS) {
+  const head = (day: DayKey) => `${DAY_LABEL[day]}${day === 'notes' ? '' : loadNote(data.week.days[day], day === 'weekend' ? null : capacity)}`
+  const days = DAY_KEYS.map((day) => {
     const items = data.week.days[day]
-    const note = day === 'notes' ? '' : loadNote(items, day === 'weekend' ? null : capacity)
-    lines.push(`${DAY_LABEL[day]}${note}: ${items.length ? items.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ') : '—'}`)
+    return { day, line: `${head(day)}: ${items.length ? items.map((b) => `${describe(b)} (${shortId(b.id)})`).join(' · ') : '—'}`, short: false }
+  })
+  // A full week can outgrow one answer. Rather than lose the last days to the cut, the fullest days
+  // give way to a count and a pointer, so every day is accounted for and none reads as empty.
+  const size = () => lines[0].length + days.reduce((n, d) => n + d.line.length + 1, 0)
+  while (size() > MAX_OUTPUT) {
+    const longest = days.filter((d) => !d.short).sort((a, b) => b.line.length - a.line.length)[0]
+    if (!longest) break
+    const items = data.week.days[longest.day]
+    const open = items.filter((b) => b.type === 'todo' && !b.done).length
+    longest.line = `${head(longest.day)}: ${items.length} item${items.length === 1 ? '' : 's'}, ${open} open; get_items with where: "${DAY_LABEL[longest.day]}" lists them`
+    longest.short = true
   }
-  return lines.join('\n')
+  return [lines[0], ...days.map((d) => d.line)].join('\n')
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String(v))
@@ -599,18 +672,30 @@ interface Prepared {
   underGoal: boolean
   /** The page it lands on, when it is a page. */
   list?: List
+  /** A journal day with no entry yet: `landing` starts it once everything in the call has been checked. */
+  entryDay?: string
+}
+
+/** Where a prepared item goes, starting the journal entry it was waiting on. Call only once nothing can fail any more. */
+function landing(p: Prepared): Loc {
+  if (p.entryDay && p.list) p.loc = openEntry(p.list.id, p.entryDay)
+  return p.loc
 }
 
 /** Check one item's fields and work out where it goes; nothing is added yet. */
 function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   const t = str(a.text).trim()
   const kind = BLOCK_TYPE[str(a.type).trim().toLowerCase() || 'todo']
-  if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text, divider, calendar.')
+  if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text, divider, calendar, goal.')
   if (!t && kind !== 'rule' && kind !== 'calendar') throw new ToolError('Give the item some text.')
   if (kind === 'calendar' && str(a.date).trim()) throw new ToolError('A calendar goes on the page itself, not on a day: leave date out. Items given a date then land on it.')
   const place = resolvePlace(str(a.where).trim() || fallbackWhere, str(a.column) || undefined, str(a.date) || undefined)
+  if (place.missingEntry && place.list) place.loc = { kind: 'entry', listId: place.list.id, entryId: '' }
   if (!place.loc) throw new ToolError(`"${place.label}" is a timeline. Use add_task for it.`)
   if (place.list?.kind === 'social') throw new ToolError(`"${place.label}" is a social media page. Use add_post for it: it takes the stage, the platforms and the day.`)
+  if (kind === 'goal' && (place.loc.kind !== 'list' || !place.list || !canHoldCalendar(place.list))) {
+    throw new ToolError('A goal goes on a page that reads as a document, not on a day of the week, a board or a journal. Name the page with where.')
+  }
   if (kind === 'calendar') {
     if (place.loc.kind !== 'list' || !place.list || !canHoldCalendar(place.list)) throw new ToolError('A calendar goes on a page that reads as a document, not on a day of the week, a board or a journal.')
     if (holdsCalendar(place.list.items)) throw new ToolError(`"${place.list.name}" already has a calendar; items given a date land on it.`)
@@ -622,7 +707,7 @@ function prepareAdd(a: Args, fallbackWhere = ''): Prepared {
   // On the goal's own page, an item for it goes under that goal; it reaches the week only when moved there.
   const underGoal = !!g && place.loc.kind === 'list' && place.loc.listId === g.pageId
   const block: Block = { ...newBlock(kind, esc(t)), ...(minutes ? { minutes } : {}), ...(g ? { goalId: g.id } : {}) }
-  return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.label, underGoal, list: place.list }
+  return { loc: place.loc, parentId: underGoal ? g!.id : undefined, block, label: place.label, goalName: g?.label, underGoal, list: place.list, entryDay: place.missingEntry }
 }
 
 /** The page a prepared item's calendar day belongs to, when it lands on one. */
@@ -807,31 +892,47 @@ function listSocial(list: List, from?: string): string {
   return lines.join('\n')
 }
 
-/** A change made through a tool, as the undo stack saw it: how many steps it took and where the stack stood after. */
+/**
+ * A change made through a tool, as the undo stack saw it: how many steps it took, and the serials of
+ * its first and last step, which is how the steps are recognised later whatever else the stack did.
+ */
 interface Action {
   tool: string
   summary: string
   steps: number
-  lengthAfter: number
+  first: number
+  top: number
 }
 
 /** Tool calls that changed the document, newest last; `undo_last` pops them, `redo_last` puts them back. */
 const actions: Action[] = []
-const undone: Action[] = []
+/** Each with where the history stood when it was undone; redo only holds while it still stands there. */
+const undone: (Action & { serial: number; depth: number })[] = []
+
+/** Remember what a tool call changed, if anything, counting from the serial the history stood at before it. */
+function recordAction(tool: string, summary: string, before: number) {
+  const store = useStore.getState()
+  const steps = store.historySince(before)
+  if (!steps) return
+  const top = store.historySerial()
+  actions.push({ tool, summary, steps, first: top - steps + 1, top })
+  undone.length = 0
+}
 
 const RAW_SPECS: ToolSpec[] = [
   {
     name: 'get_items',
     description:
-      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, Board, Gratitude Journal, Gantt, or a social media page (its Ideas and Drafts lanes, posts still to confirm, and five weeks of posts). An ordinary page with a calendar lists its lines, then its dated items day by day. Each item comes back with its done state, any time estimate, and a short id you can pass to the other tools; each weekday shows its hours of meetings and to-dos against its capacity.',
+      'Read what is on the planner: the whole week (default), one day, or a page such as Icebox, a board, a journal, a Gantt, or a social media page (its lanes, posts to confirm, and five weeks of posts). A page with a calendar lists its lines, then its dated items by day. Each item comes with its done state, any estimate, and a short id the other tools take; each weekday shows its hours against its capacity. A very full week shows its fullest days as a count: ask for those days by name.',
     inputSchema: {
       type: 'object',
       properties: {
         where: { type: 'string', description: 'A day (Monday…Friday, Weekend, Notes, today) or a page name. Leave out for the whole week.' },
-        date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: one entry (default the newest). Social pages: the first of the five weeks shown (default this week). Ordinary pages: one day of the page\'s calendar.' },
+        date: { type: 'string', description: 'YYYY-MM-DD. Journal: that entry (default: the newest five). Social: first of five weeks shown (default this week). Ordinary page: one calendar day.' },
       },
     },
-    annotations: { readOnlyHint: true },
+    // Meeting titles come from calendar invites, which anyone can send: not the user's own words.
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: ({ where, date }) => {
       const w = str(where).trim()
       if (!w || /^(this )?week$/i.test(w)) return listWeek()
@@ -839,6 +940,10 @@ const RAW_SPECS: ToolSpec[] = [
       if (d && !isIsoDate(d)) throw new ToolError('date must be written as YYYY-MM-DD.')
       const place = resolvePlace(w, undefined, d || undefined)
       if (place.list?.kind === 'social') return listSocial(place.list, d || undefined)
+      if (d && place.missingEntry && place.list) {
+        const dates = (place.list.entries ?? []).slice(0, 8).map((e) => e.date)
+        return `${place.list.name} has no entry for ${d}. ${dates.length ? `Its newest entries: ${dates.join(', ')}.` : 'It has no entries yet.'} add_journal_entry starts one.`
+      }
       if (d && place.loc?.kind === 'entry') {
         const items = allItems(place)
         return items.length ? `${place.label}:\n` + items.map((f) => `${describe(f.block)} (id ${shortId(f.block.id)})`).join('\n') : `${place.label} is empty.`
@@ -849,13 +954,13 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'add_item',
     description:
-      'Add an item to a day of this week or to a page. Defaults to a to-do; can also add a bullet, a numbered item, a heading, plain text, a divider, or a calendar (a month view dropped into a page; the page keeps one). With no where, it lands on a random weekday still ahead this week. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry; on an ordinary page with a date it goes onto that day of the page\'s calendar, which is added if the page has none.',
+      'Add an item to a day of this week or to a page: a to-do by default, or a bullet, numbered item, heading, plain text, divider, calendar (a month view on a page; one per page) or goal (on a page). With no where it lands on a random weekday still ahead. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry; on an ordinary page with a date it goes onto that day of the page\'s calendar, which is added if missing.',
     inputSchema: {
       type: 'object',
       properties: {
         text: { type: 'string', description: 'The item, as the user phrased it.' },
-        where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Leave out when the user named none: a weekday still ahead this week is picked at random.' },
-        type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider', 'calendar'], description: 'Kind of item. Defaults to todo.' },
+        where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Leave out when the user named none: a random weekday still ahead is picked.' },
+        type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider', 'calendar', 'goal'], description: 'Kind of item. Defaults to todo.' },
         column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
         date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: which entry (today if left out; created if missing). Ordinary pages: the day of the page\'s calendar the item goes on.' },
         estimate: { type: 'string', description: 'How long a to-do will take, such as 30m, 2h, or 1h30. Counts toward the day\'s hours.' },
@@ -868,7 +973,7 @@ const RAW_SPECS: ToolSpec[] = [
       const p = prepareAdd(args, picked?.where[0])
       const page = calendarPageOf(p)
       const cal = page && ensureCalendar(page.id) ? [page.name] : []
-      useStore.getState().insertBlocks(p.loc, undefined, [p.block], p.parentId, false)
+      useStore.getState().insertBlocks(landing(p), undefined, [p.block], p.parentId, false)
       return `Added ${describeAdded(p)} ${p.underGoal ? `under "${p.goalName}" on ${p.label}` : `to ${p.label}`}.${picked ? ` ${picked.note}` : ''}${calendarNote(cal)}`
     },
   },
@@ -886,7 +991,7 @@ const RAW_SPECS: ToolSpec[] = [
             type: 'object',
             properties: {
               text: { type: 'string', description: 'The item, as the user phrased it.' },
-              where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Falls back to the call\'s where; with neither, a random weekday still ahead this week.' },
+              where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Falls back to the call\'s where; with neither, a random weekday still ahead.' },
               type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider'], description: 'Kind of item. Defaults to todo.' },
               column: { type: 'string', description: 'Board pages only: the column.' },
               date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: the entry. Ordinary pages: the day of the page\'s calendar.' },
@@ -896,7 +1001,7 @@ const RAW_SPECS: ToolSpec[] = [
             required: ['text'],
           },
         },
-        where: { type: 'string', description: 'Where items without a where of their own go. Leave out to spread them at random across the weekdays still ahead this week; say Notes to park them there instead.' },
+        where: { type: 'string', description: 'Where items without a where of their own go. Leave out to spread them at random across the weekdays still ahead; say Notes to park them there.' },
       },
       required: ['items'],
     },
@@ -917,6 +1022,8 @@ const RAW_SPECS: ToolSpec[] = [
           throw new ToolError(`Item ${i + 1}${what ? ` ("${what}")` : ''}: ${e instanceof Error ? e.message : String(e)} Nothing was added.`)
         }
       })
+      // Everything checked out: journal entries that were missing are started now, not before.
+      for (const p of prepared) landing(p)
       // One insert per landing spot keeps the order the items were given in.
       const groups = new Map<string, Prepared[]>()
       for (const p of prepared) {
@@ -985,42 +1092,46 @@ const RAW_SPECS: ToolSpec[] = [
       const newType = str(type).trim().toLowerCase()
       const est = str(estimate).trim()
       if (!newText && !newType && !est && typeof repeat !== 'boolean') throw new ToolError('Give new text, a new type, an estimate, repeat, or a mix of them.')
+      // Every field is checked before anything changes, so a bad one leaves the item as it was.
+      const { loc, parentId } = f.ref
+      if (typeof repeat === 'boolean' && (loc.kind !== 'day' || loc.day === 'notes' || parentId || f.block.type !== 'todo' || f.block.eventId)) {
+        throw new ToolError('Only a top-level to-do on a weekday can repeat. Move it to a day first. Nothing was changed.')
+      }
+      const clearEstimate = /^(none|clear|0)$/i.test(est)
+      const minutes = est && !clearEstimate ? parseMinutes(est) : undefined
+      if (est && !clearEstimate && !minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30, or none to clear it. Nothing was changed.')
+      const kind = newType ? BLOCK_TYPE[newType] : undefined
+      // Only the kinds a line of text can turn into: goals, dividers and calendars are added, not converted to.
+      if (newType && (!kind || !EDITABLE_KINDS.includes(kind))) throw new ToolError('type must be one of todo, bullet, number, heading, text. Nothing was changed.')
+      if (kind && !EDITABLE_KINDS.includes(f.block.type)) {
+        throw new ToolError(`"${plain(f.block.text) || f.block.type}" is a ${f.block.type}, which cannot be turned into another kind of item. Nothing was changed.`)
+      }
+
       const store = useStore.getState()
       const changes: string[] = []
-      if (typeof repeat === 'boolean') {
-        const { loc, parentId } = f.ref
-        if (loc.kind !== 'day' || loc.day === 'notes' || parentId || f.block.type !== 'todo' || f.block.eventId) {
-          throw new ToolError('Only a top-level to-do on a weekday can repeat. Move it to a day first.')
-        }
-        if (repeat && !f.block.routineId) {
-          store.setRepeat(loc, f.ref.id, 'weekdays')
-          changes.push('it now repeats every weekday')
-        } else if (!repeat && f.block.routineId) {
-          store.setRepeat(loc, f.ref.id, false)
-          changes.push('it no longer repeats')
-        }
+      if (repeat === true && !f.block.routineId) {
+        store.setRepeat(loc, f.ref.id, 'weekdays')
+        changes.push('it now repeats every weekday')
+      } else if (repeat === false && f.block.routineId) {
+        store.setRepeat(loc, f.ref.id, false)
+        changes.push('it no longer repeats')
       }
-      if (est) {
-        if (/^(none|clear|0)$/i.test(est)) {
-          store.updateBlock(f.ref.loc, f.ref.id, { minutes: undefined }, f.ref.parentId)
-          changes.push('the estimate is cleared')
-        } else {
-          const minutes = parseMinutes(est)
-          if (!minutes) throw new ToolError('estimate should be a length of time, such as 30m, 2h, or 1h30, or none to clear it.')
-          store.updateBlock(f.ref.loc, f.ref.id, { minutes }, f.ref.parentId)
-          changes.push(`it should take ${formatMinutes(minutes)}`)
-        }
+      if (clearEstimate) {
+        store.updateBlock(loc, f.ref.id, { minutes: undefined }, parentId)
+        changes.push('the estimate is cleared')
+      } else if (minutes) {
+        store.updateBlock(loc, f.ref.id, { minutes }, parentId)
+        changes.push(`it should take ${formatMinutes(minutes)}`)
       }
       if (newText) {
-        store.updateBlock(f.ref.loc, f.ref.id, { text: esc(newText) }, f.ref.parentId)
+        store.updateBlock(loc, f.ref.id, { text: esc(newText) }, parentId)
         changes.push(`text is now "${newText}"`)
       }
-      if (newType) {
-        const kind = BLOCK_TYPE[newType]
-        if (!kind) throw new ToolError('type must be one of todo, bullet, number, heading, text.')
-        store.convertBlock(f.ref.loc, f.ref.id, kind, f.ref.parentId)
+      if (kind) {
+        store.convertBlock(loc, f.ref.id, kind, parentId)
         changes.push(`it is now a ${newType}`)
       }
+      if (!changes.length) return `"${plain(f.block.text)}" on ${f.where} was already like that; nothing changed.`
       return `Updated "${plain(f.block.text)}" on ${f.where}: ${changes.join('; ')}.`
     },
   },
@@ -1044,18 +1155,21 @@ const RAW_SPECS: ToolSpec[] = [
       const f = findItem(str(item), str(from) || undefined)
       const day = str(date).trim()
       const dest = resolvePlace(str(to), str(column) || undefined, /^none$/i.test(day) ? undefined : day || undefined)
-      if (!dest.loc) throw new ToolError(`"${dest.label}" is a timeline and holds tasks, not items.`)
-      const cal = dest.loc.kind === 'schedule' && dest.list && canHoldCalendar(dest.list) && ensureCalendar(dest.list.id) ? [dest.list.name] : []
+      if (!dest.loc && !dest.missingEntry) throw new ToolError(`"${dest.label}" is a timeline and holds tasks, not items.`)
       let index: number | undefined
       let anchorName = ''
       const anchor = str(before).trim()
       if (anchor) {
-        const target = findItem(anchor, dest.label.split(' › ')[0])
-        if (target.ref.parentId || !sameLocLoose(target.ref.loc, dest.loc)) throw new ToolError(`"${plain(target.block.text)}" is not a top-level item at ${dest.label}; name one that is, or leave "before" out.`)
-        index = blocksAt(dest.loc).findIndex((b) => b.id === target.block.id)
-        if (index < 0) index = undefined
-        else anchorName = plain(target.block.text)
+        // Looked for among the destination's own top-level items, whatever kind of place it is.
+        const there: Found[] = dest.loc ? blocksAt(dest.loc).map((b) => ({ ref: { id: b.id, loc: dest.loc! }, block: b, where: dest.label })) : []
+        const target = pickItem(anchor, there, `at the top level of ${dest.label}`, ' Name an item that is there, or leave "before" out. Nothing was moved.')
+        index = there.findIndex((t) => t.block.id === target.block.id)
+        anchorName = plain(target.block.text)
       }
+      // Nothing can fail from here on: only now is a missing journal entry or calendar added.
+      if (dest.missingEntry && dest.list) dest.loc = openEntry(dest.list.id, dest.missingEntry)
+      if (!dest.loc) throw new ToolError(`"${dest.label}" is a timeline and holds tasks, not items.`)
+      const cal = dest.loc.kind === 'schedule' && dest.list && canHoldCalendar(dest.list) && ensureCalendar(dest.list.id) ? [dest.list.name] : []
       useStore.getState().moveMany([f.ref], dest.loc, index)
       const placed = anchorName ? ` above "${anchorName}"` : ''
       return (
@@ -1226,7 +1340,7 @@ const RAW_SPECS: ToolSpec[] = [
       properties: { goal: { type: 'string', description: 'The goal, by name.' } },
       required: ['goal'],
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: ({ goal }) => {
       const g = resolveGoal(str(goal))
       const { data } = useStore.getState()
@@ -1297,26 +1411,31 @@ const RAW_SPECS: ToolSpec[] = [
       const list = Array.isArray(items) ? (items as Args[]) : []
       if (!list.length) throw new ToolError('Give at least one item: { text, where?, estimate? }.')
       if (list.length > 8) throw new ToolError('At most 8 items in one plan; agree on the first 8 and add the rest separately.')
-      const added: string[] = []
-      for (const it of list) {
+      // Every item is checked before the first is added, so they all land or none do.
+      const ready = list.map((it, i) => {
         const text = str(it.text).trim()
-        if (!text) throw new ToolError('Every item needs text.')
+        const fail = (why: string) => new ToolError(`Item ${i + 1}${text ? ` ("${text}")` : ''}: ${why} Nothing was added.`)
+        if (!text) throw fail('every item needs text.')
         const w = str(it.where).trim().toLowerCase()
         const est = str(it.estimate).trim()
         const minutes = est ? parseMinutes(est) : undefined
-        if (est && !minutes) throw new ToolError(`"${est}" is not a length of time; use 30m, 2h, or 1h30.`)
+        if (est && !minutes) throw fail(`"${est}" is not a length of time; use 30m, 2h, or 1h30.`)
         const extra = { goalId: g.id, ...(minutes ? { minutes } : {}) }
+        const took = minutes ? ` (${formatMinutes(minutes)})` : ''
         if (!w || w === 'goal' || w === 'under the goal' || w === 'waiting') {
-          useStore.getState().addBlock({ kind: 'list', listId: g.pageId }, esc(text), 'todo', g.id, extra)
-          added.push(`"${text}" under the goal${minutes ? ` (${formatMinutes(minutes)})` : ''}`)
-          continue
+          return { text, extra, loc: { kind: 'list', listId: g.pageId } as Loc, parentId: g.id as string | undefined, note: `"${text}" under the goal${took}` }
         }
-        const place = resolvePlace(w)
-        if (place.loc?.kind !== 'day') throw new ToolError(`"${it.where}" is not a day of this week. Use Monday…Friday, Weekend, today, tomorrow, or "goal".`)
-        useStore.getState().addBlock(place.loc, esc(text), 'todo', undefined, extra)
-        added.push(`"${text}" on ${place.label}${minutes ? ` (${formatMinutes(minutes)})` : ''}`)
-      }
-      return `Added for "${g.label}": ${added.join('; ')}.`
+        let place: Place
+        try {
+          place = resolvePlace(w)
+        } catch {
+          throw fail(`"${str(it.where)}" is not a day of this week. Use Monday…Friday, Weekend, today, tomorrow, or "goal".`)
+        }
+        if (place.loc?.kind !== 'day') throw fail(`"${str(it.where)}" is not a day of this week. Use Monday…Friday, Weekend, today, tomorrow, or "goal".`)
+        return { text, extra, loc: place.loc, parentId: undefined as string | undefined, note: `"${text}" on ${place.label}${took}` }
+      })
+      for (const r of ready) useStore.getState().addBlock(r.loc, esc(r.text), 'todo', r.parentId, r.extra)
+      return `Added for "${g.label}": ${ready.map((r) => r.note).join('; ')}.`
     },
   },
   {
@@ -1330,7 +1449,7 @@ const RAW_SPECS: ToolSpec[] = [
         limit: { type: 'number', description: 'How many to list. Defaults to 20.' },
       },
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: ({ weeks, limit }) => {
       const min = Math.max(1, Math.floor(Number(weeks) || 1))
       const max = Math.max(1, Math.floor(Number(limit) || 20))
@@ -1494,7 +1613,7 @@ const RAW_SPECS: ToolSpec[] = [
         confirmed: { type: 'boolean', description: 'true to add them. Leave it out to get the plan read back first.' },
       },
     },
-    annotations: { consequentialHint: true },
+    annotations: { consequentialHint: true, untrustedContentHint: true },
     execute: ({ meetings, estimate, when, confirmed }) => {
       const { data } = useStore.getState()
       const est = str(estimate).trim()
@@ -1601,7 +1720,7 @@ const RAW_SPECS: ToolSpec[] = [
         limit: { type: 'number', description: 'How many hits to list. Defaults to 25.' },
       },
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: ({ query, goal, status, from, to, where, limit }) => {
       const words = str(query).toLowerCase().split(/\s+/).filter(Boolean)
       const g = str(goal).trim() ? resolveGoal(str(goal)) : undefined
@@ -1741,8 +1860,8 @@ const RAW_SPECS: ToolSpec[] = [
       if (finished.length) store.setDoneMany(finished.map((f) => f.ref), true)
       if (toKey && open.length) store.moveMany(open.map((f) => f.ref), { kind: 'day', day: toKey })
       if (journalPage) {
-        const entry = resolvePlace(journalPage.name, undefined, toISODate(new Date()))
-        if (line && entry.loc) useStore.getState().addBlock(entry.loc, esc(line), 'text')
+        const entry = openEntry(journalPage.id, toISODate(new Date()))
+        if (line) useStore.getState().addBlock(entry, esc(line), 'text')
         useStore.getState().setView({ name: 'list', listId: journalPage.id })
       }
       return lines.join('\n')
@@ -1760,24 +1879,20 @@ const RAW_SPECS: ToolSpec[] = [
       const store = useStore.getState()
       const last = actions[actions.length - 1]
       if (!last) return 'Nothing to put back: no change has been made through these tools yet.'
-      const target = last.lengthAfter - last.steps
-      const now = store.historyLength()
-      if (now < last.lengthAfter) {
+      if (!store.historyHas(last.top) || !store.historyHas(last.first)) {
         actions.pop()
-        return now <= target
-          ? `"${last.tool}" was already undone by hand (⌘Z), so there is nothing more to put back.`
-          : 'The history has moved since that change (a sync, a new week, or ⌘Z), so it cannot be put back exactly. Change it by hand instead.'
+        return `"${last.tool}" can no longer be put back: it was already undone by hand (⌘Z), or the history has moved on since (a sync, a new week, or too many changes). Change it by hand instead.`
       }
-      const later = now - last.lengthAfter
+      const later = store.historySince(last.top)
       if (later > 0 && force !== true) {
         throw new ToolError(`${later} change${later === 1 ? '' : 's'} made by hand since would be undone too. Ask, then call again with force: true to go ahead, or change it by hand instead.`)
       }
       let taken = 0
-      while (useStore.getState().historyLength() > target && useStore.getState().undo()) taken++
+      while (useStore.getState().historyHas(last.first) && useStore.getState().undo()) taken++
       // A weekend head start taken back leaves the review sheet showing a week that is no longer up for review.
       if (last.tool === 'start_next_week') useStore.getState().setReviewOpen(false)
       actions.pop()
-      undone.push({ ...last, lengthAfter: useStore.getState().historyLength() + last.steps })
+      undone.push({ ...last, serial: useStore.getState().historySerial(), depth: useStore.getState().historyLength() })
       return `Put back: ${last.summary.split('\n')[0].replace(/[.:]$/, '')}${later > 0 ? ` (and ${later} later hand-made change${later === 1 ? '' : 's'})` : ''}. ${taken} step${taken === 1 ? '' : 's'} undone.`
     },
   },
@@ -1788,11 +1903,13 @@ const RAW_SPECS: ToolSpec[] = [
     execute: () => {
       const last = undone[undone.length - 1]
       if (!last) return 'Nothing to redo.'
+      const before = useStore.getState().historySerial()
+      const stands = before === last.serial && useStore.getState().historyLength() === last.depth
       let taken = 0
-      for (let i = 0; i < last.steps && useStore.getState().redo(); i++) taken++
+      for (let i = 0; stands && i < last.steps && useStore.getState().redo(); i++) taken++
       undone.pop()
       if (!taken) return 'That change cannot be redone any more: something else changed since it was undone.'
-      actions.push({ ...last, lengthAfter: useStore.getState().historyLength() })
+      actions.push({ tool: last.tool, summary: last.summary, steps: taken, first: before + 1, top: useStore.getState().historySerial() })
       return `Done again: ${last.summary.split('\n')[0].replace(/[.:]$/, '')}.`
     },
   },
@@ -1914,23 +2031,19 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'open_settings',
     description:
-      'Open Settings for the user, or one of its connection panels: calendar sync (Google or Outlook sign-in), cloud sync (sign in by email), or voice & chat (the assistant\'s key). Signing in and keys are done by the user in the panel; this only opens it. "help" opens the guide.',
+      'Open Settings for the user, or one of its connection panels: calendar sync (Google or Outlook sign-in), cloud sync (sign in by email), or voice & chat (the assistant\'s key). Signing in and keys are done by the user in the panel; this only opens it.',
     inputSchema: {
       type: 'object',
       properties: {
-        panel: { type: 'string', enum: ['settings', 'calendar', 'sync', 'voice', 'help'], description: 'Which panel; omit for the Settings drawer itself.' },
+        panel: { type: 'string', enum: ['settings', 'calendar', 'sync', 'voice'], description: 'Which panel; omit for the Settings drawer itself.' },
       },
     },
     execute: ({ panel }) => {
       const store = useStore.getState()
       const p = str(panel).trim().toLowerCase() || 'settings'
-      if (p === 'help' || p === 'guide') {
-        const from = store.view.name === 'guide' ? store.view.from : store.view
-        store.setReviewOpen(false)
-        store.setView({ name: 'guide', from })
-        return 'Showing the guide: how this works.'
-      }
-      if (p !== 'settings' && p !== 'calendar' && p !== 'sync' && p !== 'voice') throw new ToolError('panel must be settings, calendar, sync, voice, or help.')
+      // The guide is a view, not a panel: one tool opens it.
+      if (p === 'help' || p === 'guide') throw new ToolError('The guide opens with open_view: { view: "guide" }.')
+      if (p !== 'settings' && p !== 'calendar' && p !== 'sync' && p !== 'voice') throw new ToolError('panel must be settings, calendar, sync, or voice.')
       store.requestPanel(p)
       const names = { settings: 'Settings', calendar: 'Calendar sync', sync: 'Sync', voice: 'Voice & chat' } as const
       return `Opened ${names[p]}.${p === 'settings' ? '' : ' The user finishes signing in there.'}`
@@ -2061,7 +2174,7 @@ const RAW_SPECS: ToolSpec[] = [
       const d = str(date).trim() || toISODate(new Date())
       if (!isIsoDate(d)) throw new ToolError('date must be written as YYYY-MM-DD.')
       if ((list.entries ?? []).some((e) => e.date === d)) return `${list.name} already has an entry for ${d}; add_item writes into it.`
-      resolvePlace(list.name, undefined, d)
+      openEntry(list.id, d)
       return `Started the ${d} entry in ${list.name}.`
     },
   },
@@ -2163,7 +2276,7 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'plan_forward',
     description:
-      "Plan a board forwards from a start date onto a Gantt page, today unless a date is given: each card becomes a task sized by its Estimate (working days, 1 when unset); the cards that wait for nothing start on the first day, side by side, and every other card starts the working day after the last card it depends on ends. The reply names what to start with and the day it all finishes, and given a due date says whether the plan fits. Cards in a Done column are left out. Running it again for the same board rebuilds that page. To plan back from a due date instead, use create_workback.",
+      "Plan a board forwards from a start date (today unless given) onto a Gantt page: each card becomes a task sized by its Estimate (working days, 1 when unset); cards that wait for nothing start on the first day, and every other card starts the working day after the last card it depends on ends. The reply names what to start with and the finish day, and says whether a due date fits. Done-column cards are left out; running it again rebuilds the page. To plan back from a due date, use create_workback.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2421,14 +2534,19 @@ const RAW_SPECS: ToolSpec[] = [
       const wanted = Array.isArray(picks) ? (picks as Args[]) : []
       if (!wanted.length) throw new ToolError('With confirmed, say which to file: picks: [{ pick: "1" }, …], using the numbers or ids from the list.')
       const filed: string[] = []
-      const taken = new Set<string>()
+      // Every pick is matched to the list before the first is filed, so they all land or none do.
+      const chosen = new Map<string, { c: Candidate; w: Args }>()
       for (const w of wanted) {
         const key = str(w.pick).trim()
         const n = Number(key)
-        const c = Number.isInteger(n) && n >= 1 && n <= shown.length ? shown[n - 1] : all.find((x) => x.id === key || x.id.startsWith(key.toLowerCase()))
-        if (!c) throw new ToolError(`"${key}" is not in the list. Use a number from 1 to ${shown.length}, or an id the list shows.`)
-        if (taken.has(c.id)) continue
-        taken.add(c.id)
+        const c =
+          key && Number.isInteger(n) && n >= 1 && n <= shown.length
+            ? shown[n - 1]
+            : all.find((x) => x.id === key) ?? (key.length >= ID_PREFIX_MIN ? all.find((x) => x.id.startsWith(key.toLowerCase())) : undefined)
+        if (!c) throw new ToolError(`"${key}" is not in the list. Use a number from 1 to ${shown.length}, or an id the list shows. Nothing was filed.`)
+        if (!chosen.has(c.id)) chosen.set(c.id, { c, w })
+      }
+      for (const { c, w } of chosen.values()) {
         const text = str(w.text).trim() || c.text
         const platform = str(w.platforms).trim() || suggest(c) || ''
         const ids = platform ? resolvePlatforms(list, platform) : []
@@ -2702,7 +2820,7 @@ const RAW_SPECS: ToolSpec[] = [
         week: { type: 'string', description: 'A date inside the week, as YYYY-MM-DD. Leave out for last week.' },
       },
     },
-    annotations: { readOnlyHint: true },
+    annotations: { readOnlyHint: true, untrustedContentHint: true },
     execute: ({ week }) => {
       const w = archivedWeek(str(week))
       const { archive } = useStore.getState().data
@@ -2797,13 +2915,16 @@ export const TOOL_SPECS: ToolSpec[] = RAW_SPECS.map((spec) => {
   return {
     ...spec,
     execute: async (args) => {
-      const before = useStore.getState().historyLength()
-      const result = await spec.execute(args)
-      const after = useStore.getState().historyLength()
-      if (after > before) {
-        actions.push({ tool: spec.name, summary: result, steps: after - before, lengthAfter: after })
-        undone.length = 0
+      const before = useStore.getState().historySerial()
+      let result: string
+      try {
+        result = await spec.execute(args)
+      } catch (e) {
+        // Whatever a failed call did get done is still one thing undo_last can take back.
+        recordAction(spec.name, `What "${spec.name}" changed before it failed`, before)
+        throw e
       }
+      recordAction(spec.name, result, before)
       return result
     },
   }

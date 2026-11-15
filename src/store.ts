@@ -566,6 +566,16 @@ interface Store {
   lastChangeWasTyping(): boolean
   /** How many steps undo could take right now; drops to zero when a synced or rolled-over document arrives. */
   historyLength(): number
+  /**
+   * Undo steps carry a serial number that only ever goes up, so a step can be recognised later:
+   * the stack's length alone repeats once it is full, or after it is cleared and grows again.
+   */
+  /** The serial of the newest step ever taken (0 before the first). */
+  historySerial(): number
+  /** Whether the step with this serial can still be undone. */
+  historyHas(serial: number): boolean
+  /** How many steps newer than this serial can still be undone. */
+  historySince(serial: number): number
   /** The ⌘K search palette (session-only). */
   palette: boolean
   setPalette(open: boolean): void
@@ -595,6 +605,9 @@ export const useStore = create<Store>((set, get) => {
   /** Keyed changes (typing, dragging a cover) within this window fold into one undo step. */
   const COALESCE_MS = 3000
   const past: AppData[] = []
+  /** One serial per entry of `past`, in step: see historySerial. */
+  const serials: number[] = []
+  let serial = 0
   const future: AppData[] = []
   let lastKey: string | null = null
   let lastAt = 0
@@ -612,7 +625,11 @@ export const useStore = create<Store>((set, get) => {
     const folds = key != null && key === lastKey && data.updatedAt - lastAt < COALESCE_MS
     if (!folds) {
       past.push(before)
-      if (past.length > HISTORY) past.shift()
+      serials.push(++serial)
+      if (past.length > HISTORY) {
+        past.shift()
+        serials.shift()
+      }
     }
     lastKey = key ?? null
     lastAt = data.updatedAt
@@ -637,6 +654,7 @@ export const useStore = create<Store>((set, get) => {
     replaceData: (data) => {
       // A document from elsewhere is not something to step back across.
       past.length = 0
+      serials.length = 0
       future.length = 0
       lastKey = null
       set({ data })
@@ -681,6 +699,7 @@ export const useStore = create<Store>((set, get) => {
     undo: () => {
       const snapshot = past.pop()
       if (!snapshot) return false
+      serials.pop()
       future.push(get().data)
       restore(snapshot)
       return true
@@ -689,11 +708,15 @@ export const useStore = create<Store>((set, get) => {
       const snapshot = future.pop()
       if (!snapshot) return false
       past.push(get().data)
+      serials.push(++serial)
       restore(snapshot)
       return true
     },
     lastChangeWasTyping: () => lastKey != null,
     historyLength: () => past.length,
+    historySerial: () => serial,
+    historyHas: (n) => serials.includes(n),
+    historySince: (n) => serials.filter((x) => x > n).length,
 
     palette: false,
     setPalette: (palette) => set({ palette }),
@@ -710,6 +733,7 @@ export const useStore = create<Store>((set, get) => {
       if (rolled === before) return false
       // A new week is not an edit to step back across.
       past.length = 0
+      serials.length = 0
       future.length = 0
       lastKey = null
       const data = { ...rolled, updatedAt: Date.now() }
@@ -1574,6 +1598,7 @@ export const useStore = create<Store>((set, get) => {
 
     addMeetings: (meetings) => {
       const WEEKDAY_KEYS: DayKey[] = ['mon', 'tue', 'wed', 'thu', 'fri']
+      const ALL_DAYS: DayKey[] = [...WEEKDAY_KEYS, 'weekend', 'notes']
       const esc = (s: string) =>
         s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       let added = 0
@@ -1586,24 +1611,42 @@ export const useStore = create<Store>((set, get) => {
           if (offset < 0 || offset > 6) continue
           const key: DayKey = offset <= 4 ? WEEKDAY_KEYS[offset] : 'weekend'
           const minutes = meetingMinutes(m)
-          const existing = days[key].find((b) => b.eventId === m.id)
-          if (existing) {
-            // An event imported before lengths were kept picks its length up on the next import.
-            if (minutes && existing.minutes == null) {
-              days = { ...days, [key]: days[key].map((b) => (b === existing ? { ...b, minutes } : b)) }
-            }
-            continue
-          }
           const time = m.allDay
             ? ''
             : m.start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-          const text = time ? `<b>${esc(time)}</b> ${esc(m.title)}` : esc(m.title)
           // Events sit at the top of the day, above the to-dos, in import order.
-          const list = days[key]
-          let cut = 0
-          while (cut < list.length && list[cut].eventId) cut++
-          const event: Block = { id: uid(), type: 'todo', done: false, text, eventId: m.id, ...(minutes ? { minutes } : {}) }
-          days = { ...days, [key]: [...list.slice(0, cut), event, ...list.slice(cut)] }
+          const place = (event: Block) => {
+            const list = days[key]
+            let cut = 0
+            while (cut < list.length && list[cut].eventId) cut++
+            days = { ...days, [key]: [...list.slice(0, cut), event, ...list.slice(cut)] }
+          }
+          // The event may already be on the week, on its day or on any other: it is never added twice.
+          const at = ALL_DAYS.find((k) => days[k].some((b) => b.eventId === m.id))
+          if (at) {
+            const existing = days[at].find((b) => b.eventId === m.id)!
+            const was = existing.eventDay
+            let next = existing
+            // An event imported before lengths were kept picks its length up on the next import.
+            if (minutes && existing.minutes == null) next = { ...next, minutes }
+            if (was !== key) next = { ...next, eventDay: key }
+            if (was && was !== key) {
+              // Rescheduled on the calendar: the new time and length replace the old ones, the title stays as it reads now.
+              const rest = next.text.replace(/^<b>[^<]*<\/b>\s*/, '')
+              next = { ...next, text: time ? `<b>${esc(time)}</b> ${rest}` : rest, ...(minutes ? { minutes } : {}) }
+            }
+            if (was && was !== key && at === was) {
+              // Still where the calendar put it, so it follows the meeting to its new day.
+              days = { ...days, [at]: days[at].filter((b) => b !== existing) }
+              place(next)
+            } else if (next !== existing) {
+              // Moved by hand, or seen for the first time since days were kept: it stays where it is.
+              days = { ...days, [at]: days[at].map((b) => (b === existing ? next : b)) }
+            }
+            continue
+          }
+          const text = time ? `<b>${esc(time)}</b> ${esc(m.title)}` : esc(m.title)
+          place({ id: uid(), type: 'todo', done: false, text, eventId: m.id, eventDay: key, ...(minutes ? { minutes } : {}) })
           added++
         }
         return {

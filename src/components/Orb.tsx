@@ -34,7 +34,9 @@ export function Orb({
   const accent = useStore((s) => s.data.settings.accent)
   // The renderer arrives a moment after mount; it starts from whatever these are by then.
   const latest = useRef({ mode, voice })
-  latest.current = { mode, voice }
+  useEffect(() => {
+    latest.current = { mode, voice }
+  })
 
   useEffect(() => {
     const canvas = canvasRef.current

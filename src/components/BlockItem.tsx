@@ -519,7 +519,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         setMenuIndex(0)
       }
     }
-  }, [focusId, focusAt, block.id, block.text, clearFocus])
+  }, [focusId, focusAt, block.id, shownText, clearFocus])
 
   const menuOptions =
     menuQuery === null

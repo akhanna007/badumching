@@ -251,7 +251,7 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
         </header>
       )}
       {hint && blocks.length === 0 && <p className="day-hint">{hint}</p>}
-      <DocContext.Provider value={doc}>
+      <DocContext value={doc}>
         <ul className="todos">
           {blocks.map((b, i) => (
             <Fragment key={b.id}>
@@ -266,7 +266,7 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
           ) : (
             <AddBlock loc={loc} />
           ))}
-      </DocContext.Provider>
+      </DocContext>
       <DropLine slot={slot} />
     </section>
   )

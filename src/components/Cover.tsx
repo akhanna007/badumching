@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
+import { useImperativeHandle, useRef, useState, type Ref } from 'react'
 import type { CoverCredit } from '../types'
 import { useStore } from '../store'
 import { trackUnsplashUse } from '../unsplash'
@@ -28,10 +28,7 @@ export interface CoverHandle {
 
 /** Page cover: accent gradient placeholder, upload, Unsplash, reposition-by-drag, remove. The
  *  actions live in a ⋯ menu that appears on hover, and a view can drive them through the ref. */
-export const Cover = forwardRef<CoverHandle, Props>(function Cover(
-  { cover, pos: savedPos, credit, searchHint, onCover, onPos, onHide },
-  ref,
-) {
+export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos, onHide, ref }: Props & { ref?: Ref<CoverHandle> }) {
   const unsplashKey = useStore((s) => s.data.settings.unsplashKey)
   const fileRef = useRef<HTMLInputElement>(null)
   const [unsplashOpen, setUnsplashOpen] = useState(false)
@@ -179,4 +176,4 @@ export const Cover = forwardRef<CoverHandle, Props>(function Cover(
       )}
     </div>
   )
-})
+}

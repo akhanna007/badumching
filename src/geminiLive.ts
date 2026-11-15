@@ -453,7 +453,7 @@ export class GeminiLiveClient {
     const responses = []
     for (const { id, name, args } of calls) {
       const spec = TOOL_SPECS.find((s) => s.name === name)
-      const before = useStore.getState().historyLength()
+      const before = useStore.getState().historySerial()
       let result: string
       let error = false
       if (!spec) {
@@ -467,8 +467,8 @@ export class GeminiLiveClient {
           error = true
         }
       }
-      const history = useStore.getState().historyLength()
-      this.cb.onMessage({ id: uid(), role: 'tool', text: result, tool: { name, error, changed: history > before, history } })
+      const history = useStore.getState().historySerial()
+      this.cb.onMessage({ id: uid(), role: 'tool', text: result, tool: { name, error, changed: useStore.getState().historySince(before) > 0, history } })
       responses.push({ id, name, response: error ? { error: result } : { result } })
     }
     this.send({ toolResponse: { functionResponses: responses } })

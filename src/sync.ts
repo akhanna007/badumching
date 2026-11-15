@@ -5,7 +5,7 @@ import { openedFromSignInLink, supabase } from './supabase'
 import { storage } from './storage'
 import { useStore } from './store'
 import { migrate, rolloverIfNeeded } from './week'
-import { isDataUrl, migrateCovers, slimEmbedded, withoutEmbeddedImages } from './covers'
+import { carryImages, isDataUrl, migrateCovers, slimEmbedded, withoutEmbeddedImages } from './covers'
 import { deepEqual, mergeDocs } from './merge'
 
 /**
@@ -349,16 +349,32 @@ async function hosted(data: AppData): Promise<{ data: AppData; problem: string |
     const slim = await slimEmbedded(data)
     const moved = await migrateCovers(slim ?? data)
     const next = moved ?? slim
-    if (!next) return { data, problem: null }
-    applyingRemote = true
-    try {
-      useStore.getState().replaceData(next)
-    } finally {
-      applyingRemote = false
+    // Slimming and uploading take seconds, and the planner may have been edited meanwhile. What goes
+    // up is the document as it stands now, never the one this started from.
+    const current = useStore.getState().data
+    if (!next) return { data: current, problem: null }
+    if (current === data) {
+      applyingRemote = true
+      try {
+        useStore.getState().replaceData(next)
+      } finally {
+        applyingRemote = false
+      }
+      return { data: next, problem: null }
     }
-    return { data: next, problem: null }
+    // Edited since: keep those edits (and their undo history) and bring only the finished pictures across.
+    const carried = carryImages(data, next, current)
+    if (carried !== current) {
+      applyingRemote = true
+      try {
+        useStore.getState().houseKeep(carried)
+      } finally {
+        applyingRemote = false
+      }
+    }
+    return { data: carried, problem: null }
   } catch (e) {
-    return { data, problem: e instanceof Error ? e.message : String(e) }
+    return { data: useStore.getState().data, problem: e instanceof Error ? e.message : String(e) }
   }
 }
 

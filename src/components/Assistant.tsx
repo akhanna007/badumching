@@ -98,7 +98,8 @@ export function Assistant() {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
   const geminiKey = useStore((s) => s.data.settings.geminiKey)
-  const historyLength = useStore((s) => s.historyLength)
+  const historyHas = useStore((s) => s.historyHas)
+  const historySince = useStore((s) => s.historySince)
   const undo = useStore((s) => s.undo)
   // Any change to the document re-renders, so a receipt's Undo goes away once something else changed.
   useStore((s) => s.data)
@@ -335,7 +336,7 @@ export function Assistant() {
           ) : (
             <div className="assistant-log">
               {messages.map((m) => (
-                <Message key={m.id} m={m} undoable={!!m.tool?.changed && historyLength() === m.tool.history} onUndo={() => undo()} />
+                <Message key={m.id} m={m} undoable={!!m.tool?.changed && historyHas(m.tool.history) && historySince(m.tool.history) === 0} onUndo={() => undo()} />
               ))}
               {userDraft && (
                 <div className="assistant-msg user live">

@@ -124,6 +124,9 @@ function DueField({ loc, block, def }: { loc: Loc; block: Block; def: CardFieldD
   )
 }
 
+/** One array for every page without tags: a selector that made a new one each time would never settle. */
+const NO_TAGS: BoardTag[] = []
+
 /** Find, create, toggle, recolor, rename and delete tags; social pages also set a weekly target per tag. */
 export function TagPicker({
   listId,
@@ -138,7 +141,7 @@ export function TagPicker({
   onClose(): void
   withTargets?: boolean
 }) {
-  const tags = useStore((s) => s.data.lists.find((l) => l.id === listId)?.tags ?? [])
+  const tags = useStore((s) => s.data.lists.find((l) => l.id === listId)?.tags ?? NO_TAGS)
   const addBoardTag = useStore((s) => s.addBoardTag)
   const renameBoardTag = useStore((s) => s.renameBoardTag)
   const setTagColor = useStore((s) => s.setTagColor)

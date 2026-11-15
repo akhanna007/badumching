@@ -87,7 +87,7 @@ export function CalendarBlock({ loc }: { block: Block; loc?: Loc; parentId?: str
   const any = Object.keys(list.schedule ?? {}).length > 0
 
   return (
-    <DocContext.Provider value={false}>
+    <DocContext value={false}>
       <div className="cal" aria-label="Calendar">
         <div className="cal-bar">
           <button className="week-nav" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>
@@ -126,6 +126,6 @@ export function CalendarBlock({ loc }: { block: Block; loc?: Loc; parentId?: str
           count === 0 && <div className="cal-hint cal-quiet">Nothing this month.</div>
         )}
       </div>
-    </DocContext.Provider>
+    </DocContext>
   )
 }

@@ -136,6 +136,87 @@ export function hasHeavyImages(data: AppData): boolean {
   )
 }
 
+/** Every block of a document, children included, in no particular order. */
+function eachBlock(data: AppData, fn: (b: Block) => void) {
+  const many = (bs: Block[]) => {
+    for (const b of bs) {
+      fn(b)
+      if (b.children?.length) many(b.children)
+    }
+  }
+  const week = (w: Week) => Object.values(w.days).forEach(many)
+  week(data.week)
+  data.archive.forEach(week)
+  for (const l of data.lists) {
+    many(l.items)
+    l.entries?.forEach((e) => many(e.blocks))
+    if (l.template) many(l.template)
+    l.columns?.forEach((c) => many(c.blocks))
+    if (l.schedule) Object.values(l.schedule).forEach(many)
+  }
+}
+
+/**
+ * The picture changes between `before` and `after` (covers and photos slimmed or hosted), made to
+ * `onto`: a newer document that was edited while those pictures were being worked on. Only a
+ * picture that is still the one the work started from is swapped, so nothing typed, added, removed
+ * or replaced in the meantime is touched. Resolves to `onto` itself when nothing carries over.
+ */
+export function carryImages(before: AppData, after: AppData, onto: AppData): AppData {
+  const swaps = new Map<string, string>()
+  const note = (was: string | undefined, now: string | undefined) => {
+    if (was && now && was !== now) swaps.set(was, now)
+  }
+  note(before.settings.cover, after.settings.cover)
+  const afterLists = new Map(after.lists.map((l) => [l.id, l]))
+  for (const l of before.lists) note(l.cover, afterLists.get(l.id)?.cover)
+  const afterSrc = new Map<string, string>()
+  eachBlock(after, (b) => {
+    if (b.src) afterSrc.set(b.id, b.src)
+  })
+  eachBlock(before, (b) => note(b.src, afterSrc.get(b.id)))
+  if (!swaps.size) return onto
+
+  let changed = false
+  const swap = (v: string | undefined) => {
+    const to = v ? swaps.get(v) : undefined
+    if (to) changed = true
+    return to ?? v
+  }
+  const many = (bs: Block[]): Block[] => {
+    let touched = false
+    const out = bs.map((b) => {
+      const src = swap(b.src)
+      const children = b.children?.length ? many(b.children) : b.children
+      if (src === b.src && children === b.children) return b
+      touched = true
+      return { ...b, ...(src !== b.src ? { src } : {}), ...(children !== b.children ? { children } : {}) }
+    })
+    return touched ? out : bs
+  }
+  const week = (w: Week): Week => ({ ...w, days: Object.fromEntries(Object.entries(w.days).map(([k, bs]) => [k, many(bs)])) as Week['days'] })
+  const settingsCover = swap(onto.settings.cover)
+  const out: AppData = {
+    ...onto,
+    settings: settingsCover === onto.settings.cover ? onto.settings : { ...onto.settings, cover: settingsCover },
+    week: week(onto.week),
+    archive: onto.archive.map(week),
+    lists: onto.lists.map((l) => {
+      const cover = swap(l.cover)
+      return {
+        ...l,
+        ...(cover !== l.cover ? { cover } : {}),
+        items: many(l.items),
+        ...(l.entries ? { entries: l.entries.map((e) => ({ ...e, blocks: many(e.blocks) })) } : {}),
+        ...(l.template ? { template: many(l.template) } : {}),
+        ...(l.columns ? { columns: l.columns.map((c) => ({ ...c, blocks: many(c.blocks) })) } : {}),
+        ...(l.schedule ? { schedule: Object.fromEntries(Object.entries(l.schedule).map(([d, bs]) => [d, many(bs)])) } : {}),
+      }
+    }),
+  }
+  return changed ? { ...out, updatedAt: Date.now() } : onto
+}
+
 /**
  * Every embedded cover and photo brought within its size budget: pictures that came in before
  * there was one, or were pasted in whole. Resolves to the changed document (freshly stamped), or

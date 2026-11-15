@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
+import { useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { useStore } from '../store'
 import { importScreenshotMeetings } from '../screenshot'
 
@@ -10,7 +10,7 @@ export interface ScreenshotHandle {
 /** Pick a calendar screenshot → meetings become to-dos. Renders only the file input and the
  *  key dialog; the week menu's "Import a screenshot" calls `start()`. First use asks for an
  *  Anthropic API key (stored locally). */
-export const ScreenshotImport = forwardRef<ScreenshotHandle>(function ScreenshotImport(_props, ref) {
+export function ScreenshotImport({ ref }: { ref?: Ref<ScreenshotHandle> }) {
   const anthropicKey = useStore((s) => s.data.settings.anthropicKey)
   const setAnthropicKey = useStore((s) => s.setAnthropicKey)
   const status = useStore((s) => s.calendarStatus)
@@ -90,4 +90,4 @@ export const ScreenshotImport = forwardRef<ScreenshotHandle>(function Screenshot
       )}
     </>
   )
-})
+}
