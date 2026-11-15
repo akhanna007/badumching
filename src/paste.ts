@@ -551,6 +551,8 @@ export function looksLikeMarkdown(text: string): boolean {
 }
 
 /** A stand-in for a piece of finished HTML while the marks around it are still being read. */
+// The control character is the point: nothing a person pastes contains it.
+// oxlint-disable-next-line no-control-regex
 const HELD = /\u0001(\d+)\u0001/g
 
 /**

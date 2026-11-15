@@ -13,9 +13,13 @@ export function HandoffSheet() {
   const [stage, setStage] = useState<'ready' | 'copied' | 'manual'>('ready')
 
   // The code is fetched ahead of the tap: Safari only lets the clipboard be written during the tap itself.
+  const [shown, setShown] = useState(handoff)
+  if (handoff !== shown) {
+    setShown(handoff)
+    if (handoff) setStage('ready')
+  }
   useEffect(() => {
     if (!handoff) return
-    setStage('ready')
     void handoffCode().then(setCode)
   }, [handoff])
 

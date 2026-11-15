@@ -34,9 +34,8 @@ export function SelectionBar() {
   const outdentMany = useStore((s) => s.outdentMany)
   const [menu, setMenu] = useState<'move' | 'type' | null>(null)
 
-  useEffect(() => {
-    if (!selected.length) setMenu(null)
-  }, [selected.length])
+  // With nothing selected there is no bar, and its menu does not wait open for the next selection.
+  if (!selected.length && menu !== null) setMenu(null)
 
   // Delete or Backspace removes the selection, Tab and ⇧Tab nest it and lift it out, and ⇧↓ / ⇧↑
   // grow or shrink it a line at a time, as long as nothing is being typed into.

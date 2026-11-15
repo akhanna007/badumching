@@ -492,9 +492,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
   }, [typeMenu])
 
   // The menu opens folded each time.
-  useEffect(() => {
-    if (!typeMenu) setFold(null)
-  }, [typeMenu])
+  if (!typeMenu && fold !== null) setFold(null)
 
   // The editor is uncontrolled: seed its HTML, and re-sync only while it isn't
   // being typed in (a recurring to-do's text can change from another day).

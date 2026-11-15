@@ -497,7 +497,7 @@ function boardCards(list: List): { cards: WorkbackCard[]; skipped: number } {
       })
     }
   }
-  if (!cards.length) throw new ToolError(`"${list.name}" has no cards to schedule${skipped ? ' outside Done' : ''}. Add some with add_item first.`)
+  if (!cards.length) throw new ToolError(`"${list.name}" has no cards to schedule${skipped ? ' outside Done' : ''}. Add some with add_items first.`)
   return { cards, skipped }
 }
 
@@ -952,47 +952,21 @@ const RAW_SPECS: ToolSpec[] = [
     },
   },
   {
-    name: 'add_item',
-    description:
-      'Add an item to a day of this week or to a page: a to-do by default, or a bullet, numbered item, heading, plain text, divider, calendar (a month view on a page; one per page) or goal (on a page). With no where it lands on a random weekday still ahead. On a board it becomes a card in the first column unless a column is named; in a journal it goes into today\'s entry; on an ordinary page with a date it goes onto that day of the page\'s calendar, which is added if missing.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        text: { type: 'string', description: 'The item, as the user phrased it.' },
-        where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Leave out when the user named none: a random weekday still ahead is picked.' },
-        type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider', 'calendar', 'goal'], description: 'Kind of item. Defaults to todo.' },
-        column: { type: 'string', description: 'Board pages only: the column to add the card to.' },
-        date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: which entry (today if left out; created if missing). Ordinary pages: the day of the page\'s calendar the item goes on.' },
-        estimate: { type: 'string', description: 'How long a to-do will take, such as 30m, 2h, or 1h30. Counts toward the day\'s hours.' },
-        goal: { type: 'string', description: 'A goal from the goals page this item serves, by name. Optional; most items have none.' },
-      },
-      required: ['text'],
-    },
-    execute: (args) => {
-      const picked = str(args.where).trim() ? undefined : unplacedDays(1)
-      const p = prepareAdd(args, picked?.where[0])
-      const page = calendarPageOf(p)
-      const cal = page && ensureCalendar(page.id) ? [page.name] : []
-      useStore.getState().insertBlocks(landing(p), undefined, [p.block], p.parentId, false)
-      return `Added ${describeAdded(p)} ${p.underGoal ? `under "${p.goalName}" on ${p.label}` : `to ${p.label}`}.${picked ? ` ${picked.note}` : ''}${calendarNote(cal)}`
-    },
-  },
-  {
     name: 'add_items',
     description:
-      'Add several items at once, each to its own day or page: a brain dump sorted into the week in one call instead of one call per item. Every item takes the same fields as add_item. Items given no where are spread at random across the weekdays still ahead this week, so a plain list fills the week. All of them are checked first, so either they all land or none do and the answer says which one was the problem.',
+      'Add one item or many, each to its own day of this week or page: a single to-do, or a whole brain dump sorted in one call. Each is a to-do unless typed. Items with no where are spread at random across the weekdays still ahead. On a board an item becomes a card (first column unless one is named); in a journal it goes into today\'s entry; with a date on an ordinary page it goes on that day of the page\'s calendar. All are checked first: they all land, or none do and the answer names the problem.',
     inputSchema: {
       type: 'object',
       properties: {
         items: {
           type: 'array',
-          description: 'Up to 30 items, in the order they should appear.',
+          description: 'One to 30 items, in the order they should appear. A single item is a list of one.',
           items: {
             type: 'object',
             properties: {
               text: { type: 'string', description: 'The item, as the user phrased it.' },
               where: { type: 'string', description: 'Day (Monday…Friday, Weekend, Notes, today, tomorrow) or page name. Falls back to the call\'s where; with neither, a random weekday still ahead.' },
-              type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider'], description: 'Kind of item. Defaults to todo.' },
+              type: { type: 'string', enum: ['todo', 'bullet', 'number', 'heading', 'text', 'divider', 'calendar', 'goal'], description: 'Kind of item; todo by default. calendar: a month view on a page, one per page. goal: a Goal block on a page.' },
               column: { type: 'string', description: 'Board pages only: the column.' },
               date: { type: 'string', description: 'YYYY-MM-DD. Journal pages: the entry. Ordinary pages: the day of the page\'s calendar.' },
               estimate: { type: 'string', description: 'How long it will take, such as 30m, 2h, or 1h30.' },
@@ -1005,9 +979,10 @@ const RAW_SPECS: ToolSpec[] = [
       },
       required: ['items'],
     },
-    execute: ({ items, where }) => {
-      const list = Array.isArray(items) ? (items as Args[]) : []
-      if (!list.length) throw new ToolError('Give at least one item: { text, where?, type?, estimate?, goal? }.')
+    execute: ({ items, where, ...rest }) => {
+      // One item is a list of one; an item's fields given bare, with no list around them, are read as that.
+      const list = Array.isArray(items) ? (items as Args[]) : items && typeof items === 'object' ? [items as Args] : str(rest.text).trim() || str(rest.type).trim() ? [rest] : []
+      if (!list.length) throw new ToolError('Give at least one item: items: [{ text, where?, type?, estimate?, goal? }].')
       if (list.length > 30) throw new ToolError('At most 30 items in one call; send the rest in another.')
       const fallback = str(where).trim()
       // Items that name nowhere, with no call-wide where either, are dealt across the week.
@@ -1241,7 +1216,7 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'get_goals',
     description:
-      'Read the goals: each goal from every page marked "Use for goals" (with its page when there is more than one), how much of this week is on it (hours, open and done items), the items on the week with their day and id, the goal\'s own items still waiting on the goals page, and how much of the week is on any goal at all. Nothing moves onto the week on its own; use move_item or add_item for that. Goals are optional; a week with none on them is fine.',
+      'Read the goals: each goal from every page marked "Use for goals" (with its page when there is more than one), how much of this week is on it (hours, open and done items), the items on the week with their day and id, the goal\'s own items still waiting on the goals page, and how much of the week is on any goal at all. Nothing moves onto the week on its own; use move_item or add_items for that. Goals are optional; a week with none on them is fine.',
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
     execute: () => {
@@ -1249,7 +1224,7 @@ const RAW_SPECS: ToolSpec[] = [
       const all = goalsOf(data)
       if (!all.length) {
         return goalsPages(data).length
-          ? 'The goals page has no Goal blocks yet. Add one with add_item (type goal) or by typing / then Goal on the page.'
+          ? 'The goals page has no Goal blocks yet. Add one with add_items (type goal) or by typing / then Goal on the page.'
           : 'No goals page yet. Open a page and press "Use for goals" in its header; its Goal blocks become the goals.'
       }
       const pages = goalsPages(data)
@@ -1640,7 +1615,7 @@ const RAW_SPECS: ToolSpec[] = [
         const other = everything.find((f) => plain(f.block.text).toLowerCase().includes(lower))
         throw new ToolError(
           other
-            ? `"${plain(other.block.text)}" is not an imported meeting; add_item can add prep for it by hand.`
+            ? `"${plain(other.block.text)}" is not an imported meeting; add_items can add prep for it by hand.`
             : `No meeting matching "${q}" this week. Meetings: ${all.map((f) => `"${plain(f.block.text)}" (${f.where})`).join('; ')}.`,
         )
       }
@@ -2161,7 +2136,7 @@ const RAW_SPECS: ToolSpec[] = [
   {
     name: 'add_journal_entry',
     description:
-      "Start a new entry in a journal page, seeded from the page's template, dated today or a given day. Use add_item with the journal's name to write into it afterwards.",
+      "Start a new entry in a journal page, seeded from the page's template, dated today or a given day. Use add_items with the journal's name to write into it afterwards.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -2173,7 +2148,7 @@ const RAW_SPECS: ToolSpec[] = [
       const list = pageByName(str(page), 'journal')
       const d = str(date).trim() || toISODate(new Date())
       if (!isIsoDate(d)) throw new ToolError('date must be written as YYYY-MM-DD.')
-      if ((list.entries ?? []).some((e) => e.date === d)) return `${list.name} already has an entry for ${d}; add_item writes into it.`
+      if ((list.entries ?? []).some((e) => e.date === d)) return `${list.name} already has an entry for ${d}; add_items writes into it.`
       openEntry(list.id, d)
       return `Started the ${d} entry in ${list.name}.`
     },

@@ -146,13 +146,18 @@ export function CommandPalette() {
   const flat = useMemo(() => groups.flatMap((g) => g.entries), [groups])
 
   // Each opening starts clean; each keystroke resets the cursor to the best match.
-  useEffect(() => {
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
     if (open) {
       setQuery('')
       setIndex(0)
     }
-  }, [open])
-  useEffect(() => setIndex(0), [query])
+  }
+  const type = (value: string) => {
+    setQuery(value)
+    setIndex(0)
+  }
 
   // Keep the active row in view while arrowing.
   useEffect(() => {
@@ -227,7 +232,7 @@ export function CommandPalette() {
             aria-autocomplete="list"
             placeholder="Search this week, pages, journals, past weeks…"
             value={query}
-            onChange={(ev) => setQuery(ev.target.value)}
+            onChange={(ev) => type(ev.target.value)}
             onKeyDown={onKeyDown}
           />
           <kbd className="key">esc</kbd>

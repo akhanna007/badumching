@@ -123,7 +123,7 @@ export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos
             </button>
             {menuOpen && (
               <div className="head-menu cover-menu" role="menu">
-                <button role="menuitem" onClick={pick(() => fileRef.current?.click())}>
+                <button role="menuitem" onClick={() => pick(() => fileRef.current?.click())()}>
                   {cover ? 'Change cover' : 'Upload a cover'}
                 </button>
                 <button role="menuitem" onClick={pick(() => setUnsplashOpen(true))}>

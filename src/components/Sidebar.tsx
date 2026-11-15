@@ -645,6 +645,8 @@ export function Sidebar() {
   // A tool asked for Settings or one of its panels: open it the way the gear would, then clear the request.
   useEffect(() => {
     if (!panelRequest) return
+    // The request is a one-off command from outside React, answered and then cleared: an effect is the place for it.
+    // oxlint-disable-next-line react/set-state-in-effect
     setMenuOpen(true)
     setSettingsClosing(false)
     setSettingsOpen(true)

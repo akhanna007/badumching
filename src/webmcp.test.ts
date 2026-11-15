@@ -42,16 +42,16 @@ describe('undo_last', () => {
     const s = useStore.getState()
     for (let i = 0; i < 60; i++) s.addBlock({ kind: 'day', day: 'mon' }, `by hand ${i}`, 'todo')
     expect(s.historyLength()).toBe(50)
-    await call('add_item', { text: 'from the tool', where: 'Monday' })
+    await call('add_items', { items: [{ text: 'from the tool', where: 'Monday' }] })
     expect(monday()).toContain('from the tool')
-    expect(await call('undo_last')).toMatch(/^Put back: Added "from the tool"/)
+    expect(await call('undo_last')).toMatch(/^Put back: Added 1 item/)
     expect(monday()).not.toContain('from the tool')
     expect(monday()).toHaveLength(60)
   })
 
   it('stops for hand-made changes, and refuses a call whose steps are gone', async () => {
     const s = useStore.getState()
-    await call('add_item', { text: 'tool one', where: 'Monday' })
+    await call('add_items', { items: [{ text: 'tool one', where: 'Monday' }] })
     s.addBlock({ kind: 'day', day: 'mon' }, 'by hand', 'todo')
     await expect(call('undo_last')).rejects.toThrow(/1 change made by hand since/)
     // A document from elsewhere clears the stack; the stack growing back must not look like the old call.
@@ -85,12 +85,12 @@ describe('lookups leave the document alone', () => {
     expect(s.historyLength()).toBe(depth)
   })
 
-  it('add_item still starts the entry it writes into, and add_items starts none when an item is bad', async () => {
+  it('add_items starts the entry it writes into, and starts none when an item is bad', async () => {
     const s = useStore.getState()
     s.addList('Gratitude Journal', 'journal', { entries: [] })
     await expect(call('add_items', { items: [{ text: 'fine', where: 'Gratitude Journal' }, { text: 'bad', where: 'Monday', estimate: 'soon' }] })).rejects.toThrow(/Nothing was added/)
     expect(page('Gratitude Journal').entries).toEqual([])
-    await call('add_item', { text: 'the sun', where: 'Gratitude Journal', date: '2026-01-05' })
+    await call('add_items', { items: [{ text: 'the sun', where: 'Gratitude Journal', date: '2026-01-05' }] })
     const entries = page('Gratitude Journal').entries!
     expect(entries).toHaveLength(1)
     expect(entries[0].date).toBe('2026-01-05')
@@ -103,9 +103,39 @@ describe('lookups leave the document alone', () => {
   })
 })
 
+describe('add_items', () => {
+  it('takes one item or several, and is the only tool that adds items', async () => {
+    expect(TOOL_SPECS.some((t) => t.name === 'add_item')).toBe(false)
+    expect(await call('add_items', { items: [{ text: 'just one', where: 'Monday' }] })).toMatch(/^Added 1 item\./)
+    expect(await call('add_items', { items: [{ text: 'two', where: 'Monday' }, { text: 'three', where: 'Tuesday' }] })).toMatch(/^Added 2 items\./)
+    // An item's fields with no list around them still land as one item.
+    await call('add_items', { text: 'bare', where: 'Monday' })
+    expect(monday()).toEqual(['just one', 'two', 'bare'])
+    await expect(call('add_items', {})).rejects.toThrow(/Give at least one item/)
+  })
+
+  it('drops a calendar or a goal onto a page', async () => {
+    useStore.getState().addList('Trip', 'doc', { items: [] })
+    await call('add_items', { items: [{ type: 'calendar', where: 'Trip' }, { text: 'See the coast', type: 'goal', where: 'Trip' }] })
+    expect(page('Trip').items.map((b) => b.type)).toEqual(['calendar', 'goal'])
+  })
+
+  it('names no tool that does not exist, in any description or in llms.txt', async () => {
+    const { readFileSync } = await import('node:fs')
+    const names = new Set(TOOL_SPECS.map((t) => t.name))
+    const words = (text: string) => text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []
+    // Words with an underscore that are parameters or field names, not tools.
+    const notTools = new Set(['goals_page', 'meeting_times', 'goal_labels'])
+    const sources = [readFileSync('public/llms.txt', 'utf8'), readFileSync('src/webmcp.ts', 'utf8').replace(/^import[^\n]*$/gm, '')]
+    const verbs = /^(get|add|set|edit|move|delete|complete|open|create|plan|undo|redo|close|start|finish|confirm|mine|prep|remove|goal|search|kickoff)_/
+    const missing = [...new Set(sources.flatMap(words))].filter((w) => verbs.test(w) && !names.has(w) && !notTools.has(w))
+    expect(missing).toEqual([])
+  })
+})
+
 describe('edit_item', () => {
   it('changes nothing when one field is bad', async () => {
-    await call('add_item', { text: 'Standup', where: 'Monday' })
+    await call('add_items', { items: [{ text: 'Standup', where: 'Monday' }] })
     await expect(call('edit_item', { item: 'Standup', text: 'Renamed', estimate: '1h', type: 'banana' })).rejects.toThrow(/Nothing was changed/)
     const b = data().week.days.mon[0]
     expect(b.text).toBe('Standup')
@@ -113,7 +143,7 @@ describe('edit_item', () => {
   })
 
   it('only turns an item into the kinds it documents', async () => {
-    await call('add_item', { text: 'Standup', where: 'Monday' })
+    await call('add_items', { items: [{ text: 'Standup', where: 'Monday' }] })
     for (const type of ['calendar', 'goal', 'divider']) {
       await expect(call('edit_item', { item: 'Standup', type })).rejects.toThrow(/type must be one of/)
     }
@@ -126,15 +156,15 @@ describe('edit_item', () => {
 describe('move_item', () => {
   it('places an item above another on a day of a page calendar', async () => {
     useStore.getState().addList('Roadmap', 'doc', { items: [] })
-    await call('add_item', { text: 'Ship beta', where: 'Roadmap', date: '2026-11-20' })
-    await call('add_item', { text: 'Write notes', where: 'Monday' })
+    await call('add_items', { items: [{ text: 'Ship beta', where: 'Roadmap', date: '2026-11-20' }] })
+    await call('add_items', { items: [{ text: 'Write notes', where: 'Monday' }] })
     await call('move_item', { item: 'Write notes', to: 'Roadmap', date: '2026-11-20', before: 'Ship beta' })
     expect(page('Roadmap').schedule!['2026-11-20'].map((b) => b.text)).toEqual(['Write notes', 'Ship beta'])
   })
 
   it('adds no calendar when the anchor is not there', async () => {
     useStore.getState().addList('Roadmap', 'doc', { items: [] })
-    await call('add_item', { text: 'Write notes', where: 'Monday' })
+    await call('add_items', { items: [{ text: 'Write notes', where: 'Monday' }] })
     await expect(call('move_item', { item: 'Write notes', to: 'Roadmap', date: '2026-11-20', before: 'Ship beta' })).rejects.toThrow(/Nothing was moved/)
     expect(page('Roadmap').items).toEqual([])
     expect(monday()).toEqual(['Write notes'])

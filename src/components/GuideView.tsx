@@ -12,7 +12,7 @@ interface Group {
 const GROUPS: Group[] = [
   {
     title: 'The week',
-    tools: ['get_items', 'add_item', 'complete_item', 'edit_item', 'move_item', 'delete_item'],
+    tools: ['get_items', 'add_items', 'complete_item', 'edit_item', 'move_item', 'delete_item'],
     prompts: [
       'What’s on my week?',
       'Add “call the dentist” to Tuesday, half an hour.',

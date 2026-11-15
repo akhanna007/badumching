@@ -176,7 +176,7 @@ export function WeekView() {
                     <span className="menu-hint">{PROVIDER[calendar.provider] ?? calendar.provider}</span>
                   </button>
                 )}
-                <button role="menuitem" disabled={reading} onClick={pick(() => shotRef.current?.start())}>
+                <button role="menuitem" disabled={reading} onClick={() => pick(() => shotRef.current?.start())()}>
                   {reading ? 'Reading…' : 'Import a screenshot'}
                 </button>
                 <div className="menu-sep" role="separator" />
@@ -187,14 +187,14 @@ export function WeekView() {
                   </button>
                 ) : (
                   <>
-                    <button role="menuitem" onClick={pick(() => coverRef.current?.upload())}>
+                    <button role="menuitem" onClick={() => pick(() => coverRef.current?.upload())()}>
                       {settings.cover ? 'Change cover' : 'Upload a cover'}
                     </button>
-                    <button role="menuitem" onClick={pick(() => coverRef.current?.unsplash())}>
+                    <button role="menuitem" onClick={() => pick(() => coverRef.current?.unsplash())()}>
                       Pick from Unsplash
                     </button>
                     {settings.cover && (
-                      <button role="menuitem" onClick={pick(() => coverRef.current?.reposition())}>
+                      <button role="menuitem" onClick={() => pick(() => coverRef.current?.reposition())()}>
                         Reposition
                       </button>
                     )}

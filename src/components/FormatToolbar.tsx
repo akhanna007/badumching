@@ -12,7 +12,9 @@ export function FormatToolbar() {
   // Open link field: the URL being typed, and whether the selection already sat in a link.
   const [link, setLink] = useState<{ url: string; existing: boolean } | null>(null)
   const linkOpen = useRef(false)
-  linkOpen.current = link !== null
+  useEffect(() => {
+    linkOpen.current = link !== null
+  }, [link])
   // The text selection, kept while the URL field has focus so it can be put back.
   const savedRange = useRef<Range | null>(null)
   const linkInput = useRef<HTMLInputElement>(null)

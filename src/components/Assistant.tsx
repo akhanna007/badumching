@@ -117,6 +117,8 @@ export function Assistant() {
   const [pending, setPending] = useState(false)
 
   const clientRef = useRef<GeminiLiveClient | null>(null)
+  // The same session, as rendering sees it: the ref is for the handlers, which need it at once.
+  const [session, setSession] = useState<GeminiLiveClient | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -137,6 +139,7 @@ export function Assistant() {
     () => () => {
       clientRef.current?.disconnect()
       clientRef.current = null
+      setSession(null)
     },
     [geminiKey],
   )
@@ -165,6 +168,7 @@ export function Assistant() {
       onMicChange: setMicOn,
     })
     clientRef.current = c
+    setSession(c)
     return c
   }
 
@@ -198,6 +202,7 @@ export function Assistant() {
   const endSession = () => {
     clientRef.current?.disconnect()
     clientRef.current = null
+    setSession(null)
     setModelDraft('')
     setUserDraft('')
     setPending(false)
@@ -237,7 +242,7 @@ export function Assistant() {
                 : 'Ready'
   const empty = messages.length === 0 && !modelDraft && !userDraft
   // What the orb moves to: the person while listening, the model while it speaks aloud; otherwise its own motion.
-  const voice = mode === 'listening' ? (clientRef.current?.micAnalyser ?? null) : mode === 'speaking' && !muted ? (clientRef.current?.voiceAnalyser ?? null) : null
+  const voice = mode === 'listening' ? (session?.micAnalyser ?? null) : mode === 'speaking' && !muted ? (session?.voiceAnalyser ?? null) : null
 
   if (!open) {
     return (
@@ -293,7 +298,7 @@ export function Assistant() {
             </button>
             {menuOpen && (
               <div className="head-menu" role="menu">
-                <button role="menuitem" disabled={empty} onClick={pick(clearHistory)}>
+                <button role="menuitem" disabled={empty} onClick={() => pick(clearHistory)()}>
                   Clear conversation history
                 </button>
                 <div className="menu-sep" role="separator" />

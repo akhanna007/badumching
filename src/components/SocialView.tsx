@@ -262,9 +262,7 @@ function ConfirmPill({ list }: { list: List }) {
   useDismiss(ref, open, () => setOpen(false))
   const today = todayISO()
   const late = awaiting(list, today)
-  useEffect(() => {
-    if (!late.length) setOpen(false)
-  }, [late.length])
+  if (!late.length && open) setOpen(false)
   if (!late.length) return null
 
   const confirm = (refs: BlockRef[]) => setFieldsMany(refs, { [STATUS_FIELD]: 'posted' })
