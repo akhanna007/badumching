@@ -1,6 +1,7 @@
 import { useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { useStore } from '../store'
 import { importScreenshotMeetings } from '../screenshot'
+import { Modal } from './Modal'
 
 export interface ScreenshotHandle {
   /** Pick a calendar image; the first time asks for the API key instead. */
@@ -45,7 +46,7 @@ export function ScreenshotImport({ ref }: { ref?: Ref<ScreenshotHandle> }) {
         }}
       />
       {askKey && (
-        <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setAskKey(false)}>
+        <Modal label="Import from a screenshot" onClose={() => setAskKey(false)}>
           <div className="modal">
             <h2>Import from a screenshot</h2>
             <p className="modal-sub">
@@ -86,7 +87,7 @@ export function ScreenshotImport({ ref }: { ref?: Ref<ScreenshotHandle> }) {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </>
   )

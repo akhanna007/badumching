@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { normalizeUrl } from '../text'
 import { COLORS, anchorAt, editableHost, editableRange, exec, restoreRange, toggleCode } from '../format'
+import { isEnter } from '../keys'
 
 /**
  * Floating bold/italic/underline/strike/code/link/colour bar shown over a text selection in any
@@ -109,7 +110,7 @@ export function FormatToolbar() {
             onMouseDown={(e) => e.stopPropagation()}
             onChange={(e) => setLink({ ...link, url: e.target.value })}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (isEnter(e)) {
                 e.preventDefault()
                 applyLink()
               } else if (e.key === 'Escape') {

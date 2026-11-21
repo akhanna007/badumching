@@ -9,6 +9,7 @@ import { SocialBody } from './SocialView'
 import { DocToolbar } from './DocToolbar'
 import { holdsGoal, isGoalsList, weekAlignment } from '../goals'
 import { pageCounts } from '../social'
+import { isEnter } from '../keys'
 
 const KIND_LABEL: Record<PageKind, string> = {
   list: 'Page',
@@ -81,7 +82,7 @@ export function ListView({ listId }: { listId: string }) {
             value={list.name}
             aria-label="Page name"
             onChange={(e) => renameList(list.id, e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
           />
         </div>
         <div className="view-tools">

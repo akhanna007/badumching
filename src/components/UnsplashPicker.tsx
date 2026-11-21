@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { searchUnsplash, type UnsplashPhoto } from '../unsplash'
+import { isEnter } from '../keys'
+import { Modal } from './Modal'
 
 interface Props {
   initialQuery?: string
@@ -37,7 +39,7 @@ export function UnsplashPicker({ initialQuery = '', onPick, onClose }: Props) {
   }, [unsplashKey])
 
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <Modal label="Cover from Unsplash" onClose={onClose}>
       <div className="modal unsplash-modal">
         <h2>Cover from Unsplash</h2>
         {!unsplashKey ? (
@@ -81,7 +83,7 @@ export function UnsplashPicker({ initialQuery = '', onPick, onClose }: Props) {
               placeholder="Search photos… (e.g. mountains, gradient, ocean)"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void run(query)}
+              onKeyDown={(e) => isEnter(e) && void run(query)}
             />
             {state === 'error' && <p className="field-help us-error">{error}</p>}
             {state === 'loading' && <p className="field-help">Searching…</p>}
@@ -114,6 +116,6 @@ export function UnsplashPicker({ initialQuery = '', onPick, onClose }: Props) {
           </>
         )}
       </div>
-    </div>
+    </Modal>
   )
 }

@@ -29,6 +29,7 @@ import {
   type PostState,
   type Stage,
 } from '../social'
+import { Modal } from './Modal'
 
 type ScheduleLoc = Extract<Loc, { kind: 'schedule' }>
 
@@ -342,13 +343,7 @@ function IdeaModal({ list, id, week, onClose }: { list: List; id: string; week: 
   const found = findPost(list, id)
 
   // Escape closes the window, unless a picker inside it is what should close.
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.idea-modal .tag-pop, .idea-modal .resched-pop')) onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const noPickerOpen = () => !document.querySelector('.idea-modal .tag-pop, .idea-modal .resched-pop')
 
   // Open straight into writing: the caret lands on the notes' new line.
   const focusNotes = () => bodyRef.current?.querySelector<HTMLInputElement>('.add-input')?.focus()
@@ -370,8 +365,8 @@ function IdeaModal({ list, id, week, onClose }: { list: List; id: string; week: 
   const unschedule = () => moveMany([me], { kind: 'list', listId: list.id }, undefined, undefined, (b) => withStage(b, stageOf(b, false)))
 
   return createPortal(
-    <div className="modal-overlay idea-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal idea-modal" role="dialog" aria-modal="true" aria-label={scheduledDate ? 'Post' : 'Idea'}>
+    <Modal className="modal-overlay idea-overlay" label={scheduledDate ? 'Post' : 'Idea'} onClose={onClose} canDismiss={noPickerOpen} press="mousedown">
+      <div className="modal idea-modal">
         <header className="idea-head">
           <span className="eyebrow">
             {STAGE_LABEL[stage]}
@@ -436,7 +431,7 @@ function IdeaModal({ list, id, week, onClose }: { list: List; id: string; week: 
           )}
         </footer>
       </div>
-    </div>,
+    </Modal>,
     document.body,
   )
 }

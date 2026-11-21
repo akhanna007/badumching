@@ -11,6 +11,7 @@ import type { GanttTask, List } from '../types'
 import { TASK_HUES, useStore, type Loc } from '../store'
 import { parseISODate, toISODate, weekStart } from '../week'
 import { AddBlock, BlockItem } from './BlockItem'
+import { isEnter } from '../keys'
 
 const DAY = 86_400_000
 
@@ -72,7 +73,7 @@ function DatePopover({
       if (!(e.target as HTMLElement).closest('.date-pop, .gantt-dates')) onClose()
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' || e.key === 'Enter') onClose()
+      if (e.key === 'Escape' || isEnter(e)) onClose()
     }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
@@ -315,7 +316,7 @@ function GanttRow({
         placeholder="Task name"
         aria-label="Task name"
         onChange={(ev) => updateTask(listId, task.id, { name: ev.target.value })}
-        onKeyDown={(ev) => ev.key === 'Enter' && ev.currentTarget.blur()}
+        onKeyDown={(ev) => isEnter(ev) && ev.currentTarget.blur()}
         {...dragProps}
       />
       <span

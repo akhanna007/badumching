@@ -11,6 +11,7 @@ import { AssistantSettings } from './AssistantSettings'
 import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
 import { DEFAULT_DAY_HOURS } from '../capacity'
+import { isEnter } from '../keys'
 
 export const ACCENTS = [
   { id: 'iris', color: '#5b5bd6' },
@@ -431,7 +432,7 @@ function FolderRow({ folder, pages }: { folder: Folder; pages: List[] }) {
             onClick={(e) => e.stopPropagation()}
             onChange={(e) => renameFolder(folder.id, e.target.value)}
             onBlur={() => setRenaming(false)}
-            onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setRenaming(false)}
+            onKeyDown={(e) => (isEnter(e) || e.key === 'Escape') && setRenaming(false)}
           />
         ) : (
           <span className="nav-text" title="Double-click to rename">
@@ -572,7 +573,7 @@ function NewPage() {
                 placeholder={kind === 'folder' ? 'Folder name' : 'Page name'}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && create()}
+                onKeyDown={(e) => isEnter(e) && create()}
               />
             </label>
             <div className="panel-foot">

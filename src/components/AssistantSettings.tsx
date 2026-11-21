@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useStore } from '../store'
+import { Modal } from './Modal'
 
 /** Voice & chat setup: the model behind it is Gemini, so its key goes here and stays on this device. */
 export function AssistantSettings({ onClose }: { onClose: () => void }) {
@@ -8,7 +9,7 @@ export function AssistantSettings({ onClose }: { onClose: () => void }) {
   const [keyInput, setKeyInput] = useState(geminiKey ?? '')
 
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <Modal label="Voice and chat settings" onClose={onClose}>
       <div className="modal">
         <h2>Voice &amp; chat</h2>
         <p className="modal-sub">Talk or type to your planner. It hears, speaks and acts through the same tools the page offers agents.</p>
@@ -59,6 +60,6 @@ export function AssistantSettings({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { asOneBlock } from '../paste'
+import { isEnter } from '../keys'
 
 /**
  * A block's text as a large title, editable in place: a post or a card opened into its own window.
@@ -36,7 +37,7 @@ export function TitleEditor({
       data-placeholder={placeholder}
       onInput={(e) => onChange(e.currentTarget.innerHTML)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') {
+        if (isEnter(e)) {
           e.preventDefault()
           onEnter()
         }

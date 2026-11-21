@@ -565,6 +565,30 @@ input {
 
 .ghost-btn.danger:hover { color: #e5484d; }
 
+/* The overlays below are native modal dialogs: the element is the dimmed layer, the window its child.
+   What the browser gives a dialog by default (a centred box with a border and padding) is undone here. */
+/* :where() keeps these at the weight of one class, so each overlay's own rules further down still win. */
+:where(dialog).modal-overlay,
+:where(dialog).palette-overlay {
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  /* A scroll gesture that runs out inside the window stops there instead of moving the page behind. */
+  overscroll-behavior: contain;
+}
+/* The element does the dimming, so the browser's own backdrop stays clear. */
+dialog.modal-overlay::backdrop,
+dialog.palette-overlay::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: transparent;
+}
+
 .modal-overlay {
   position: fixed;
   inset: 0;

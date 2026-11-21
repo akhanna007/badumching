@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { CalendarProvider } from '../types'
 import { useStore } from '../store'
 import { clearCalendarTokens, importWeekMeetings } from '../calendar'
+import { Modal } from './Modal'
 
 const HELP: Record<CalendarProvider, string> = {
   google:
@@ -20,7 +21,7 @@ export function CalendarSettings({ onClose }: { onClose: () => void }) {
   const [clientId, setClientId] = useState(cfg?.clientId ?? '')
 
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <Modal label="Calendar sync" onClose={onClose}>
       <div className="modal">
         <h2>Calendar sync</h2>
         <p className="modal-sub">
@@ -88,6 +89,6 @@ export function CalendarSettings({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }

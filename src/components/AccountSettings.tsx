@@ -14,6 +14,8 @@ import {
   type Backup,
 } from '../sync'
 import { useStore } from '../store'
+import { isEnter } from '../keys'
+import { Modal } from './Modal'
 
 /** "Oct 17, 09:42": when the build running here was made. */
 export const buildLabel = (): string => {
@@ -165,7 +167,7 @@ export function SignInForm({ onDone, onCancel, compact = false }: { onDone: () =
             placeholder="you@example.com"
             onChange={(e) => setAddress(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && address.trim()) void send()
+              if (isEnter(e) && address.trim()) void send()
             }}
           />
           <p className="field-help">
@@ -219,7 +221,7 @@ export function SignInForm({ onDone, onCancel, compact = false }: { onDone: () =
             disabled={verifying}
             onChange={(e) => onCode(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && code.trim()) void verify(code)
+              if (isEnter(e) && code.trim()) void verify(code)
             }}
           />
           {touch && (
@@ -282,7 +284,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <Modal label="Sync" onClose={onClose}>
       <div className="modal">
         <h2>Sync</h2>
         <p className="modal-sub">
@@ -399,6 +401,6 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
           </div>
         )}
       </div>
-    </div>
+    </Modal>
   )
 }

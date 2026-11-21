@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { useStore } from '../store'
+import { isEnter } from '../keys'
 
 const PLACEHOLDER = 'Set an intention for the week…'
 
@@ -29,7 +30,7 @@ export function Intention({ text, readOnly = false }: { text?: string; readOnly?
       spellCheck
       onInput={(e) => setIntention(e.currentTarget.textContent ?? '')}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === 'Escape') {
+        if (isEnter(e) || e.key === 'Escape') {
           e.preventDefault()
           e.currentTarget.blur()
         }

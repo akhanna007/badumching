@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useStore } from '../store'
 import { buildIndex, search, type Entry, type EntryIcon } from '../search'
+import { isEnter } from '../keys'
+import { Modal } from './Modal'
 
 /** Scroll a block into view and flash it; if it isn't rendered, fall back to the nearest block above it. */
 function revealBlock(ids: string[], attempt = 0) {
@@ -200,7 +202,7 @@ export function CommandPalette() {
     } else if (ev.key === 'ArrowUp') {
       ev.preventDefault()
       if (flat.length) setIndex((i) => (i - 1 + flat.length) % flat.length)
-    } else if (ev.key === 'Enter') {
+    } else if (isEnter(ev)) {
       ev.preventDefault()
       const hit = flat[index]
       if (hit) run(hit)
@@ -214,8 +216,8 @@ export function CommandPalette() {
   const activeId = flat[index] ? `pal-${flat[index].id}` : undefined
 
   return (
-    <div className="palette-overlay" onMouseDown={(ev) => ev.target === ev.currentTarget && close()}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label="Search">
+    <Modal className="palette-overlay" label="Search" onClose={close} press="mousedown">
+      <div className="palette">
         <div className="palette-input-row">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
             <circle cx="7" cy="7" r="4.3" />
@@ -284,6 +286,6 @@ export function CommandPalette() {
           </span>
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }

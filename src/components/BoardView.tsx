@@ -8,10 +8,15 @@ import { plainText } from '../text'
 import { AddBlock, BlockItem } from './BlockItem'
 import { DropLine, useTodoDrop } from './TodoSection'
 import { TitleEditor } from './TitleEditor'
+import { isEnter } from '../keys'
+import { Modal } from './Modal'
 
-/** A text field grows with what is typed into it instead of scrolling it off sideways. */
+/** Browsers with `field-sizing: content` grow the field in CSS (.cf-text asks for it); a height set here would override that. */
+const sizesItself = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content')
+
+/** A text field grows with what is typed into it instead of scrolling it off sideways: the fallback for browsers without field-sizing. */
 const autosize = (el: HTMLTextAreaElement | null) => {
-  if (!el) return
+  if (!el || sizesItself) return
   el.style.height = 'auto'
   el.style.height = `${el.scrollHeight}px`
 }
@@ -186,7 +191,7 @@ export function TagPicker({
         placeholder="Find or create a tag…"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && create()}
+        onKeyDown={(e) => isEnter(e) && create()}
       />
       {filtered.map((t: BoardTag) => (
         <div key={t.id}>
@@ -204,7 +209,7 @@ export function TagPicker({
                 value={t.name}
                 onChange={(e) => renameBoardTag(listId, t.id, e.target.value)}
                 onBlur={() => setRenaming(null)}
-                onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setRenaming(null)}
+                onKeyDown={(e) => (isEnter(e) || e.key === 'Escape') && setRenaming(null)}
               />
             ) : (
               <button
@@ -340,7 +345,7 @@ function EstimateField({ loc, block, def }: { loc: Loc; block: Block; def: CardF
           if (days != null && String(days) !== value) set(String(days))
           setEditing(false)
         }}
-        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+        onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
       />
     )
   }
@@ -565,7 +570,7 @@ function CardTemplate({ list }: { list: List }) {
             value={f.name}
             aria-label="Field name"
             onChange={(e) => renameCardField(list.id, f.id, e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
           />
           <span className="tmpl-type">{f.type}</span>
           <button className="remove" aria-label="Delete field" onClick={() => deleteCardField(list.id, f.id)}>
@@ -606,13 +611,7 @@ function CardModal({ list, id, onClose }: { list: List; id: string; onClose(): v
   const found = findCard(list, id)
 
   // Escape closes the window, unless a picker inside it is what should close.
-  useEffect(() => {
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.card-modal .tag-pop, .card-modal .dep-pop, .card-modal .date-pop')) onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const noPickerOpen = () => !document.querySelector('.card-modal .tag-pop, .card-modal .dep-pop, .card-modal .date-pop')
 
   // Open straight into writing: the caret lands on the notes' new line.
   const focusNotes = () => bodyRef.current?.querySelector<HTMLInputElement>('.idea-notes .add-input')?.focus()
@@ -628,8 +627,8 @@ function CardModal({ list, id, onClose }: { list: List; id: string; onClose(): v
   const columns = list.columns ?? []
 
   return createPortal(
-    <div className="modal-overlay idea-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal idea-modal card-modal" role="dialog" aria-modal="true" aria-label="Card">
+    <Modal className="modal-overlay idea-overlay" label="Card" onClose={onClose} canDismiss={noPickerOpen} press="mousedown">
+      <div className="modal idea-modal card-modal">
         <header className="idea-head">
           <span className="eyebrow">
             {list.name} · {column.name}
@@ -682,7 +681,7 @@ function CardModal({ list, id, onClose }: { list: List; id: string; onClose(): v
           </footer>
         )}
       </div>
-    </div>,
+    </Modal>,
     document.body,
   )
 }
@@ -727,7 +726,7 @@ function Column({ list, column, color, onOpen }: { list: List; column: BoardColu
           value={column.name}
           aria-label="Column name"
           onChange={(e) => renameColumn(list.id, column.id, e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+          onKeyDown={(e) => isEnter(e) && e.currentTarget.blur()}
         />
         <span className="col-count">{column.blocks.length}</span>
         <button

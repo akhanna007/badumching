@@ -17,6 +17,7 @@ import { isGoalsList } from '../goals'
 import { imageBlocks } from './BlockItem'
 import { emptyRows } from './TableBlock'
 import { holdsCalendar } from '../months'
+import { isEnter } from '../keys'
 
 const STYLES: { type: BlockType; label: string }[] = [
   { type: 'text', label: 'Text' },
@@ -227,7 +228,7 @@ export function DocToolbar({ list }: { list: List }) {
           <Icon d="M4 6.5l4 4 4-4" size={12} />
         </button>
         {menu === 'style' && (
-          <div className="slash-menu tb-menu" role="menu" onMouseDown={keep}>
+          <div className="slash-menu tb-menu" role="group" aria-label="Paragraph style" onMouseDown={keep}>
             {styles.map((s) => (
               <button key={s.type} className={s.type === block?.type ? 'sel' : ''} onClick={() => setStyle(s.type)}>
                 {s.label}
@@ -256,7 +257,7 @@ export function DocToolbar({ list }: { list: List }) {
           <Icon d="M4 6.5l4 4 4-4" size={12} />
         </button>
         {menu === 'color' && (
-          <div className="slash-menu tb-menu tb-colors" role="menu" onMouseDown={keep}>
+          <div className="slash-menu tb-menu tb-colors" role="group" aria-label="Text colour" onMouseDown={keep}>
             {COLORS.map((c) => (
               <button
                 key={c.name}
@@ -355,7 +356,7 @@ export function DocToolbar({ list }: { list: List }) {
             spellCheck={false}
             onChange={(e) => setLink({ ...link, url: e.target.value })}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (isEnter(e)) {
                 e.preventDefault()
                 applyLink()
               } else if (e.key === 'Escape') {

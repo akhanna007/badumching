@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react'
 import type { Block, DayKey } from '../types'
 import { useStore, type Loc } from '../store'
 import { goalHue, weekLinks } from '../goals'
+import { isEnter } from '../keys'
 
 const DAY_SHORT: Record<DayKey, string> = {
   mon: 'Mon',
@@ -80,7 +81,7 @@ export function GoalAdd({ block, loc }: { block: Block; loc: Loc }) {
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key !== 'Enter' || !draft.trim()) return
+        if (!isEnter(e) || !draft.trim()) return
         addBlock(loc, esc(draft.trim()), 'todo', block.id, { goalId: block.id })
         setDraft('')
       }}

@@ -44,6 +44,7 @@ import { formatMinutes, stripDuration } from '../capacity'
 import { isBlankHtml, looksLikeUrl, normalizeUrl, plainText, textLength } from '../text'
 import { parseClipboard, type Pasted } from '../paste'
 import { caretAtEnd, caretAtStart, caretOnEdgeLine, moveCaretVertically, placeCaret, splitAtCaret } from '../caret'
+import { isEnter } from '../keys'
 
 export const DRAG_TYPE = 'application/x-badumching-todo'
 
@@ -238,7 +239,7 @@ export function AddBlock({ loc, parentId, defaultType = 'todo', placeholder = '+
         setText(v)
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && text.trim()) {
+        if (isEnter(e) && text.trim()) {
           const parsed = parseQuickAdd(text.trim(), defaultType)
           // "Write the docs 2h" → a to-do that will take two hours.
           const timed = parsed.type === 'todo' ? stripDuration(parsed.text) : { text: parsed.text }
@@ -322,7 +323,7 @@ export function AddLine({ loc, parentId, placeholder = '' }: { loc: Loc; parentI
         if (!isBlankHtml(html)) handOff([newBlock('text', html)])
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+        if (isEnter(e) && !e.shiftKey) {
           e.preventDefault()
           handOff([newBlock('text')])
         } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
@@ -645,7 +646,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         setGoalIndex((i) => (i - 1 + goalOptions.length) % goalOptions.length)
         return
       }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if (isEnter(e) || e.key === 'Tab') {
         e.preventDefault()
         linkGoal(goalOptions[goalIndex] ?? goalOptions[0], true)
         return
@@ -667,7 +668,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
         setMenuIndex((i) => (i - 1 + menuOptions.length) % menuOptions.length)
         return
       }
-      if (e.key === 'Enter' || e.key === 'Tab') {
+      if (isEnter(e) || e.key === 'Tab') {
         e.preventDefault()
         applyType(menuOptions[menuIndex].type)
         return
@@ -747,7 +748,7 @@ export function BlockItem({ block, siblings, loc, parentId, footer, hideChildren
     const index = siblings.findIndex((b) => b.id === block.id)
 
     // ⌘↩ / Ctrl+Enter is left for the page (a social page opens the idea with it).
-    if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+    if (isEnter(e) && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       // In a document, Enter on an empty list item steps out of the list: up a level, then to text.
       if (doc && plain === '' && isListType(block.type)) {

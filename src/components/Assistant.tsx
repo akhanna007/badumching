@@ -4,6 +4,7 @@ import { GeminiLiveClient, type ChatMessage, type LiveStatus } from '../geminiLi
 import { AssistantSettings } from './AssistantSettings'
 import { Orb, type OrbMode } from './Orb'
 import { useDismiss } from './dismiss'
+import { isEnter } from '../keys'
 
 /** Things to try, each one a tool the page offers. */
 const TRY = [
@@ -367,7 +368,7 @@ export function Assistant() {
                 aria-label="Ask or say something"
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) send()
+                  if (isEnter(e)) send()
                 }}
               />
               <button
