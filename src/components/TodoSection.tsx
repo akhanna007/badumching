@@ -3,6 +3,7 @@ import type { Block } from '../types'
 import { findBlock, useStore, type BlockRef, type Loc } from '../store'
 import { AddBlock, AddLine, BlockItem, DocContext, DRAG_TYPE, dragGrab } from './BlockItem'
 import { dayLoad, formatLoad, formatMinutes, totalMinutes } from '../capacity'
+import { DayProgress } from './DayProgress'
 
 /**
  * Where in a container a drop would land: the slot (and the block whose children it is in, when
@@ -250,6 +251,7 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
           )}
         </header>
       )}
+      {loc?.kind === 'day' && <DayProgress blocks={blocks} />}
       {hint && blocks.length === 0 && <p className="day-hint">{hint}</p>}
       <DocContext value={doc}>
         <ul className="todos">
