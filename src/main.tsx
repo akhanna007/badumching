@@ -69,6 +69,8 @@ async function boot() {
   void storage.save(data)
   // With Supabase configured and a signed-in user, keep this document in sync from here on.
   startSync()
+  // Our agent loop, reachable from the browser console while developing (see src/ai/devConsole.ts).
+  if (import.meta.env.DEV) void import('./ai/devConsole')
 
   // The app used to be a PWA. A device that still carries its service worker would keep serving the build
   // it precached, so any registration left behind is removed and its caches emptied. public/sw.js does the
