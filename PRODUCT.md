@@ -12,7 +12,7 @@ Sarah, the author, plus a few friends and teammates she has shared it with (conf
 
 ## Product Purpose
 
-badumching is a weekly planner. The week is the page: five weekday cards, a weekend card and a notes card, plus an intention line under the title. Items are to-dos, events pulled from a calendar, and free text; what is left unfinished rolls over to the next Monday and lands in Notes for triage. Around the week sit pages (documents, journals, kanban boards, gantt timelines, social schedules), goals that items can link to, a weekly review, a weekly archive, an assistant (voice and text) that acts on the planner, and cloud sync. Success is a week you can see at a glance and trust to be current.
+WeekPilot is a weekly planner. The week is the page: five weekday cards, a weekend card and a notes card, plus an intention line under the title. Items are to-dos, events pulled from a calendar, and free text; what is left unfinished rolls over to the next Monday and lands in Notes for triage. Around the week sit pages (documents, journals, kanban boards, gantt timelines, social schedules), goals that items can link to, a weekly review, a weekly archive, an assistant (voice and text) that acts on the planner, and cloud sync. Success is a week you can see at a glance and trust to be current.
 
 ## Positioning
 
@@ -32,7 +32,7 @@ Monday rollover, the weekend "start next week" head start, the weekly review, ca
 
 ## Brand Commitments
 
-- Name: badumching. Mark: the "rimshot", three rounded diamonds rising on a shallow diagonal, the last with a four-point burst cut out, drawn in the accent colour (src/components/Sidebar.tsx). Both stay under any look.
+- Name: WeekPilot (tagline: "Say it. It's done. Keep moving."), forked from badumching by Sarah Drasner. Mark: the "rimshot", three rounded diamonds rising on a shallow diagonal, the last with a four-point burst cut out, drawn in the accent colour (src/components/Sidebar.tsx). Both stay under any look.
 - Clean stays the default look and is not to be diluted by Modern.
 - What would make a polished result feel wrong (confirmed 2026-09-13): looking like every other productivity app, sleek but interchangeable.
 

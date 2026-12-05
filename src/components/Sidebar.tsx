@@ -145,7 +145,7 @@ function BrandMark({ height = 40 }: { height?: number }) {
       width={Math.round((height * 50) / 27)}
       height={height}
       role="img"
-      aria-label="badumching"
+      aria-label="WeekPilot"
     >
       <defs>
         {/*

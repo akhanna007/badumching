@@ -1,6 +1,10 @@
-# Badumching
+# WeekPilot
 
-This is an app designed to help me with my weekly productivity, calendaring, gantt charts, etc.
+**Say it. It's done. Keep moving.**
+
+A weekly planner with an AI assistant that acts for you: tell it what you need, by voice or text, and it adds, moves and ticks off items on your week. Goals, journals, boards and timelines sit around the week, and your progress shows as you go. It works with your own AI key (Gemini, or any OpenAI-compatible endpoint such as Azure AI Foundry), and your planner stays in your browser unless you turn on sync.
+
+WeekPilot is a fork of [badumching](https://github.com/sdras/badumching) by Sarah Drasner, used under the Apache License 2.0 (see `LICENSE`). This fork adds the provider-agnostic agent loop, the Custom AI engine, the server proxy, the goals banner, the day progress bar and the Gemini setup guide, and renames the app.
 
 ## Sync with Supabase (optional)
 

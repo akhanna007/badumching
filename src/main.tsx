@@ -22,7 +22,7 @@ const describe = (e: unknown) => (e instanceof Error ? (e.stack ?? e.message) : 
 function Failure({ error }: { error: unknown }) {
   return (
     <div style={{ font: '15px/1.5 system-ui, sans-serif', padding: '48px 24px', minHeight: '100vh', boxSizing: 'border-box' }}>
-      <h1 style={{ fontSize: 20, margin: '0 0 8px' }}>badumching hit a snag</h1>
+      <h1 style={{ fontSize: 20, margin: '0 0 8px' }}>WeekPilot hit a snag</h1>
       <p style={{ margin: '0 0 16px' }}>Your planner is still on this device. Reload to carry on, or send this message along:</p>
       <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', font: '12px/1.5 ui-monospace, monospace', padding: 12, borderRadius: 8, background: 'rgba(0,0,0,0.05)' }}>
         {describe(error)}
