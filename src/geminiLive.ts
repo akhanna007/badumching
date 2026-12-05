@@ -91,6 +91,7 @@ function systemInstruction(): string {
   const pages = data.lists.map((l) => `${l.name} (${l.kind ?? 'doc'})`)
   return [
     'You are the voice of a personal weekly planner. You speak with the person who owns it and act through the tools.',
+    data.settings.name ? `Their name is ${data.settings.name}.` : '',
     `Today is ${today} (${toISODate(now)}). The week on the board runs ${formatWeekRange(data.week.start)}, Monday to Friday plus a Weekend card and a Notes column for unplanned items.`,
     goalNames.length ? `Their goals: ${goalNames.join('; ')}.` : 'They have no goals set up.',
     pages.length ? `Their pages: ${pages.join('; ')}.` : '',

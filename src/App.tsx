@@ -18,7 +18,8 @@ import { GuideView } from './components/GuideView'
 import { Assistant } from './components/Assistant'
 import { importWeekMeetings } from './calendar'
 import { hasHeavyImages, slimEmbedded } from './covers'
-import { pendingReview } from './week'
+import { pendingReview, weekTotals } from './week'
+import { litDiamonds, openToday, tabTitle, weekPlace } from './personal'
 import { isReviewSnoozed } from './review'
 import { ACCENTS, isHexColor } from './components/Sidebar'
 
@@ -26,14 +27,15 @@ import { ACCENTS, isHexColor } from './components/Sidebar'
 const BRAND = '#f97316'
 
 /** The app icon as an SVG data URL for the tab: the orange mark on its dark tile, whatever the theme. */
-function favicon(): string {
-  const dia = (cx: number, cy: number, s: number, extra = '') =>
-    `<rect x="${cx - s / 2}" y="${cy - s / 2}" width="${s}" height="${s}" rx="${s * 0.12}" transform="rotate(45 ${cx} ${cy})"${extra}/>`
+/** The mark, with `lit` of its three diamonds in full colour and the rest dimmed: the week's progress. */
+function favicon(lit = 3): string {
+  const dia = (cx: number, cy: number, s: number, n: number, extra = '') =>
+    `<rect x="${cx - s / 2}" y="${cy - s / 2}" width="${s}" height="${s}" rx="${s * 0.12}" transform="rotate(45 ${cx} ${cy})"${n > lit ? ' opacity="0.3"' : ''}${extra}/>`
   const svg =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">` +
     `<mask id="c"><rect width="40" height="40" fill="#fff"/><path d="M27.5 8.5Q28.6 12.9 33 14Q28.6 15.1 27.5 19.5Q26.4 15.1 22 14Q26.4 12.9 27.5 8.5Z" fill="#000"/></mask>` +
     `<rect width="40" height="40" rx="9" fill="#141311"/>` +
-    `<g transform="translate(4.4 4.4) scale(0.78)" fill="${BRAND}">${dia(6, 34, 5.5)}${dia(15.5, 28, 8)}${dia(27.5, 14, 15, ' mask="url(#c)"')}</g></svg>`
+    `<g transform="translate(4.4 4.4) scale(0.78)" fill="${BRAND}">${dia(6, 34, 5.5, 1)}${dia(15.5, 28, 8, 2)}${dia(27.5, 14, 15, 3, ' mask="url(#c)"')}</g></svg>`
   return 'data:image/svg+xml,' + encodeURIComponent(svg)
 }
 
@@ -180,11 +182,28 @@ export default function App() {
     else root.dataset.theme = settings.theme
     root.dataset.look = settings.look ?? 'clean'
     root.dataset.meetingTimes = settings.hideMeetingTimes ? 'hidden' : 'shown'
-    document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', favicon())
     // Installed as an app, the window chrome takes the page's own paper color, whichever theme is on.
     const bg = getComputedStyle(root).getPropertyValue('--bg').trim()
     if (bg) document.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute('content', bg))
   }, [settings])
+
+  // The tab: what's left today and where you are, and an icon that fills in as the week gets done.
+  const week = useStore((s) => s.data.week)
+  const lists = useStore((s) => s.data.lists)
+  useEffect(() => {
+    const now = new Date()
+    const place =
+      view.name === 'list'
+        ? (lists.find((l) => l.id === view.listId)?.name ?? 'Page')
+        : view.name === 'archive'
+          ? 'Weekly Archive'
+          : view.name === 'guide'
+            ? 'How this works'
+            : weekPlace(week)
+    document.title = tabTitle(place, openToday(week, now))
+    const { done, open } = weekTotals(week)
+    document.querySelector<HTMLLinkElement>('link[rel="icon"]')?.setAttribute('href', favicon(litDiamonds(done, open)))
+  }, [view, week, lists])
 
   return (
     <div className={'app' + (assistantOpen ? ' assistant-open' : '')}>

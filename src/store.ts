@@ -28,6 +28,7 @@ import { textLength } from './text'
 import { settleDone } from './order'
 import { PLATFORMS_FIELD, STATUS_FIELD } from './social'
 import { GOALS_COVER } from './goalsBanner'
+import { cleanName } from './personal'
 
 /** A button on a notice, e.g. reloading into a new version. */
 export interface NoticeAction {
@@ -537,6 +538,8 @@ interface Store {
   setDoneToTop(on: boolean): void
   /** Settings › Meeting times: whether imported meetings show their time ahead of the title. */
   setHideMeetingTimes(hide: boolean): void
+  /** Settings › Your name: used in the greeting and by the assistant; blank clears it. */
+  setName(name: string): void
   /** The week's intention, the line under the title; blank clears it. */
   setIntention(text: string): void
   setCover(cover?: string, coverCredit?: CoverCredit): void
@@ -1550,6 +1553,7 @@ export const useStore = create<Store>((set, get) => {
     setDoneToTop: (on) => update((d) => ({ ...d, settings: { ...d.settings, doneToTop: on || undefined } })),
     setHideMeetingTimes: (hide) =>
       update((d) => ({ ...d, settings: { ...d.settings, hideMeetingTimes: hide || undefined } })),
+    setName: (name) => update((d) => ({ ...d, settings: { ...d.settings, name: cleanName(name) } }), 'name'),
     setIntention: (text) =>
       update((d) => ({ ...d, week: { ...d.week, intention: text.trim() || undefined } }), 'intention'),
 

@@ -10,6 +10,7 @@ import { Intention } from './Intention'
 import { ScreenshotImport, type ScreenshotHandle } from './ScreenshotImport'
 import { WeekGrid } from './WeekGrid'
 import { GOALS_COVER } from '../goalsBanner'
+import { greeting } from '../personal'
 
 const PROVIDER: Record<CalendarProvider, string> = { google: 'Google', outlook: 'Outlook' }
 
@@ -89,6 +90,7 @@ export function WeekView() {
       )}
       <header className={'view-head week-head' + (early ? ' early stacked' : message ? ' stacked' : '')}>
         <div className="view-heading">
+          {settings.name && <p className="week-greeting">{greeting(settings.name, new Date().getHours())}</p>}
           <span className="eyebrow">
             Week {weekNumber(week.start)} · {formatWeekRange(week.start)}
           </span>
