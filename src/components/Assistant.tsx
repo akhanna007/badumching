@@ -408,10 +408,10 @@ export function Assistant() {
                 Connect a voice model
               </button>
               <p className="assistant-connect-hint">
-                Needs a Gemini API key.{' '}
-                <a className="assistant-try-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
-                  Get one at Google AI Studio
-                </a>
+                Free with a Google account, about 2 minutes.{' '}
+                <button className="assistant-try-link" onClick={() => setSettingsOpen(true)}>
+                  Show me how ›
+                </button>
               </p>
             </>
           )}
