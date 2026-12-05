@@ -6100,6 +6100,18 @@ kbd.key {
   padding: 12px 16px 16px;
 }
 
+/*
+ * On Netlify's free plan the live site gets a "Powered by Netlify" badge pinned to the bottom-right
+ * corner, which visitors can't hide. Lift the launcher and the panel's input above it. Only applies
+ * when the badge is actually on the page, so local and paid-plan builds are unchanged.
+ */
+:root:has(#nl-badge-frame) .assistant-launcher {
+  bottom: 76px;
+}
+:root:has(#nl-badge-frame) .assistant-dock {
+  padding-bottom: 64px;
+}
+
 .assistant-input-row {
   display: flex;
   align-items: center;
