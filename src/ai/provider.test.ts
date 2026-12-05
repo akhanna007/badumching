@@ -18,6 +18,15 @@ describe('openAiCompatible', () => {
     expect(JSON.parse(init.body as string)).toEqual({ model: 'm', messages: [{ role: 'user', content: 'yo' }] })
   })
 
+  it('goes through the server function when asked, telling it where to forward', async () => {
+    const fetch = reply(JSON.stringify({ choices: [{ message: { content: 'hi' } }] }))
+    vi.stubGlobal('fetch', fetch)
+    await openAiCompatible({ baseUrl: 'https://r.openai.azure.com/openai/v1', apiKey: 'k', model: 'm', viaServer: true }).chat([], [])
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/ai')
+    expect(init.headers).toMatchObject({ Authorization: 'Bearer k', 'x-ai-base-url': 'https://r.openai.azure.com/openai/v1' })
+  })
+
   it('reports an API error with its message', async () => {
     vi.stubGlobal('fetch', reply(JSON.stringify({ error: { message: 'Bad credentials' } }), 401))
     await expect(provider.chat([], [])).rejects.toThrow('401: Bad credentials')

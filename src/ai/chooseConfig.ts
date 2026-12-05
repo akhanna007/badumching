@@ -8,5 +8,5 @@ export function chooseConfig(engine: Engine, custom: ProviderConfig, geminiKey: 
   }
   const absent = [!custom.baseUrl.trim() && 'endpoint', !custom.model.trim() && 'model', !custom.apiKey.trim() && 'API key'].filter(Boolean)
   if (absent.length) return { missing: `The custom engine needs: ${absent.join(', ')}. Set them under Voice & chat.` }
-  return { baseUrl: custom.baseUrl.trim(), model: custom.model.trim(), apiKey: custom.apiKey.trim() }
+  return { baseUrl: custom.baseUrl.trim(), model: custom.model.trim(), apiKey: custom.apiKey.trim(), ...(custom.viaServer ? { viaServer: true } : {}) }
 }

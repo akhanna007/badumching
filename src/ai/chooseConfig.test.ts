@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { chooseConfig } from './chooseConfig'
 
 const empty = { baseUrl: '', model: '', apiKey: '' }
-const github = { baseUrl: ' /proxy/github-models/inference ', model: 'openai/gpt-4.1-mini', apiKey: 'tok ' }
+const custom = { baseUrl: ' https://r.openai.azure.com/openai/v1 ', model: 'gpt-4.1-mini', apiKey: 'tok ' }
 
 describe('chooseConfig', () => {
   it('uses Gemini with its key', () => {
@@ -10,11 +10,15 @@ describe('chooseConfig', () => {
   })
 
   it('asks for a Gemini key when there is none', () => {
-    expect(chooseConfig('gemini', github, undefined)).toEqual({ missing: expect.stringContaining('Gemini key') })
+    expect(chooseConfig('gemini', custom, undefined)).toEqual({ missing: expect.stringContaining('Gemini key') })
   })
 
   it('uses the custom engine, trimmed', () => {
-    expect(chooseConfig('custom', github, 'g-key')).toEqual({ baseUrl: '/proxy/github-models/inference', model: 'openai/gpt-4.1-mini', apiKey: 'tok' })
+    expect(chooseConfig('custom', custom, 'g-key')).toEqual({ baseUrl: 'https://r.openai.azure.com/openai/v1', model: 'gpt-4.1-mini', apiKey: 'tok' })
+  })
+
+  it('keeps the send-through-server choice', () => {
+    expect(chooseConfig('custom', { ...custom, viaServer: true }, undefined)).toMatchObject({ viaServer: true })
   })
 
   it('names every missing custom field', () => {

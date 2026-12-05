@@ -5,7 +5,12 @@ export interface ProviderConfig {
   baseUrl: string
   apiKey: string
   model: string
+  /** Send through this site's /api/ai server function, for providers that block browsers (CORS). */
+  viaServer?: boolean
 }
+
+/** This site's forwarding function (netlify/functions/ai.ts; the Vite dev server runs it too). */
+export const SERVER_PROXY = '/api/ai'
 
 /** Gemini through its OpenAI-compatible endpoint. */
 export const geminiConfig = (apiKey: string): ProviderConfig => ({
@@ -20,12 +25,16 @@ interface CompletionResponse {
 }
 
 /** A provider for any OpenAI-compatible chat-completions API: one HTTP POST per turn. */
-export function openAiCompatible({ baseUrl, apiKey, model }: ProviderConfig): Provider {
+export function openAiCompatible({ baseUrl, apiKey, model, viaServer }: ProviderConfig): Provider {
+  const url = viaServer ? SERVER_PROXY : `${baseUrl.replace(/\/$/, '')}/chat/completions`
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` }
+  // The server function needs to know where to forward to.
+  if (viaServer) headers['x-ai-base-url'] = baseUrl
   return {
     async chat(messages: ChatMessage[], tools: ToolDefinition[]): Promise<ModelReply> {
-      const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+      const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        headers,
         body: JSON.stringify({ model, messages, ...(tools.length ? { tools } : {}) }),
       })
       const raw = await res.text()
