@@ -28,11 +28,19 @@ export function openAiCompatible({ baseUrl, apiKey, model }: ProviderConfig): Pr
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ model, messages, ...(tools.length ? { tools } : {}) }),
       })
-      const body = (await res.json().catch(() => ({}))) as CompletionResponse | CompletionResponse[]
+      const raw = await res.text()
+      let body: CompletionResponse | CompletionResponse[] | undefined
+      try {
+        body = JSON.parse(raw)
+      } catch {
+        body = undefined
+      }
       // Some providers wrap an error response in an array.
       const data = Array.isArray(body) ? body[0] : body
-      if (!res.ok) throw new Error(`${res.status}: ${data?.error?.message ?? res.statusText}`)
-      const message = data.choices?.[0]?.message
+      if (!res.ok) throw new Error(`${res.status}: ${data?.error?.message ?? (raw.slice(0, 200) || res.statusText)}`)
+      // A 200 that isn't a chat completion (a bad key, a wrong URL, a network filter) is an error, not an empty answer.
+      if (!data?.choices?.length) throw new Error(`Unexpected reply from ${baseUrl}: ${raw.slice(0, 200) || '(empty)'}`)
+      const message = data.choices[0].message
       return { content: message?.content ?? null, toolCalls: message?.tool_calls ?? [] }
     },
   }

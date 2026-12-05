@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useStore } from '../store'
 import { Modal } from './Modal'
+import { AgentEngineSettings } from './AgentEngineSettings'
 
 /** Voice & chat setup: the model behind it is Gemini, so its key goes here and stays on this device. */
 export function AssistantSettings({ onClose }: { onClose: () => void }) {
@@ -32,6 +33,8 @@ export function AssistantSettings({ onClose }: { onClose: () => void }) {
             . It is stored in this browser only and never uploaded to the cloud database.
           </p>
         </div>
+
+        <AgentEngineSettings />
 
         <div className="modal-actions">
           {geminiKey && (
