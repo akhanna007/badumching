@@ -1,0 +1,39 @@
+import type { ChatMessage, ModelReply, Provider, ToolCall, ToolDefinition } from './types'
+
+export interface ProviderConfig {
+  /** Everything before /chat/completions, e.g. https://generativelanguage.googleapis.com/v1beta/openai */
+  baseUrl: string
+  apiKey: string
+  model: string
+}
+
+/** Gemini through its OpenAI-compatible endpoint. */
+export const geminiConfig = (apiKey: string): ProviderConfig => ({
+  baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  apiKey,
+  model: 'gemini-3.5-flash-lite',
+})
+
+interface CompletionResponse {
+  choices?: { message?: { content?: string | null; tool_calls?: ToolCall[] } }[]
+  error?: { message?: string }
+}
+
+/** A provider for any OpenAI-compatible chat-completions API: one HTTP POST per turn. */
+export function openAiCompatible({ baseUrl, apiKey, model }: ProviderConfig): Provider {
+  return {
+    async chat(messages: ChatMessage[], tools: ToolDefinition[]): Promise<ModelReply> {
+      const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({ model, messages, ...(tools.length ? { tools } : {}) }),
+      })
+      const body = (await res.json().catch(() => ({}))) as CompletionResponse | CompletionResponse[]
+      // Some providers wrap an error response in an array.
+      const data = Array.isArray(body) ? body[0] : body
+      if (!res.ok) throw new Error(`${res.status}: ${data?.error?.message ?? res.statusText}`)
+      const message = data.choices?.[0]?.message
+      return { content: message?.content ?? null, toolCalls: message?.tool_calls ?? [] }
+    },
+  }
+}
