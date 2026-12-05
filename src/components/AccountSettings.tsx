@@ -337,7 +337,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
             {phoneBrowser && (
               <>
                 <p className="field-help">
-                  Using badumching from your Home Screen? The app keeps its own sign-in, so hand this one over to it.
+                  Using WeekPilot from your Home Screen? The app keeps its own sign-in, so hand this one over to it.
                 </p>
                 <button
                   className="ghost-btn"

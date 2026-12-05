@@ -1,5 +1,5 @@
 ---
-name: badumching
+name: WeekPilot
 description: A weekly planner with two skins on one week — Clean (warm paper, default) and Modern (cool-neutral tonal surfaces, dark-first) — switched by data-look on the root.
 colors:
   # Clean look (default, data-look="clean"), light
@@ -219,13 +219,13 @@ components:
     padding: "0 12px 0 8px"
 ---
 
-# Design System: badumching
+# Design System: WeekPilot
 
 ## Overview
 
 **Creative North Star: "One Week, Two Materials"**
 
-badumching is one planner with two skins. The markup of the week (a sidebar rail, a cover and title band, a ten-column grid of day cards, rows with a check, a time and a goal) never changes; what changes is the material it is made of, chosen in Settings › Appearance and carried on the root as `data-look`. **Clean** is the default and the incumbent: warm paper, thin rules, a serif numeral on each day, an italic serif for the intention. **Modern** is the challenger built on 2026-09-13: a deep cool-neutral ground, cards as tonal surfaces with no borders or rules, one grotesk face, today lifted with a film grain and a real shadow while the other days recede by surface value and a step of text tone. Modern is dark-first with a light rendition; Clean is light-first with a dark rendition. Both accept the same six accent swatches plus a custom hex, and the same light / auto / dark theme switch.
+WeekPilot is one planner with two skins. The markup of the week (a sidebar rail, a cover and title band, a ten-column grid of day cards, rows with a check, a time and a goal) never changes; what changes is the material it is made of, chosen in Settings › Appearance and carried on the root as `data-look`. **Clean** is the default and the incumbent: warm paper, thin rules, a serif numeral on each day, an italic serif for the intention. **Modern** is the challenger built on 2026-09-13: a deep cool-neutral ground, cards as tonal surfaces with no borders or rules, one grotesk face, today lifted with a film grain and a real shadow while the other days recede by surface value and a step of text tone. Modern is dark-first with a light rendition; Clean is light-first with a dark rendition. Both accept the same six accent swatches plus a custom hex, and the same light / auto / dark theme switch.
 
 Density is moderate and legible: 13.5–14px rows, 14–16px gutters, cards that reach 270px tall on a laptop and stack single-column on a phone. Nothing in either skin is decorative for its own sake; the cover photo is the only imagery, and the only colour that is not the accent comes from content (the calendar tint on event rows, the goal's hue on its chip). The brand mark (three rounded diamonds with a burst cut-out, drawn in the accent) sits in the rail under both looks.
 

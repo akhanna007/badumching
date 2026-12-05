@@ -43,7 +43,7 @@ export function HandoffSheet() {
       {stage === 'ready' && (
         <>
           <p className="handoff-text">
-            If you use badumching from your Home Screen, hand this sign-in to it: copy the code, open the app, tap{' '}
+            If you use WeekPilot from your Home Screen, hand this sign-in to it: copy the code, open the app, tap{' '}
             <strong>Sign in</strong> and paste it there.
           </p>
           <div className="handoff-actions">
