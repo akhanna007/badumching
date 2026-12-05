@@ -235,7 +235,9 @@ export function TodoSection({ title, meta, date, hint, blocks, loc, className, c
       {(title !== undefined || meta || date) && (
         <header className="day-head">
           <div className="day-title">
-            <span className="day-name">{title}</span>
+            <span className="day-name" role="heading" aria-level={2}>
+              {title}
+            </span>
             {meta && <span className="day-meta">{meta}</span>}
             {loadLabel && (
               <span className="day-meta day-load-label" title={loadTitle}>

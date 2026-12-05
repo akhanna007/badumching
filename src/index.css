@@ -7,8 +7,9 @@
   --panel: #edeae3;
   --surface: #fffdf9;
   --text: #1c1a16;
-  --muted: #78746a;
-  --faint: #aca89d;
+  /* Muted text passes WCAG AA (5:1) on the page; faint hints stay quieter but clear 3.5:1. */
+  --muted: #6b675e;
+  --faint: #857f74;
   --border: #e5e1d8;
   --border-strong: #d2cdc1;
   --shadow: 0 1px 2px rgb(28 26 22 / 4%), 0 2px 8px rgb(28 26 22 / 4%);
@@ -50,7 +51,7 @@
     --surface: #1e1c19;
     --text: #ece8df;
     --muted: #9a958a;
-    --faint: #625d54;
+    --faint: #857f75;
     --border: #2a2823;
     --border-strong: #38352e;
     --shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
@@ -66,7 +67,7 @@
   --surface: #1e1c19;
   --text: #ece8df;
   --muted: #9a958a;
-  --faint: #625d54;
+  --faint: #857f75;
   --border: #2a2823;
   --border-strong: #38352e;
   --shadow: inset 0 1px 0 rgb(255 255 255 / 4%);
@@ -393,6 +394,12 @@ input {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 18px;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex], [contenteditable='true']):focus-visible {
+  /* A fallback ring for keyboard users; components with their own focus style keep it. */
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .view-heading {
@@ -905,6 +912,20 @@ dialog.palette-overlay::backdrop {
 }
 
 .day-card.today .day-name { color: var(--accent); }
+
+/* A plain-word marker on today's card, so it reads at a glance and to a screen reader. */
+.day-card.today .day-name::after {
+  content: 'Today';
+  margin-left: 7px;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: color-mix(in oklab, var(--accent) 55%, var(--text));
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  vertical-align: 1px;
+}
 
 .day-meta {
   font-size: 11.5px;
