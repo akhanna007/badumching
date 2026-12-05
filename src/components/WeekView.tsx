@@ -9,6 +9,7 @@ import { useDismiss } from './dismiss'
 import { Intention } from './Intention'
 import { ScreenshotImport, type ScreenshotHandle } from './ScreenshotImport'
 import { WeekGrid } from './WeekGrid'
+import { GOALS_COVER } from '../goalsBanner'
 
 const PROVIDER: Record<CalendarProvider, string> = { google: 'Google', outlook: 'Outlook' }
 
@@ -83,6 +84,7 @@ export function WeekView() {
           onCover={setCover}
           onPos={setCoverPos}
           onHide={() => setCoverHidden(true)}
+          goalsOption
         />
       )}
       <header className={'view-head week-head' + (early ? ' early stacked' : message ? ' stacked' : '')}>
@@ -193,7 +195,12 @@ export function WeekView() {
                     <button role="menuitem" onClick={() => pick(() => coverRef.current?.unsplash())()}>
                       Pick from Unsplash
                     </button>
-                    {settings.cover && (
+                    {settings.cover !== GOALS_COVER && (
+                      <button role="menuitem" onClick={pick(() => setCover(GOALS_COVER))}>
+                        Goals banner
+                      </button>
+                    )}
+                    {settings.cover && settings.cover !== GOALS_COVER && (
                       <button role="menuitem" onClick={() => pick(() => coverRef.current?.reposition())()}>
                         Reposition
                       </button>

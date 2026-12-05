@@ -5,6 +5,8 @@ import { trackUnsplashUse } from '../unsplash'
 import { UnsplashPicker } from './UnsplashPicker'
 import { useDismiss } from './dismiss'
 import { COVER, optimizeImage } from '../images'
+import { GOALS_COVER } from '../goalsBanner'
+import { GoalsBanner } from './GoalsBanner'
 
 interface Props {
   cover?: string
@@ -17,6 +19,8 @@ interface Props {
   onPos(pos: number): void
   /** Hide the banner entirely; the view offers an "Add cover" button to undo. */
   onHide(): void
+  /** Offer the goals banner (the week's cover only). */
+  goalsOption?: boolean
 }
 
 export interface CoverHandle {
@@ -28,7 +32,10 @@ export interface CoverHandle {
 
 /** Page cover: accent gradient placeholder, upload, Unsplash, reposition-by-drag, remove. The
  *  actions live in a ⋯ menu that appears on hover, and a view can drive them through the ref. */
-export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos, onHide, ref }: Props & { ref?: Ref<CoverHandle> }) {
+export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos, onHide, goalsOption, ref }: Props & { ref?: Ref<CoverHandle> }) {
+  // The goals banner is drawn, not a photo: no background image, no crop, no credit.
+  const drawn = cover === GOALS_COVER
+  const photo = cover && !drawn ? cover : undefined
   const unsplashKey = useStore((s) => s.data.settings.unsplashKey)
   const fileRef = useRef<HTMLInputElement>(null)
   const [unsplashOpen, setUnsplashOpen] = useState(false)
@@ -61,9 +68,9 @@ export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos
   return (
     <div
       className={
-        'cover' + (cover ? '' : ' placeholder') + (repositioning ? ' repositioning' : '') + (busy ? ' busy' : '')
+        'cover' + (cover ? '' : ' placeholder') + (drawn ? ' goals-cover' : '') + (repositioning ? ' repositioning' : '') + (busy ? ' busy' : '')
       }
-      style={cover ? { backgroundImage: `url(${cover})`, backgroundPositionY: `${pos}%` } : undefined}
+      style={photo ? { backgroundImage: `url(${photo})`, backgroundPositionY: `${pos}%` } : undefined}
       onPointerDown={(e) => {
         if (!repositioning) return
         drag.current = { startY: e.clientY, startPos: pos, height: e.currentTarget.clientHeight }
@@ -79,8 +86,9 @@ export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos
         drag.current = null
       }}
     >
+      {drawn && <GoalsBanner />}
       {repositioning && <span className="cover-hint">Drag to reposition</span>}
-      {cover && credit && !repositioning && (
+      {photo && credit && !repositioning && (
         <a
           className="cover-credit"
           href={credit.url}
@@ -129,7 +137,12 @@ export function Cover({ cover, pos: savedPos, credit, searchHint, onCover, onPos
                 <button role="menuitem" onClick={pick(() => setUnsplashOpen(true))}>
                   Pick from Unsplash
                 </button>
-                {cover && (
+                {goalsOption && !drawn && (
+                  <button role="menuitem" onClick={pick(() => onCover(GOALS_COVER))}>
+                    Goals banner
+                  </button>
+                )}
+                {photo && (
                   <button role="menuitem" onClick={pick(() => setDraftPos(savedPos))}>
                     Reposition
                   </button>
