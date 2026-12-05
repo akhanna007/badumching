@@ -8,7 +8,7 @@
   height: auto;
   min-height: 180px;
   background: var(--surface);
-  overflow: hidden;
+  /* No overflow clip: the cover's ⋯ menu opens below the banner and must not be cut off. */
 }
 
 /* A flat banner needs no photo shade. */
