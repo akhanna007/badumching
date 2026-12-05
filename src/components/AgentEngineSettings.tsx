@@ -47,6 +47,14 @@ export function AgentEngineSettings() {
             value={custom.apiKey}
             onChange={(e) => setCustom({ apiKey: e.target.value })}
           />
+          <label className="agent-check">
+            <input type="checkbox" checked={!!custom.viaServer} onChange={(e) => setCustom({ viaServer: e.target.checked })} />
+            Send through this site’s server
+          </label>
+          <p className="field-help">
+            Turn on if the endpoint refuses calls from the browser (a CORS error). Your key is forwarded, never stored. Works for
+            Azure AI and Gemini endpoints.
+          </p>
           <p className="field-help">
             Any OpenAI-compatible endpoint, such as Azure AI Foundry. Saves as you type, in this browser only and apart from your
             planner, so sync never uploads it.

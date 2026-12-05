@@ -7,6 +7,7 @@ import { useDismiss } from './dismiss'
 import { isEnter } from '../keys'
 import { useAgentSettings } from '../ai/settings'
 import { AgentChat } from '../ai/agentChat'
+import { Markdown } from '../ai/markdown'
 
 /** Things to try, each one a tool the page offers. */
 const TRY = [
@@ -87,7 +88,11 @@ function Message({ m, undoable, onUndo }: { m: ChatMessage; undoable: boolean; o
     )
   }
   if (m.role === 'user') return <div className="assistant-msg user">{m.text}</div>
-  return <p className="assistant-msg model">{m.text}</p>
+  return (
+    <div className="assistant-msg model">
+      <Markdown text={m.text} />
+    </div>
+  )
 }
 
 /**

@@ -1,0 +1,35 @@
+/* Formatted model replies in the assistant panel. The message itself keeps pre-wrap for plain text; here the blocks do the spacing. */
+.assistant-md {
+  white-space: normal;
+}
+
+.assistant-md p,
+.assistant-md ul,
+.assistant-md ol {
+  margin: 0 0 8px;
+}
+
+.assistant-md > :last-child {
+  margin-bottom: 0;
+}
+
+.assistant-md ul,
+.assistant-md ol {
+  padding-left: 20px;
+}
+
+.assistant-md li + li {
+  margin-top: 2px;
+}
+
+.assistant-md strong {
+  font-weight: 600;
+}
+
+.assistant-md code {
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}

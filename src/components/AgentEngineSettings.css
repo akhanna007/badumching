@@ -5,3 +5,16 @@
 .agent-engine > label:first-child {
   margin-top: 0;
 }
+
+/* The checkbox row reads as a sentence, not as a field heading. */
+.agent-engine label.agent-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--text);
+  cursor: pointer;
+}
