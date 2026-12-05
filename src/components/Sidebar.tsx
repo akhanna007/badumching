@@ -608,6 +608,7 @@ export function Sidebar() {
   const openView = useStore((s) => s.setView)
   const currentView = useStore((s) => s.view)
   const setDayHours = useStore((s) => s.setDayHours)
+  const setName = useStore((s) => s.setName)
   const setDoneToTop = useStore((s) => s.setDoneToTop)
   const setHideMeetingTimes = useStore((s) => s.setHideMeetingTimes)
   const panelRequest = useStore((s) => s.panelRequest)
@@ -811,6 +812,21 @@ export function Sidebar() {
               )}
             </div>
           )}
+          <div className="settings-group">
+            <label className="panel-title" htmlFor="settings-name">
+              Your name
+            </label>
+            <input
+              id="settings-name"
+              className="name-input"
+              type="text"
+              autoComplete="given-name"
+              maxLength={40}
+              placeholder="For the greeting and the assistant"
+              defaultValue={settings.name ?? ''}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
           <div className="settings-group">
             <div className="panel-title">Help</div>
             <button

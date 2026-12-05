@@ -106,6 +106,7 @@ export function Assistant() {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
   const geminiKey = useStore((s) => s.data.settings.geminiKey)
+  const name = useStore((s) => s.data.settings.name)
   const historyHas = useStore((s) => s.historyHas)
   const historySince = useStore((s) => s.historySince)
   const undo = useStore((s) => s.undo)
@@ -340,7 +341,7 @@ export function Assistant() {
             <>
               <div className="assistant-hero">
                 <Orb size={168} mode={mode} voice={voice} halo />
-                <h2>Say it or type it.</h2>
+                <h2>{name ? `Hi ${name}, say it or type it.` : 'Say it or type it.'}</h2>
                 <p>It works the page the way you would.</p>
               </div>
               <div className="assistant-try">

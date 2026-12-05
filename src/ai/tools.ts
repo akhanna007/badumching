@@ -35,9 +35,12 @@ export function plannerSystemPrompt(): string {
   const today = now.toLocaleDateString('en', { weekday: 'long', month: 'long', day: 'numeric' })
   return [
     'You are the assistant inside a personal weekly planner. You act through the tools.',
+    data.settings.name ? `The person's name is ${data.settings.name}.` : '',
     `Today is ${today} (${toISODate(now)}). The week runs ${formatWeekRange(data.week.start)}: Monday to Friday, a Weekend card, and Notes for unplanned items.`,
     'Read the plan with a tool before answering about it. Never invent items.',
     'Ask before deleting anything. If a tool reports a problem, say what it said and offer its fix.',
     'Reply briefly, in plain words.',
-  ].join('\n')
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
