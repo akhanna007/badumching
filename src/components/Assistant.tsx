@@ -5,6 +5,8 @@ import { AssistantSettings } from './AssistantSettings'
 import { Orb, type OrbMode } from './Orb'
 import { useDismiss } from './dismiss'
 import { isEnter } from '../keys'
+import { useAgentSettings } from '../ai/settings'
+import { AgentChat } from '../ai/agentChat'
 
 /** Things to try, each one a tool the page offers. */
 const TRY = [
@@ -117,6 +119,10 @@ export function Assistant() {
   /** Asked, and nothing back yet. */
   const [pending, setPending] = useState(false)
 
+  // With the Custom engine, typing goes through our agent loop (src/ai); voice stays on Gemini Live.
+  const loop = useAgentSettings((s) => s.engine) === 'custom'
+  const [agentChat] = useState(() => new AgentChat())
+
   const clientRef = useRef<GeminiLiveClient | null>(null)
   // The same session, as rendering sees it: the ref is for the handlers, which need it at once.
   const [session, setSession] = useState<GeminiLiveClient | null>(null)
@@ -174,6 +180,11 @@ export function Assistant() {
   }
 
   const ask = (text: string) => {
+    if (loop) {
+      setPending(true)
+      void agentChat.send(text, (m) => setMessages((prev) => [...prev, m])).finally(() => setPending(false))
+      return
+    }
     const c = client()
     if (!c) return
     c.sendText(text)
@@ -213,6 +224,7 @@ export function Assistant() {
   const clearHistory = () => {
     const wasListening = micOn
     endSession()
+    agentChat.reset()
     setMessages([])
     if (wasListening) void client()?.startMic()
   }
@@ -224,7 +236,11 @@ export function Assistant() {
 
   const live = status === 'connecting' || status === 'ready'
   const mode: OrbMode = status === 'connecting' || pending ? 'thinking' : modelDraft ? 'speaking' : micOn ? 'listening' : 'idle'
-  const statusLabel = !geminiKey
+  const statusLabel = loop && !live && !micOn
+    ? pending
+      ? 'Thinking'
+      : 'Ready · Custom engine'
+    : !geminiKey
     ? 'Not set up'
     : status === 'error'
       ? 'Connection problem'
@@ -357,7 +373,7 @@ export function Assistant() {
         </div>
 
         <footer className="assistant-dock">
-          {geminiKey ? (
+          {geminiKey || loop ? (
             <div className="assistant-input-row">
               <input
                 ref={inputRef}

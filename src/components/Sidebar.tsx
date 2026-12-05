@@ -12,6 +12,7 @@ import { useSync, type SyncStatus } from '../sync'
 import { applyDefaultPageCover } from '../unsplash'
 import { DEFAULT_DAY_HOURS } from '../capacity'
 import { isEnter } from '../keys'
+import { useAgentSettings } from '../ai/settings'
 
 export const ACCENTS = [
   { id: 'iris', color: '#5b5bd6' },
@@ -599,6 +600,7 @@ export function Sidebar() {
   const { slot: treeSlot, dropProps: treeDrop } = useRowDrop(undefined, ':scope > .nav-item, :scope > .side-folder')
   const archive = useStore((s) => s.data.archive)
   const settings = useStore((s) => s.data.settings)
+  const agentEngine = useAgentSettings((s) => s.engine)
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
   const setLook = useStore((s) => s.setLook)
@@ -940,8 +942,8 @@ export function Sidebar() {
           <Icon name="sparkles" />
           <span className="nav-text">Voice &amp; chat</span>
           <span className="cal-provider">
-            <span className={'cal-dot' + (settings.geminiKey ? ' on' : '')} />
-            {settings.geminiKey ? 'Gemini' : 'Off'}
+            <span className={'cal-dot' + (settings.geminiKey || agentEngine === 'custom' ? ' on' : '')} />
+            {agentEngine === 'custom' ? (settings.geminiKey ? 'Gemini · Custom' : 'Custom') : settings.geminiKey ? 'Gemini' : 'Off'}
           </span>
         </button>
           </div>
