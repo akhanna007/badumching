@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useStore } from '../store'
 import { Modal } from './Modal'
 import { AgentEngineSettings } from './AgentEngineSettings'
+import { GeminiKeySteps } from '../ai/geminiHelp'
 
 /** Voice & chat setup: the model behind it is Gemini, so its key goes here and stays on this device. */
 export function AssistantSettings({ onClose }: { onClose: () => void }) {
@@ -32,6 +33,10 @@ export function AssistantSettings({ onClose }: { onClose: () => void }) {
             </a>
             . It is stored in this browser only and never uploaded to the cloud database.
           </p>
+          <details className="gemini-help" open={!geminiKey}>
+            <summary>How to get a free key (about 2 minutes)</summary>
+            <GeminiKeySteps />
+          </details>
         </div>
 
         <AgentEngineSettings />

@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { TOOL_SPECS } from '../webmcp'
 import { useStore, type View } from '../store'
+import { GeminiSetupGuide } from '../ai/geminiHelp'
 
 /** Example prompts, grouped the way the tools are; a tool nobody wrote an example for still gets listed. */
 interface Group {
@@ -321,10 +322,16 @@ export function GuideView() {
       </header>
 
       <nav className="guide-nav" aria-label="Sections">
+        <a href="#guide-setup">Setting up the assistant</a>
         <a href="#guide-goals">How goals work</a>
         <a href="#guide-prompts">Prompts available</a>
         <a href="#guide-special">Special prompts</a>
       </nav>
+
+      <section id="guide-setup" className="day-card big-list guide-section">
+        <h2 className="guide-h">Setting up the assistant</h2>
+        <GeminiSetupGuide />
+      </section>
 
       <section id="guide-goals" className="day-card big-list guide-section">
         <h2 className="guide-h">How goals work</h2>
