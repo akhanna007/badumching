@@ -27,6 +27,7 @@ import { meetingMinutes } from './capacity'
 import { textLength } from './text'
 import { settleDone } from './order'
 import { PLATFORMS_FIELD, STATUS_FIELD } from './social'
+import { GOALS_COVER } from './goalsBanner'
 
 /** A button on a notice, e.g. reloading into a new version. */
 export interface NoticeAction {
@@ -207,8 +208,8 @@ export function defaultData(): AppData {
     ],
     folders: [],
     routines: [],
-    // The week opens under a night-sky badlands photo, cropped near its lower third.
-    settings: { accent: '#5b979f', theme: 'system', cover: '/covers/week.jpg', coverPos: 73 },
+    // The week opens under the goals banner; the photo is still a pick away in the cover menu.
+    settings: { accent: '#5b979f', theme: 'system', cover: GOALS_COVER },
   }
 }
 
