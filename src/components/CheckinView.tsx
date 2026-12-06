@@ -18,6 +18,8 @@ export function CheckinBody({ list }: { list: List }) {
   const [editing, setEditing] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [added, setAdded] = useState<string | null>(null)
+  // Open on a new page; decided once, so it doesn't snap shut mid-way through the first answer.
+  const [whyOpen] = useState(() => (list.checkins ?? []).length === 0)
   const weekStart = useStore((s) => s.data.week.start)
   const setAnswer = useStore((s) => s.setCheckinAnswer)
   const setQuestionText = useStore((s) => s.setQuestionText)
@@ -55,6 +57,35 @@ export function CheckinBody({ list }: { list: List }) {
 
   return (
     <div className="checkin">
+      <details className="ci-why" open={whyOpen}>
+        <summary>
+          <span className="ci-why-lede">A few honest minutes at the end of the day turn what happened into what you learn.</span>
+          <span className="ci-why-toggle">Why this works</span>
+        </summary>
+        <div className="ci-why-body">
+          <ul>
+            <li>
+              <strong>It clears your head.</strong> Once the day is written down, you stop replaying it at night.
+            </li>
+            <li>
+              <strong>Reflection is how experience becomes learning.</strong> Studies of end-of-day reflection find that people
+              who write about their day improve faster than those who just keep going.
+            </li>
+            <li>
+              <strong>Deciding tomorrow tonight helps you follow through.</strong> A plan made the evening before is far more
+              likely to happen, and “Add to tomorrow” puts it straight on your week.
+            </li>
+          </ul>
+          <p className="ci-why-head">Getting the most from it</p>
+          <ul>
+            <li>One line per question is enough. Aim for five minutes.</li>
+            <li>Write facts, not verdicts: “skipped the gym after a late meeting”, not “I’m lazy”.</li>
+            <li>Turn “could have done better” into a next step.</li>
+            <li>Same time each evening. Missed a day? Just pick up again.</li>
+          </ul>
+        </div>
+      </details>
+
       <div className="ci-top">
         <div className="ci-date">
           <button className="ci-step" aria-label="Previous day" onClick={() => setDate(addDays(date, -1))}>
