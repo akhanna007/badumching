@@ -1,9 +1,10 @@
 import { useAgentSettings, type Engine } from '../ai/settings'
+import { providerName } from '../ai/chooseConfig'
 import './AgentEngineSettings.css'
 
 const ENGINES: { id: Engine; label: string }[] = [
   { id: 'gemini', label: 'Gemini' },
-  { id: 'custom', label: 'Custom (OpenAI-compatible)' },
+  { id: 'custom', label: 'Azure or other' },
 ]
 
 /** Which model our agent loop uses. Saves as you type, to this browser only. */
@@ -12,7 +13,7 @@ export function AgentEngineSettings() {
 
   return (
     <div className="field agent-engine">
-      <label>Chat engine (agent loop)</label>
+      <label>Typed chat uses</label>
       <div className="theme-seg" role="group" aria-label="Chat engine">
         {ENGINES.map((e) => (
           <button key={e.id} className={engine === e.id ? 'active' : ''} onClick={() => setEngine(e.id)}>
@@ -20,6 +21,11 @@ export function AgentEngineSettings() {
           </button>
         ))}
       </div>
+      <p className="agent-note">
+        Typing in the assistant goes to{' '}
+        <strong>{engine === 'gemini' ? 'Gemini' : `${providerName(custom.baseUrl)}${custom.model.trim() ? ` (${custom.model.trim()})` : ''}`}</strong>. Voice always
+        uses Gemini Live.
+      </p>
 
       {engine === 'custom' && (
         <>

@@ -6,6 +6,7 @@ import { JournalBody } from './JournalView'
 import { BoardBody } from './BoardView'
 import { GanttBody, GanttNotes } from './GanttView'
 import { SocialBody } from './SocialView'
+import { CheckinBody } from './CheckinView'
 import { DocToolbar } from './DocToolbar'
 import { holdsGoal, isGoalsList, weekAlignment } from '../goals'
 import { pageCounts } from '../social'
@@ -18,6 +19,7 @@ const KIND_LABEL: Record<PageKind, string> = {
   board: 'Board',
   gantt: 'Gantt',
   social: 'Social',
+  checkin: 'Check-in',
 }
 
 /** "5 ideas · 3 drafts · 18 posts": ideas and drafts wherever they sit, posts meant to go out. */
@@ -126,6 +128,8 @@ export function ListView({ listId }: { listId: string }) {
                       ? [(list.tasks ?? []).length, 'tasks']
                       : kind === 'social'
                         ? [Object.values(list.schedule ?? {}).reduce((n, b) => n + b.length, 0), 'posts']
+                        : kind === 'checkin'
+                          ? [(list.checkins ?? []).length, 'check-ins']
                         : [list.items.length + dated.length, 'items']
               if (confirm(`Delete “${list.name}” and its ${count} ${what}?`)) {
                 deleteList(list.id)
@@ -148,6 +152,8 @@ export function ListView({ listId }: { listId: string }) {
         </>
       ) : kind === 'social' ? (
         <SocialBody list={list} />
+      ) : kind === 'checkin' ? (
+        <CheckinBody list={list} />
       ) : (
         <>
           <DocToolbar list={list} />

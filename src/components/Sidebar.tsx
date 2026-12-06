@@ -13,6 +13,7 @@ import { applyDefaultPageCover } from '../unsplash'
 import { DEFAULT_DAY_HOURS } from '../capacity'
 import { isEnter } from '../keys'
 import { useAgentSettings } from '../ai/settings'
+import { providerName } from '../ai/chooseConfig'
 
 export const ACCENTS = [
   { id: 'iris', color: '#5b5bd6' },
@@ -363,12 +364,12 @@ function NavItem({
 }
 
 const pageIcon = (kind: PageKind | undefined): IconName =>
-  kind === 'journal' ? 'journal' : kind === 'board' ? 'board' : kind === 'gantt' ? 'gantt' : kind === 'social' ? 'social' : 'doc'
+  kind === 'journal' || kind === 'checkin' ? 'journal' : kind === 'board' ? 'board' : kind === 'gantt' ? 'gantt' : kind === 'social' ? 'social' : 'doc'
 
 function PageRow({ page }: { page: List }) {
   const kind = page.kind ?? 'doc'
   const dropLoc: Loc | undefined =
-    kind === 'journal' || kind === 'gantt'
+    kind === 'journal' || kind === 'gantt' || kind === 'checkin'
       ? undefined
       : kind === 'board'
         ? page.columns?.length
@@ -474,6 +475,7 @@ type PanelKind = PageKind | 'folder'
 const PANEL_KINDS: { id: PanelKind; icon: IconName; label: string; desc: string }[] = [
   { id: 'doc', icon: 'doc', label: 'Page', desc: 'Write freely: text, lists & to-dos' },
   { id: 'journal', icon: 'journal', label: 'Journal', desc: 'Dated entries from a template' },
+  { id: 'checkin', icon: 'journal', label: 'Daily check-in', desc: 'The same questions, answered each evening' },
   { id: 'board', icon: 'board', label: 'Board', desc: 'Kanban columns & cards' },
   { id: 'gantt', icon: 'gantt', label: 'Gantt', desc: 'Tasks on a timeline' },
   { id: 'social', icon: 'social', label: 'Social', desc: 'Ideas and drafts over the month ahead' },
@@ -601,6 +603,7 @@ export function Sidebar() {
   const archive = useStore((s) => s.data.archive)
   const settings = useStore((s) => s.data.settings)
   const agentEngine = useAgentSettings((s) => s.engine)
+  const chatProvider = useAgentSettings((s) => providerName(s.custom.baseUrl))
   const setAccent = useStore((s) => s.setAccent)
   const setTheme = useStore((s) => s.setTheme)
   const setLook = useStore((s) => s.setLook)
@@ -957,9 +960,12 @@ export function Sidebar() {
         <button className="nav-item quiet cal-link" onClick={() => setGeminiOpen(true)}>
           <Icon name="sparkles" />
           <span className="nav-text">Voice &amp; chat</span>
-          <span className="cal-provider">
+          <span
+            className="cal-provider"
+            title={`Voice: ${settings.geminiKey ? 'Gemini' : 'off'} · Typed chat: ${agentEngine === 'custom' ? chatProvider : settings.geminiKey ? 'Gemini' : 'off'}`}
+          >
             <span className={'cal-dot' + (settings.geminiKey || agentEngine === 'custom' ? ' on' : '')} />
-            {agentEngine === 'custom' ? (settings.geminiKey ? 'Gemini · Custom' : 'Custom') : settings.geminiKey ? 'Gemini' : 'Off'}
+            {agentEngine === 'custom' ? (settings.geminiKey ? `Gemini · ${chatProvider}` : chatProvider) : settings.geminiKey ? 'Gemini' : 'Off'}
           </span>
         </button>
           </div>
