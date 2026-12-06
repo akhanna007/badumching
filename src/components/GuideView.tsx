@@ -323,6 +323,7 @@ export function GuideView() {
 
       <nav className="guide-nav" aria-label="Sections">
         <a href="#guide-setup">Setting up the assistant</a>
+        <a href="#guide-checkin">Daily check-in</a>
         <a href="#guide-goals">How goals work</a>
         <a href="#guide-prompts">Prompts available</a>
         <a href="#guide-special">Special prompts</a>
@@ -331,6 +332,56 @@ export function GuideView() {
       <section id="guide-setup" className="day-card big-list guide-section">
         <h2 className="guide-h">Setting up the assistant</h2>
         <GeminiSetupGuide />
+      </section>
+
+      <section id="guide-checkin" className="day-card big-list guide-section">
+        <h2 className="guide-h">Daily check-in</h2>
+        <p>
+          A few honest minutes at the end of the day. The same questions every evening, all on one page: what went
+          well, what could have gone better, and what you want to do tomorrow. Writing the day down clears your
+          head, looking back is how experience turns into learning, and deciding tomorrow tonight makes it far more
+          likely to happen.
+        </p>
+        <ul className="guide-list">
+          <li>
+            <b>Start one.</b> In the sidebar, <b>New page</b> › <b>Daily check-in</b>, give it a name (for example
+            “What did I do today”) and press Create. It comes with six questions.
+          </li>
+          <li>
+            <b>Answer.</b> Type under each question. Everything saves as you type, nothing is required, and one
+            line is plenty. Aim for five minutes.
+          </li>
+          <li>
+            <b>Another day.</b> The ‹ › arrows beside the date move between days, so a missed evening can be
+            filled in the next morning. Click any dot in the streak to jump to that day.
+          </li>
+          <li>
+            <b>Streak.</b> The number counts days in a row with a check-in; the dots show the last four weeks.
+            Today still to come doesn’t break it, and a missed day just starts a new run.
+          </li>
+          <li>
+            <b>Tomorrow, onto the week.</b> Under “What do I want to do tomorrow?”, write one thing per line
+            (<kbd>-</kbd>, <kbd>•</kbd> or <kbd>1.</kbd> are fine). <b>Add to Thursday</b> (or whichever day is
+            next) turns each line into a to-do on that card. On a Sunday they go to Notes, where next week picks
+            them up. Undo takes them back.
+          </li>
+          <li>
+            <b>Your own questions.</b> <b>Edit questions</b> lets you rename, add or remove them. Removing a
+            question keeps the answers you already gave; they just stop showing.
+          </li>
+          <li>
+            <b>Looking back.</b> Past check-ins are listed under the form, newest first, with only the questions
+            you answered. Click a date to open that day.
+          </li>
+          <li>
+            <b>Keep it kind.</b> Write facts, not verdicts: “skipped the gym after a late meeting”, not “I’m lazy”.
+            Turn “could have done better” into a next step.
+          </li>
+          <li>
+            <b>Everywhere.</b> Check-ins sync like the rest of the planner when you’re signed in, and two devices
+            writing the same day end up in one check-in.
+          </li>
+        </ul>
       </section>
 
       <section id="guide-goals" className="day-card big-list guide-section">

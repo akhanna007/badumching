@@ -6,6 +6,10 @@ A weekly planner with an AI assistant that acts for you: tell it what you need, 
 
 WeekPilot is a fork of [badumching](https://github.com/sdras/badumching) by Sarah Drasner, used under the Apache License 2.0 (see `LICENSE`). This fork adds the provider-agnostic agent loop, the Custom AI engine, the server proxy, the goals banner, the day progress bar and the Gemini setup guide, and renames the app.
 
+## Daily check-in
+
+A page type for a short evening reflection: **New page › Daily check-in**. The same questions every day on one page (what went well, what could have gone better, what to do tomorrow), saved as you type. A streak and four weeks of dots keep the habit visible, past check-ins are listed below, and each line under "What do I want to do tomorrow?" can be added as a to-do on tomorrow's card in one click. Questions are editable. The in-app guide (Settings › How this works) explains each part.
+
 ## Sync with Supabase (optional)
 
 Out of the box everything lives in this browser's localStorage. To keep the planner the same across devices:
