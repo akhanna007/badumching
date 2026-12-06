@@ -58,6 +58,7 @@ const KIND_LABEL: Record<NonNullable<List['kind']>, string> = {
   board: 'Board',
   gantt: 'Gantt',
   social: 'Social',
+  checkin: 'Check-in',
 }
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/
@@ -132,7 +133,7 @@ export function buildIndex(data: AppData): Entry[] {
       where: folder ? `${KIND_LABEL[kind]} · ${folder}` : KIND_LABEL[kind],
       section: 'Pages',
       weight: 85,
-      icon: kind === 'doc' || kind === 'list' ? 'page' : kind,
+      icon: kind === 'doc' || kind === 'list' ? 'page' : kind === 'checkin' ? 'journal' : kind,
       view: { name: 'list', listId: l.id },
     })
   }

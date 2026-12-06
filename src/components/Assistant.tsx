@@ -6,6 +6,7 @@ import { Orb, type OrbMode } from './Orb'
 import { useDismiss } from './dismiss'
 import { isEnter } from '../keys'
 import { useAgentSettings } from '../ai/settings'
+import { providerName } from '../ai/chooseConfig'
 import { AgentChat } from '../ai/agentChat'
 import { Markdown } from '../ai/markdown'
 
@@ -127,6 +128,7 @@ export function Assistant() {
 
   // With the Custom engine, typing goes through our agent loop (src/ai); voice stays on Gemini Live.
   const loop = useAgentSettings((s) => s.engine) === 'custom'
+  const chatLabel = useAgentSettings((s) => `${providerName(s.custom.baseUrl)}${s.custom.model.trim() ? ` · ${s.custom.model.trim()}` : ''}`)
   const [agentChat] = useState(() => new AgentChat())
 
   const clientRef = useRef<GeminiLiveClient | null>(null)
@@ -245,7 +247,7 @@ export function Assistant() {
   const statusLabel = loop && !live && !micOn
     ? pending
       ? 'Thinking'
-      : 'Ready · Custom engine'
+      : `Ready · typing uses ${chatLabel}`
     : !geminiKey
     ? 'Not set up'
     : status === 'error'

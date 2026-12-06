@@ -114,7 +114,25 @@ export interface Week {
   intention?: string
 }
 
-export type PageKind = 'list' | 'doc' | 'journal' | 'board' | 'gantt' | 'social'
+export type PageKind = 'list' | 'doc' | 'journal' | 'board' | 'gantt' | 'social' | 'checkin'
+
+/** A daily check-in question. */
+export interface CheckinQuestion {
+  id: string
+  text: string
+  /** Placeholder shown in an empty answer. */
+  hint?: string
+  /** Its answer's lines can be added as to-dos on tomorrow's card. */
+  tomorrow?: boolean
+}
+
+/** One day's check-in: answers keyed by question id. The id is derived from the date (src/checkin.ts). */
+export interface Checkin {
+  id: string
+  /** ISO date (yyyy-mm-dd). */
+  date: string
+  answers: Record<string, string>
+}
 
 export interface JournalEntry {
   id: string
@@ -153,6 +171,10 @@ export interface List {
   entries?: JournalEntry[]
   /** Journal pages: blocks that seed each new entry. */
   template?: Block[]
+  /** Check-in pages: the questions asked each day. */
+  questions?: CheckinQuestion[]
+  /** Check-in pages: one per date, newest first. */
+  checkins?: Checkin[]
   /** Board pages: kanban columns. */
   columns?: BoardColumn[]
   /** Board pages: the editable card template — fields every card shows. */

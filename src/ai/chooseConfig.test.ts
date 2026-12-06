@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { chooseConfig } from './chooseConfig'
+import { chooseConfig, providerName } from './chooseConfig'
 
 const empty = { baseUrl: '', model: '', apiKey: '' }
 const custom = { baseUrl: ' https://r.openai.azure.com/openai/v1 ', model: 'gpt-4.1-mini', apiKey: 'tok ' }
@@ -23,5 +23,16 @@ describe('chooseConfig', () => {
 
   it('names every missing custom field', () => {
     expect(chooseConfig('custom', { ...empty, model: 'x' }, 'g-key')).toEqual({ missing: expect.stringMatching(/endpoint, API key/) })
+  })
+})
+
+describe('providerName', () => {
+  it('names the provider from the endpoint host', () => {
+    expect(providerName('https://weekpilotai-resource.services.ai.azure.com/openai/v1')).toBe('Azure')
+    expect(providerName('https://x.openai.azure.com/openai/v1')).toBe('Azure')
+    expect(providerName('https://generativelanguage.googleapis.com/v1beta/openai')).toBe('Gemini')
+    expect(providerName('https://api.openai.com/v1')).toBe('OpenAI')
+    expect(providerName('https://example.com/v1')).toBe('Custom')
+    expect(providerName('')).toBe('Custom')
   })
 })

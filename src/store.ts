@@ -29,6 +29,7 @@ import { settleDone } from './order'
 import { PLATFORMS_FIELD, STATUS_FIELD } from './social'
 import { GOALS_COVER } from './goalsBanner'
 import { cleanName } from './personal'
+import { DEFAULT_QUESTIONS, checkinId } from './checkin'
 
 /** A button on a notice, e.g. reloading into a new version. */
 export interface NoticeAction {
@@ -179,6 +180,8 @@ export function newList(name: string, kind: PageKind = 'doc'): List {
             },
           ],
         }
+      : kind === 'checkin'
+        ? { questions: DEFAULT_QUESTIONS.map((q) => ({ ...q, id: uid() })), checkins: [] }
       : kind === 'board'
         ? seedBoard()
         : kind === 'social'
@@ -503,6 +506,13 @@ interface Store {
   setPageCoverPos(listId: string, coverPos: number): void
   /** Journal: create an entry dated today, seeded from the page's template. */
   addJournalEntry(listId: string): void
+  /** Check-in pages: set one answer for a date, starting that day's check-in if needed. */
+  setCheckinAnswer(listId: string, date: string, questionId: string, text: string): void
+  /** Check-in pages: rename a question; blank text is kept so it can be retyped. */
+  setQuestionText(listId: string, questionId: string, text: string): void
+  addQuestion(listId: string): void
+  /** Removes the question; answers already given to it stay in their check-ins, unseen. */
+  removeQuestion(listId: string, questionId: string): void
   updateEntryDate(listId: string, entryId: string, date: string): void
   deleteEntry(listId: string, entryId: string): void
   addColumn(listId: string, name: string): void
@@ -1503,6 +1513,42 @@ export const useStore = create<Store>((set, get) => {
         ),
       }))
     },
+
+    setCheckinAnswer: (listId, date, questionId, text) =>
+      update(
+        (d) => ({
+          ...d,
+          lists: d.lists.map((l) => {
+            if (l.id !== listId) return l
+            const all = l.checkins ?? []
+            const existing = all.find((c) => c.date === date)
+            const next = { id: checkinId(date), date, answers: { ...existing?.answers, [questionId]: text } }
+            const rest = all.filter((c) => c.date !== date)
+            return { ...l, checkins: [next, ...rest].sort((a, b) => b.date.localeCompare(a.date)) }
+          }),
+        }),
+        `checkin:${listId}:${date}:${questionId}`,
+      ),
+    setQuestionText: (listId, questionId, text) =>
+      update(
+        (d) => ({
+          ...d,
+          lists: d.lists.map((l) =>
+            l.id === listId ? { ...l, questions: (l.questions ?? []).map((q) => (q.id === questionId ? { ...q, text } : q)) } : l,
+          ),
+        }),
+        `question:${listId}:${questionId}`,
+      ),
+    addQuestion: (listId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => (l.id === listId ? { ...l, questions: [...(l.questions ?? []), { id: uid(), text: '' }] } : l)),
+      })),
+    removeQuestion: (listId, questionId) =>
+      update((d) => ({
+        ...d,
+        lists: d.lists.map((l) => (l.id === listId ? { ...l, questions: (l.questions ?? []).filter((q) => q.id !== questionId) } : l)),
+      })),
 
     updateEntryDate: (listId, entryId, date) =>
       update((d) => ({

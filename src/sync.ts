@@ -189,7 +189,8 @@ export function contentCount(d: AppData): number {
     (n, l) =>
       n +
       l.items.length +
-      (l.entries?.reduce((m, e) => m + e.blocks.filter((b) => b.text.trim()).length, 0) ?? 0),
+      (l.entries?.reduce((m, e) => m + e.blocks.filter((b) => b.text.trim()).length, 0) ?? 0) +
+      (l.checkins?.reduce((m, c) => m + Object.values(c.answers).filter((a) => a.trim()).length, 0) ?? 0),
     0,
   )
   return week + d.archive.length + lists

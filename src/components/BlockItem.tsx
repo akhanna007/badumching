@@ -391,7 +391,7 @@ function destinations(from: Loc): { label: string; loc: Loc }[] {
   const notes: Loc = { kind: 'day', day: 'notes' }
   if (!sameLoc(from, notes)) out.push({ label: 'This Week', loc: notes })
   for (const l of useStore.getState().data.lists) {
-    if (l.kind === 'journal' || l.kind === 'gantt' || l.kind === 'social') continue
+    if (l.kind === 'journal' || l.kind === 'gantt' || l.kind === 'social' || l.kind === 'checkin') continue
     if ('listId' in from && from.listId === l.id) continue
     const loc: Loc | null =
       l.kind === 'board'
