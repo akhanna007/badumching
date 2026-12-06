@@ -14,6 +14,13 @@ Out of the box everything lives in this browser's localStorage. To keep the plan
 2. Enable the Email provider under Authentication → Providers (magic links are on by default).
 3. Copy `.env.example` to `.env.local` and paste the project URL and publishable key from Project Settings → API Keys (an older project's anon key works too, as `VITE_SUPABASE_ANON_KEY`). Keep the secret key out of any `VITE_` variable. Restart `npm run dev`.
 4. In the app, open **Sync** at the bottom of the sidebar and enter your email. The link it sends signs you in.
+5. For the deployed site, add the same two `VITE_` values in Netlify (**Keys and secrets**, not marked secret, available to builds), then rebuild: `VITE_` values are baked in at build time, so they only take effect on the next deploy.
+
+Notes from setting this up (December 2026):
+- In Supabase **Authentication → URL Configuration**, set the Site URL to the deployed origin and add every origin to Redirect URLs (e.g. `https://weekpilotai.netlify.app/**` and `http://localhost:5173/**`).
+- Supabase only allows editing email templates (to add the six-digit `{{ .Token }}` code) once a custom SMTP sender is set up. Without it, the sign-in link still works in any browser.
+- The first sign-in on a new account sends a "Confirm your email address" email; that confirmation signs you in.
+- Supabase's built-in email sends only a few messages per hour, and free projects pause after about a week without activity (unpause from the dashboard, nothing is lost).
 
 Uploaded cover images show immediately on the device that picked them and are uploaded to the `covers` bucket on the next sync, so other devices get a link rather than the image data. Whatever was on the device that signs in first becomes the synced copy. After that the newest save wins, every edit uploads about a second after you stop typing, and other open devices pick it up live. API keys you paste into settings (Anthropic, Unsplash) never leave the device.
 
